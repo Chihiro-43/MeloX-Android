@@ -133,6 +133,7 @@ import androidx.compose.ui.zIndex
 import com.lladlam.melox.core.account.rememberNeteaseSessionStore
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.BuildConfig
+import com.lladlam.melox.core.MeloXVersion
 import com.lladlam.melox.R
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.provider.MusicProviderSelectionStore
@@ -653,7 +654,7 @@ fun MeloXApp(
         val client = MeloXUpdateClient(context)
         runCatching { client.latestStableRelease() }.getOrNull()?.let { release ->
             MeloXSettingsPreferences.setString(context, "update_last_check_ms", now.toString())
-            if (client.isNewer(release.version, BuildConfig.VERSION_NAME)) {
+            if (client.isNewer(release.version, MeloXVersion.updateVersion)) {
                 if (forceSecurityUpdates && release.securityCritical) {
                     availableUpdate = null
                     MeloXForcedUpdate.require(release)
