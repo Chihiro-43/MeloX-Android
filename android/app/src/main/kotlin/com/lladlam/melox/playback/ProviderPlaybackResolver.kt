@@ -32,11 +32,8 @@ import com.lladlam.melox.core.music.provider.MusicProviderRegistry
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import java.io.IOException
 import java.util.LinkedHashMap
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import java.util.concurrent.TimeUnit
 
 /** Hard bound for a single provider resolution attempt. */
 private const val PROVIDER_RESOLVE_TIMEOUT_MS = 20_000L
@@ -68,12 +65,11 @@ class ProviderPlaybackResolver(
         val expiresAtEpochMs: Long? = null,
     )
 
-    private val cacheLock = Any()
-    private val resolvedUris = object : LinkedHashMap<ResolveKey, ResolvedRequest>(MAX_RESOLVED_URIS, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ResolveKey, ResolvedRequest>?): Boolean =
-            size > MAX_RESOLVED_URIS
-    }
-    private val inFlight = ConcurrentHashMap<ResolveKey, CompletableFuture<ResolvedRequest>>()
+    private val resolvedUris = PlaybackResolutionCache<ResolveKey, ResolvedRequest>(
+        capacity = MAX_RESOLVED_URIS,
+        expired = { it.expiresAtEpochMs?.let { expires -> System.currentTimeMillis() >= expires } == true },
+        waitTimeoutMs = PROVIDER_RESOLVE_TIMEOUT_MS,
+    )
 
     private val fallbackChain = PlaybackFallbackChain(crossProviderFallback, thirdPartyResolver)
 
@@ -270,7 +266,7 @@ class ProviderPlaybackResolver(
         }
         if (ProviderPlaybackRuntime.legacyPlugin(SourceId.fromBuiltIn(source)) != null) return uri
         val quality = currentQuality(uri)
-        return cached(ResolveKey(uri.toString(), authKeyProvider(source), quality, fallbackIdentity()))?.uri ?: uri
+        return resolvedUris.cached(ResolveKey(uri.toString(), authKeyProvider(source), quality, fallbackIdentity()))?.uri ?: uri
     }
 
     internal fun prefetch(uri: Uri) {
@@ -282,17 +278,12 @@ class ProviderPlaybackResolver(
     /** 作废指定多平台曲目的已缓存直链，供播放中途断流或链接过期自愈重连使用。 */
     internal fun invalidate(uri: Uri?) {
         uri ?: return
-        val target = uri.toString()
-        val pathPrefix = uri.path.orEmpty()
-        synchronized(cacheLock) {
-            resolvedUris.keys.removeAll { key ->
-                key.requestUri == target || (pathPrefix.isNotBlank() && key.requestUri.contains(pathPrefix))
-            }
+        if (!isProviderTrackUri(uri)) return
+        val target = uri.toString().substringBefore('?').substringBefore('#')
+        resolvedUris.invalidate { key ->
+            key.requestUri.substringBefore('?').substringBefore('#') == target
         }
-        inFlight.keys.removeAll { key ->
-            key.requestUri == target || (pathPrefix.isNotBlank() && key.requestUri.contains(pathPrefix))
-        }
-        Log.i(TAG, "Invalidated cached provider URL for $pathPrefix")
+        Log.i(TAG, "Invalidated cached provider URL for ${uri.path}")
     }
 
     private fun resolveProviderRequest(uri: Uri): ResolvedRequest {
@@ -312,19 +303,7 @@ class ProviderPlaybackResolver(
         }
         val quality = currentQuality(uri)
         val key = ResolveKey(uri.toString(), authKeyProvider(source), quality, fallbackIdentity())
-        cached(key)?.let { return it }
-        val pending = CompletableFuture<ResolvedRequest>()
-        val existing = inFlight.putIfAbsent(key, pending)
-        if (existing != null) return runCatching {
-            // A provider that never completes must not block the resolver
-            // thread forever; the waiting caller gets a bounded failure.
-            existing.get(PROVIDER_RESOLVE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        }.getOrElse { error ->
-            inFlight.remove(key, existing)
-            throw IOException("Unable to resolve provider playback source", error.cause ?: error)
-        }
-
-        return try {
+        return resolvedUris.getOrResolve(key) {
             val track = MusicTrack(
                 id = id,
                 title = uri.getQueryParameter(TrackTitleQuery).orEmpty(),
@@ -388,7 +367,7 @@ class ProviderPlaybackResolver(
                 }
                 throw MeloXPlaybackUnavailableException(message)
             }
-            val result = when (resolution) {
+            when (resolution) {
                 is PlaybackResolution.Playable -> {
                     ProviderPlaybackQualityRuntime.recordActual(
                         id = id,
@@ -419,23 +398,6 @@ class ProviderPlaybackResolver(
                     resolution.reason ?: "${provider.displayName} 暂时没有可播放音源",
                     membershipFailure = false,
                 )
-            }
-            synchronized(cacheLock) { resolvedUris[key] = result }
-            pending.complete(result)
-            result
-        } catch (error: Throwable) {
-            pending.completeExceptionally(error)
-            throw error
-        } finally {
-            inFlight.remove(key, pending)
-        }
-    }
-
-    private fun cached(key: ResolveKey): ResolvedRequest? = synchronized(cacheLock) {
-        resolvedUris[key]?.also { cached ->
-            if (cached.expiresAtEpochMs?.let { System.currentTimeMillis() >= it } == true) {
-                resolvedUris.remove(key)
-                return@synchronized null
             }
         }
     }
