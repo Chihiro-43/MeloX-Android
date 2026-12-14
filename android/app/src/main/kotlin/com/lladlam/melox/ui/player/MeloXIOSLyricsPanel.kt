@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -746,6 +747,7 @@ private fun MeloXAppleMusicLyricsPanel(
     }
 
     val document = lyrics
+    SideEffect { if (active) MeloXProviderLyricsLoader.recordShownDocument(mediaId, document) }
     val pseudoTimingEnabled = MeloXSettingsRuntime.lyricPseudoTimingEnabled
     val qqBracketBackingEnabled = MeloXSettingsRuntime.qqBracketBackingVocals
     // Downloaded lyrics are re-parsed as LyricSource.Local and online QQ

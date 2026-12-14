@@ -130,8 +130,10 @@ internal object MeloXProviderLyricsLoader {
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val inFlight = mutableMapOf<String, Deferred<LyricsDocument>>()
-    /** mediaId(encode) -> 当前真正显示给用户的文档；菜单投稿必须用它，而不是重新 load 一份。 */
-    private val shownDocuments = java.util.concurrent.ConcurrentHashMap<String, LyricsDocument>()
+    /** Recent documents accepted by the visible player, never by background loads. */
+    private val shownDocuments = object : LinkedHashMap<String, LyricsDocument>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsDocument>?) = size > 8
+    }
     private var preloadJob: Job? = null
     private val recognitionInFlight = mutableSetOf<String>()
 
@@ -150,7 +152,12 @@ internal object MeloXProviderLyricsLoader {
     }
 
     /** 屏幕上的那份歌词（可能来自 AMLL/QQ 逐字升级）；没有记录返回 null。 */
-    fun shownDocument(mediaId: String): LyricsDocument? = shownDocuments[mediaId]
+    fun shownDocument(mediaId: String): LyricsDocument? = synchronized(lock) { shownDocuments[mediaId] }
+
+    fun recordShownDocument(mediaId: String?, document: LyricsDocument?) {
+        if (mediaId.isNullOrBlank() || document == null) return
+        synchronized(lock) { shownDocuments[mediaId] = document }
+    }
 
     private fun cached(key: String): LyricsDocument? = synchronized(lock) { cache[key] }
 
@@ -319,18 +326,10 @@ internal object MeloXProviderLyricsLoader {
             if (onUpgrade != null) {
                 scheduleCachedUpgrade(appContext, cacheKey, snapshot, hit, onUpgrade)
             }
-            // ★ 缓存命中这条短路以前直接 return，导致「屏幕上显示的那份文档」没被登记，
-            //   菜单投稿只好重新 load()，于是拿到的是 provider 的逐行版而不是 AMLL 逐字版。
-            val shown = display(hit)
-            shownDocuments[com.lladlam.melox.playback.PlaybackTrackIdentity.encode(snapshot.resourceId)] = shown
-            return shown
+            return display(hit)
         }
         val deferred = synchronized(lock) {
-            cache[cacheKey]?.let {
-                val shown = display(it)
-                shownDocuments[com.lladlam.melox.playback.PlaybackTrackIdentity.encode(snapshot.resourceId)] = shown
-                return shown
-            }
+            cache[cacheKey]?.let { return display(it) }
             inFlight[cacheKey] ?: workerScope.async {
                 LyricTimelineProcessor.process(loadDocument(appContext, snapshot, onUpgrade).withoutPlaceholderLyrics()).also { document ->
                     if (document.lines.isNotEmpty() && snapshot.legacyScope ==
@@ -374,7 +373,6 @@ internal object MeloXProviderLyricsLoader {
                 scheduleAutoSyncUpgrade(appContext, cacheKey, trackKey, document, amllJob, onUpgrade)
             }
             val upgraded = scripted(stored ?: document)
-            shownDocuments[com.lladlam.melox.playback.PlaybackTrackIdentity.encode(snapshot.resourceId)] = upgraded
             if (!forDownload) {
                 // 共享库走「异步升级」：provider 的结果先显示，云端命中后再原地替换，
                 // 任何一次查询失败/超时都不会拖慢首屏。
@@ -384,7 +382,6 @@ internal object MeloXProviderLyricsLoader {
             return upgraded
         }
         val finalDocument = display(document)
-        shownDocuments[com.lladlam.melox.playback.PlaybackTrackIdentity.encode(snapshot.resourceId)] = finalDocument
         if (!forDownload) uploadSharedLyrics(appContext, snapshot, finalDocument)
         return finalDocument
     }

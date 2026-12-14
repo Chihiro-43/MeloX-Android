@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,7 @@ internal fun rememberAlternativeLyrics(
             .onFailure { error = it.message ?: "歌词加载失败" }
         loading = false
     }
+    SideEffect { if (active) MeloXProviderLyricsLoader.recordShownDocument(mediaId, document) }
     val rendered = remember(document, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
         if (MeloXSettingsRuntime.lyricPseudoTimingEnabled) document?.withPseudoTiming() else document
     }
