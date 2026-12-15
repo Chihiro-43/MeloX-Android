@@ -1609,6 +1609,8 @@
     <string name="qishui_qr_scan_instruction">ログイン済みの汽水音楽アプリでスキャンし、スマートフォンで確認してください</string>
     <string name="qishui_qr_scanned">スキャン済みです。汽水音楽アプリでログインを確認してください</string>
     <string name="qishui_qr_confirmed">確認済みです。汽水音楽のセッションを待っています…</string>
+    <string name="qishui_qr_verification_required">汽水音楽で追加のセキュリティ確認が必要です。公式アプリでアカウントの状態を確認してから、もう一度お試しください。</string>
+    <string name="qishui_qr_rate_limited">汽水音楽がログインを制限しています。1 分待ってからもう一度お試しください。</string>
     <string name="qishui_qr_expired">QR コードの有効期限が切れたか、キャンセルされました。更新して再試行してください。</string>
     <string name="qishui_qr_timeout">QR コードの有効期限が切れました。更新して再試行してください。</string>
     <string name="qishui_login_failed">汽水音楽へのログインに失敗しました。もう一度お試しください。</string>

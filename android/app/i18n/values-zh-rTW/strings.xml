@@ -1607,6 +1607,8 @@
     <string name="qishui_qr_scan_instruction">請使用已登入的汽水音樂 App 掃描，並在手機上確認</string>
     <string name="qishui_qr_scanned">已掃描，請在汽水音樂 App 中確認登入</string>
     <string name="qishui_qr_confirmed">已確認，正在等待汽水音樂登入工作階段…</string>
+    <string name="qishui_qr_verification_required">汽水音樂要求額外的安全驗證。請在官方應用程式確認帳號狀態後重試。</string>
+    <string name="qishui_qr_rate_limited">汽水音樂限制了登入請求，請等候一分鐘後再試。</string>
     <string name="qishui_qr_expired">QR Code 已失效或已取消，請重新整理後重試</string>
     <string name="qishui_qr_timeout">QR Code 已逾時，請重新整理後重試</string>
     <string name="qishui_login_failed">汽水音樂登入失敗，請重試</string>

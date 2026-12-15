@@ -1666,6 +1666,8 @@
     <string name="qishui_qr_scan_instruction">Scan with the signed-in Qishui Music app, then confirm on your phone</string>
     <string name="qishui_qr_scanned">Scanned. Confirm sign-in in the Qishui Music app</string>
     <string name="qishui_qr_confirmed">Confirmed. Waiting for the Qishui Music session…</string>
+    <string name="qishui_qr_verification_required">Qishui Music requires an additional security check. Check your account in the official app, then try again.</string>
+    <string name="qishui_qr_rate_limited">Qishui Music is limiting sign-in attempts. Wait a minute before trying again.</string>
     <string name="qishui_qr_expired">The QR code expired or was cancelled. Refresh and try again.</string>
     <string name="qishui_qr_timeout">The QR code expired. Refresh and try again.</string>
     <string name="qishui_login_failed">Qishui Music sign-in failed. Please try again.</string>

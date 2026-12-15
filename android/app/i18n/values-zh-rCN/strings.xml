@@ -1624,6 +1624,8 @@
     <string name="qishui_qr_scan_instruction">请使用已登录的汽水音乐 App 扫码，并在手机上确认</string>
     <string name="qishui_qr_scanned">已扫码，请在汽水音乐 App 中确认登录</string>
     <string name="qishui_qr_confirmed">已确认，正在等待汽水音乐登录会话…</string>
+    <string name="qishui_qr_verification_required">汽水音乐要求额外的安全验证。请在官方客户端检查账号状态后重试。</string>
+    <string name="qishui_qr_rate_limited">汽水音乐限制了登录请求，请等待一分钟后再试。</string>
     <string name="qishui_qr_expired">二维码已失效或已取消，请刷新后重试</string>
     <string name="qishui_qr_timeout">二维码已超时，请刷新后重试</string>
     <string name="qishui_login_failed">汽水音乐登录失败，请重试</string>
