@@ -3741,6 +3741,10 @@ private fun GeneralSettings(context: android.content.Context) {
             grouped = true,
         )
         if (MeloXFontPolicy.requiresPingFangSC(fontScope)) {
+            SettingsToggleRow(
+                context, stringResource(R.string.settings_pingfang_lyrics_compact), "lyrics_pingfang_compact", true,
+                stringResource(R.string.settings_pingfang_lyrics_compact_note), grouped = true,
+            )
             Text(
                 stringResource(R.string.settings_general_system_font_note),
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),

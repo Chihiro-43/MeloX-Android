@@ -1617,6 +1617,8 @@
     <string name="settings_about_sponsor_amount_8_88">8.88 元</string>
     <string name="settings_about_sponsor_zhongmo">中末</string>
     <string name="youtube_login_validation_failed">YouTube Music 登录校验失败：%1$s</string>
+    <string name="settings_pingfang_lyrics_compact">苹方歌词字号缩至 85%</string>
+    <string name="settings_pingfang_lyrics_compact_note">播放器里的苹方歌词使用中字重。开启后，字号缩至已设歌词字号的 85%。</string>
     <string name="playlist_migration_title">歌单迁移</string>
     <string name="playlist_migration_explanation">将选中的歌单复制到其他音乐源。找不到匹配的歌曲会跳过，原歌单会保留。</string>
     <string name="playlist_migration_source">选择来源音源</string>

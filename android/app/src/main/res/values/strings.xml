@@ -1659,6 +1659,8 @@
     <string name="autosync_dict_ready">Japanese model + dictionary ready</string>
     <string name="autosync_dict_license">%1$s modified BSD licence is included with the dictionary and shown in Settings.</string>
     <string name="youtube_login_validation_failed">YouTube Music sign-in check failed: %1$s</string>
+    <string name="settings_pingfang_lyrics_compact">PingFang lyrics at 85%</string>
+    <string name="settings_pingfang_lyrics_compact_note">In the player, PingFang lyrics use Medium weight. This option also scales them to 85% of your lyric size.</string>
     <string name="playlist_migration_title">Playlist migration</string>
     <string name="playlist_migration_explanation">Create copies of the selected playlists in other music services. Songs without a match are skipped; the original playlists are kept.</string>
     <string name="playlist_migration_source">Choose source service</string>

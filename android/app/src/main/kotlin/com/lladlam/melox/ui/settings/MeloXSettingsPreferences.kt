@@ -251,6 +251,7 @@ object MeloXSettingsRuntime {
     var lyricFocusPosition by mutableStateOf(.25f)
         internal set
     var lyricFontWeight by mutableStateOf(MeloXLyricsFontWeight.Heavy)
+    var compactPingFangLyrics by mutableStateOf(true)
         internal set
     var lyricLiftMode by mutableStateOf(MeloXLyricsGroupingMode.Character)
         internal set
@@ -643,6 +644,7 @@ object MeloXSettingsRuntime {
         lyricTranslationDisplayMode = annotationMode(app, "lyrics_translation_display_mode", MeloXLyricAnnotationDisplayMode.AllLines)
         lyricFollowDelayMs = MeloXSettingsPreferences.int(app, "lyrics_follow_delay_ms", 3_000).coerceIn(1_000, 8_000)
         lyricFontScale = MeloXSettingsPreferences.float(app, "lyrics_font_scale", 1f).coerceIn(.8f, 1.25f)
+        compactPingFangLyrics = MeloXSettingsPreferences.boolean(app, "lyrics_pingfang_compact", true)
         lyricFocusPosition = MeloXSettingsPreferences.float(app, "lyrics_focus_position", .25f).coerceIn(.05f, .8f)
         lyricFontWeight = runCatching {
             MeloXLyricsFontWeight.valueOf(MeloXSettingsPreferences.string(app, "lyrics_font_weight", MeloXLyricsFontWeight.Heavy.name))
@@ -948,6 +950,7 @@ object MeloXSettingsPreferences {
             "bottom_bar_lock_dark_in_dark_mode" -> MeloXSettingsRuntime.bottomBarLockDarkInDarkMode = value
             "player_keep_screen_on" -> MeloXSettingsRuntime.keepScreenOn = value
             "lyrics_translation" -> MeloXSettingsRuntime.showLyricTranslation = value
+            "lyrics_pingfang_compact" -> MeloXSettingsRuntime.compactPingFangLyrics = value
             "lyrics_auto_select" -> MeloXSettingsRuntime.automaticLyricSelectionEnabled = value
             "experimental_lyric_strong_binding" -> MeloXSettingsRuntime.lyricStrongBindingEnabled = value
             "lyrics_romanization" -> MeloXSettingsRuntime.showLyricRomanization = value
