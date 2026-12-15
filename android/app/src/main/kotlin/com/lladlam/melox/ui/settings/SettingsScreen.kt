@@ -226,6 +226,7 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
     Content("内容", R.string.settings_route_content),
     Storage("存储管理", R.string.settings_route_storage),
     NetworkUsage("网络用量"),
+    PlaylistMigration("歌单迁移", R.string.playlist_migration_title),
     TabLayout("页面与标签栏", R.string.settings_route_tabs),
     General("通用", R.string.settings_route_general),
     RemoteConfig("远程兼容性配置", R.string.settings_route_remote_config),
@@ -261,6 +262,7 @@ private val SettingsSections = listOf(
     )),
     SettingsSection("扩展", listOf(
         SettingsItem(SettingsRoute.Plugins, "导入和管理动态音乐源插件（开发中）", "⊞", "插件 plugin 音源 导入 SDK"),
+        SettingsItem(SettingsRoute.PlaylistMigration, "批量复制歌单到其他音乐源", "⇄", "音乐库 导入 导出 歌单同步 playlist transfer migration"),
         SettingsItem(SettingsRoute.ContentFeatures, "播客、云盘、最近播放等模块", "☷", "播客 广播 云盘 最近播放 下载"),
         SettingsItem(SettingsRoute.Recognition, "麦克风音频指纹与持续识别", "⌁", "听歌识曲 麦克风 指纹 Shazam 持续识别"),
         SettingsItem(SettingsRoute.Messages, "联系人、会话历史与文字私信", "✉", "私信 联系人 会话 分享 网易云"),
@@ -551,6 +553,10 @@ internal fun SettingsDetailScreen(route: SettingsRoute, source: MusicSource, ses
     // 高度约束并造成同向嵌套滚动异常，故在此提前分派，其余路由完全不受影响。
     if (route == SettingsRoute.DailyHistory) {
         DailyHistoryRoute(title = route.title, onBack = onBack)
+        return
+    }
+    if (route == SettingsRoute.PlaylistMigration) {
+        PlaylistMigrationScreen(onBack)
         return
     }
     MeloXPinnedListPage(
