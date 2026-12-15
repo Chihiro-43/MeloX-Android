@@ -166,7 +166,11 @@ android {
         }
     }
 
+    val buildRevision = providers.gradleProperty("meloxBuildRev").orElse("1").map { raw ->
+        requireNotNull(raw.toIntOrNull()?.takeIf { it > 0 }) { "meloxBuildRev must be a positive integer" }
+    }
     defaultConfig {
+        buildConfigField("int", "BUILD_REV", buildRevision.get().toString())
         applicationId = "com.lladlam.melox.android"
         minSdk = 24
         targetSdk = 37

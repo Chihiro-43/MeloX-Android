@@ -56,6 +56,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -649,7 +651,8 @@ private fun MeloXAppleMusicLyricsPanel(
     val mediaId = state.mediaId
 
     val automaticLyricSelectionEnabled = MeloXSettingsRuntime.automaticLyricSelectionEnabled
-    var lyrics by remember(mediaId, automaticLyricSelectionEnabled) { mutableStateOf<LyricsDocument?>(null) }
+    val lyricGeneration by MeloXProviderLyricsLoader.cacheGeneration.collectAsState()
+    var lyrics by remember(mediaId, automaticLyricSelectionEnabled, lyricGeneration) { mutableStateOf<LyricsDocument?>(null) }
     var isLoading by remember(mediaId) { mutableStateOf(false) }
     var errorMessage by remember(mediaId) { mutableStateOf<String?>(null) }
     var shareInitialIndex by remember(mediaId) { mutableStateOf<Int?>(null) }
@@ -691,7 +694,7 @@ private fun MeloXAppleMusicLyricsPanel(
         if (!holdTrackAtStart) renderedPositionState.longValue = state.positionMs
     }
 
-    val lyricRequestKey = lyricUiRequestKey(state, automaticLyricSelectionEnabled)
+    val lyricRequestKey = lyricUiRequestKey(state, automaticLyricSelectionEnabled) + ":$lyricGeneration"
     val currentLyricRequestKey = rememberUpdatedState(lyricRequestKey)
     LaunchedEffect(lyricRequestKey) {
         if (mediaId.isNullOrBlank()) return@LaunchedEffect
@@ -719,6 +722,7 @@ private fun MeloXAppleMusicLyricsPanel(
             }
         }
             .onSuccess { loaded ->
+                if (MeloXProviderLyricsLoader.cacheGeneration.value != lyricGeneration) return@onSuccess
                 lyrics = loaded
                 // 诊断（2026-10-24 红尘客栈回归）：歌词时间轴跨度 vs 音频时长。选源选到带
                 // 片头垫层的剪辑（MV = 母带 + 1.9s 数字静音垫）时，同一份逐字歌词会整体
@@ -746,6 +750,7 @@ private fun MeloXAppleMusicLyricsPanel(
     }
 
     val document = lyrics
+    SideEffect { if (active) MeloXProviderLyricsLoader.recordShownDocument(mediaId, document, lyricGeneration) }
     val pseudoTimingEnabled = MeloXSettingsRuntime.lyricPseudoTimingEnabled
     val qqBracketBackingEnabled = MeloXSettingsRuntime.qqBracketBackingVocals
     // Downloaded lyrics are re-parsed as LyricSource.Local and online QQ
