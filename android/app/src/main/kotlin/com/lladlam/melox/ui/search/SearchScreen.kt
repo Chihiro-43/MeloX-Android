@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.download.MeloXProviderDownloadStore
@@ -1232,7 +1233,7 @@ private fun SearchDiscovery(
                                         .size(160.dp)
                                         .clip(RoundedCornerShape(14.dp)),
                                 ) {
-                                    AsyncImage(p.coverUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    AsyncImage(thumbnailArtwork(p.coverUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 }
                                 Text(p.name, modifier = Modifier.padding(top = 7.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                             }
@@ -1289,7 +1290,7 @@ private fun ProviderSearchDiscovery(
                                         .size(160.dp)
                                         .clip(RoundedCornerShape(14.dp)),
                                 ) {
-                                    AsyncImage(p.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    AsyncImage(thumbnailArtwork(p.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 }
                                 Text(p.title, modifier = Modifier.padding(top = 7.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                             }
@@ -1438,7 +1439,7 @@ private fun ProviderSearchMediaResults(
                             .size(54.dp)
                             .clip(artworkShape),
                     ) {
-                        AsyncImage(item.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        AsyncImage(thumbnailArtwork(item.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1514,7 +1515,7 @@ private fun SearchSwipeSongRow(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(song.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
+            AsyncImage(thumbnailArtwork(song.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(song.name, color = if (isCurrent) com.lladlam.melox.ui.theme.meloXAccent() else Color.Unspecified, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -1580,7 +1581,7 @@ private fun SearchMediaResults(
                             .size(54.dp)
                             .clip(artworkShape),
                     ) {
-                        AsyncImage(item.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        AsyncImage(thumbnailArtwork(item.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1658,7 +1659,7 @@ private fun SearchCategoryPage(
                                     .size(58.dp)
                                     .clip(RoundedCornerShape(9.dp)),
                             ) {
-                                AsyncImage(p.coverUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                AsyncImage(thumbnailArtwork(p.coverUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -1794,7 +1795,7 @@ private fun SearchCollectionDetail(
             item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(
-                        destination.artworkUrl,
+                        thumbnailArtwork(destination.artworkUrl),
                         null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(210.dp).clip(if (destination.kind == MeloXSearchKind.Artists) CircleShape else RoundedCornerShape(15.dp)),

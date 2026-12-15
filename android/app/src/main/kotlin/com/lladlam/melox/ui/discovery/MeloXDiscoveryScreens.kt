@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.core.account.NeteaseAccountProfile
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
@@ -1338,7 +1339,7 @@ private fun MeloXHomeLayout(
                                             },
                                     ) {
                                         AsyncImage(
-                                            podcast.artworkUrl,
+                                            thumbnailArtwork(podcast.artworkUrl),
                                             null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.size(150.dp).clip(RoundedCornerShape(14.dp)),
@@ -2165,7 +2166,7 @@ private fun HeroCollectionCard(
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
-            value.artworkUrl,
+            thumbnailArtwork(value.artworkUrl),
             null,
             contentScale = ContentScale.Crop,
             // 🔴 同步修 hero 卡：外层 Box 的 largeCard 圆角不随共享子树进 overlay，
@@ -2219,7 +2220,7 @@ private fun CollectionCard(
                 .height(if (large) 228.dp else 174.dp),
         ) {
             AsyncImage(
-                value.artworkUrl,
+                thumbnailArtwork(value.artworkUrl),
                 null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -2323,7 +2324,7 @@ private fun SongRow(
                 .size(48.dp)
                 .clip(artworkShape),
         ) {
-            AsyncImage(song.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(thumbnailArtwork(song.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -2467,7 +2468,7 @@ private fun DiscoveryCollectionDetail(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     AsyncImage(
-                        collection.artworkUrl,
+                        thumbnailArtwork(collection.artworkUrl),
                         null,
                         contentScale = ContentScale.Crop,
                         // ⚠ 2026-10-16：排行榜详情此前是裸 LazyColumn，hero 封面是普通 AsyncImage、

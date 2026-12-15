@@ -98,6 +98,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationCompat
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.BuildConfig
 import com.lladlam.melox.core.MeloXVersion
@@ -3972,7 +3973,7 @@ fun MeloXRecognitionPanel(context: android.content.Context) {
                         }.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AsyncImage(result.song.artworkUrl, null, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)))
+                        AsyncImage(thumbnailArtwork(result.song.artworkUrl), null, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)))
                         Spacer(Modifier.size(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(result.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)

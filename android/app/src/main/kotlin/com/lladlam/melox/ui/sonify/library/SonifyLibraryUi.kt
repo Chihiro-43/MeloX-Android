@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.sonify.SonifyHeadline
@@ -246,7 +247,7 @@ internal fun SonifyArtwork(
     ) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
-                model = url,
+            model = thumbnailArtwork(url),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

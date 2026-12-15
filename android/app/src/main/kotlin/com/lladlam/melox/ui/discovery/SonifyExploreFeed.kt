@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.ui.MeloXBottomContentClearance
@@ -214,7 +215,7 @@ private fun ExploreHeroCard(
             .clickable { onCollection(DiscoveryCollection.Netease(playlist)) },
     ) {
         AsyncImage(
-            model = playlist.coverUrl,
+            model = thumbnailArtwork(playlist.coverUrl),
             contentDescription = playlist.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -302,7 +303,7 @@ private fun SonifyExploreCategoryPage(
                         Modifier.clickable { onCollection(DiscoveryCollection.Netease(playlist)) },
                     ) {
                         AsyncImage(
-                            model = playlist.coverUrl,
+                            model = thumbnailArtwork(playlist.coverUrl),
                             contentDescription = playlist.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)),

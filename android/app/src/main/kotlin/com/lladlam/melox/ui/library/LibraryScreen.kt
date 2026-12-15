@@ -128,6 +128,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.audio.MusicQualityPreferences
@@ -1191,7 +1192,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
               verticalAlignment = Alignment.CenterVertically,
           ) {
               AsyncImage(
-                  model = downloads.localArtworkUri(item.song.id) ?: item.song.artworkUrl,
+                  model = downloads.localArtworkUri(item.song.id) ?: thumbnailArtwork(item.song.artworkUrl),
                   contentDescription = null,
                   contentScale = ContentScale.Crop,
                   modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -1258,7 +1259,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
               verticalAlignment = Alignment.CenterVertically,
           ) {
               AsyncImage(
-                  model = item.track.artworkUrl,
+                  model = thumbnailArtwork(item.track.artworkUrl),
                   contentDescription = null,
                   contentScale = ContentScale.Crop,
                   modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -1322,7 +1323,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
       Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
           Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
               AsyncImage(
-                  model = item.song.artworkUrl,
+                  model = thumbnailArtwork(item.song.artworkUrl),
                   contentDescription = null,
                   contentScale = ContentScale.Crop,
                   modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -1358,7 +1359,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
           Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                   AsyncImage(
-                      model = item.song.artworkUrl,
+                      model = thumbnailArtwork(item.song.artworkUrl),
                       contentDescription = null,
                       contentScale = ContentScale.Crop,
                       modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -1403,7 +1404,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
           verticalAlignment = Alignment.CenterVertically,
       ) {
           AsyncImage(
-              model = downloads.localPlaylistArtworkUri(group.playlist.id) ?: group.playlist.artworkUrl,
+              model = downloads.localPlaylistArtworkUri(group.playlist.id) ?: thumbnailArtwork(group.playlist.artworkUrl),
               contentDescription = null,
               contentScale = ContentScale.Crop,
               modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)),
@@ -1430,7 +1431,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
           item {
               Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                   AsyncImage(
-                      model = downloads.localPlaylistArtworkUri(existing.playlist.id) ?: existing.playlist.artworkUrl,
+                      model = downloads.localPlaylistArtworkUri(existing.playlist.id) ?: thumbnailArtwork(existing.playlist.artworkUrl),
                       contentDescription = null,
                       contentScale = ContentScale.Crop,
                       modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)),
@@ -1458,7 +1459,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
               verticalAlignment = Alignment.CenterVertically,
           ) {
               AsyncImage(
-                  model = downloads.localArtworkUri(item.song.id) ?: item.song.artworkUrl,
+                  model = downloads.localArtworkUri(item.song.id) ?: thumbnailArtwork(item.song.artworkUrl),
                   contentDescription = null,
                   contentScale = ContentScale.Crop,
                   modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -1835,7 +1836,7 @@ private fun MeloXLibraryTrackRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         AsyncImage(
-            model = song.artworkUrl,
+            model = thumbnailArtwork(song.artworkUrl),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -1911,7 +1912,7 @@ private fun MeloXLibraryCoverListPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AsyncImage(
-                    model = row.artworkUrl,
+                    model = thumbnailArtwork(row.artworkUrl),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -2081,7 +2082,7 @@ private fun MeloXLibraryPlaylistsPage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    AsyncImage(localRecommendations.firstOrNull()?.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)))
+                    AsyncImage(thumbnailArtwork(localRecommendations.firstOrNull()?.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.home_for_you_melox), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("本地算法 · ${localRecommendations.size} 首 · 只读", fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .48f))
@@ -2149,7 +2150,7 @@ private fun MeloXLibraryPlaylistsPage(
                     }
 
                     AsyncImage(
-                        model = playlist.coverUrl,
+                        model = thumbnailArtwork(playlist.coverUrl),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = sharedArtworkModifier
@@ -2222,7 +2223,7 @@ private fun LocalRecommendationPlaylistScreen(onBack: () -> Unit) {
             itemsIndexed(tracks, key = { _, track -> "local-recommendation-${track.id.sourceId.value}-${track.id.value}" }) { index, track ->
                 Row(Modifier.fillMaxWidth().clickable { ProviderPlaybackCommands.playQueue(context, tracks, track.id) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${index + 1}", Modifier.width(38.dp), color = MaterialTheme.colorScheme.onBackground.copy(alpha = .45f), textAlign = TextAlign.Center)
-                    AsyncImage(track.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                    AsyncImage(thumbnailArtwork(track.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                         Text("${track.artistText} · ${track.id.sourceId.displayName}", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .5f))
@@ -3764,7 +3765,7 @@ private fun MeloXStandardPlaylistHero(
                     ),
             ) {
                 AsyncImage(
-                    model = playlist.coverUrl,
+                    model = thumbnailArtwork(playlist.coverUrl),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = sharedArtworkModifier
@@ -3952,8 +3953,7 @@ private fun MeloXPlaylistTrackRow(
             } else {
                 // ➔ 分支 2：如果是歌单，采用“封面 + 歌名/歌手”的现代排版
                 AsyncImage(
-                    // 【性能救星】：套用 optimized160Artwork，强制要求服务器只给 5KB 的极小缩略图！
-                    model = optimized160Artwork(song.artworkUrl),
+                    model = thumbnailArtwork(song.artworkUrl),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -4203,13 +4203,6 @@ private fun compactPlayCount(value: Long): String = when {
     value >= 100_000_000L -> "%.1f 亿".format(value / 100_000_000.0)
     value >= 10_000L -> "%.1f 万".format(value / 10_000.0)
     else -> value.toString()
-}
-
-private fun optimized160Artwork(url: String?): String? {
-    val source = url?.takeIf(String::isNotBlank) ?: return null
-    if (!source.contains(".music.126.net")) return source
-    val separator = if (source.contains('?')) '&' else '?'
-    return if (source.contains("param=")) source else "$source${separator}param=160y160"
 }
 
 internal fun sharePlaylistFromDetail(context: android.content.Context, playlist: NeteasePlaylistSummary, source: MusicSource? = null) {

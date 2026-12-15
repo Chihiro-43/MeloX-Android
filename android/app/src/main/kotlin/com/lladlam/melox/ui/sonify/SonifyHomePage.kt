@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.bitmapConfig
@@ -243,7 +244,7 @@ private fun SonifyCollectionCard(item: SonifyHomeCollection) {
             .clickable(onClick = item.onClick),
     ) {
         AsyncImage(
-            model = item.artworkUrl,
+            model = thumbnailArtwork(item.artworkUrl),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -286,7 +287,7 @@ private fun SonifyPodcastRail(items: List<SonifyHomePodcast>) {
                     .clickable(onClick = item.onClick),
             ) {
                 AsyncImage(
-                    model = item.artworkUrl,
+                    model = thumbnailArtwork(item.artworkUrl),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -413,7 +414,7 @@ private fun SonifyRecommendCardItem(
             AsyncImage(
                 model = remember(music.artworkUrl) {
                     ImageRequest.Builder(imgContext)
-                        .data(music.artworkUrl)
+                         .data(thumbnailArtwork(music.artworkUrl))
                         .size(540)
                         .crossfade(true)
                         .build()
