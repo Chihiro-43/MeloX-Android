@@ -100,6 +100,7 @@ import androidx.core.app.NotificationCompat
 import coil3.compose.AsyncImage
 import com.lladlam.melox.R
 import com.lladlam.melox.BuildConfig
+import com.lladlam.melox.core.MeloXVersion
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.diagnostics.MeloXLogExporter
 import com.lladlam.melox.core.diagnostics.MeloXLogDeviceInfo
@@ -4142,7 +4143,7 @@ private fun AboutSettings(context: android.content.Context) {
             Column(Modifier.padding(18.dp)) {
             Text("MeloX Android", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                "版本 ${com.lladlam.melox.core.MeloXVersion.display} · MeloX 的 Android 原生迁移版。",
+                "版本 ${MeloXVersion.display} · MeloX 的 Android 原生迁移版。",
                 modifier = Modifier
                     .padding(top = 7.dp)
                     .clickable {
@@ -4253,7 +4254,7 @@ private fun AboutSettings(context: android.content.Context) {
             checking = true
             runCatching { updateClient.latestStableRelease(forceSourceBenchmark = true) }
                 .onSuccess {
-                    if (updateClient.isNewer(it.version, BuildConfig.VERSION_NAME) &&
+                    if (updateClient.isNewer(it.version, MeloXVersion.updateVersion) &&
                         forceSecurityUpdates && it.securityCritical
                     ) {
                         release = null
@@ -4261,10 +4262,10 @@ private fun AboutSettings(context: android.content.Context) {
                         updateStatus = "发现安全更新 ${it.version}，必须安装完整 APK"
                     } else {
                         release = it
-                        updateStatus = if (updateClient.isNewer(it.version, BuildConfig.VERSION_NAME)) {
+                        updateStatus = if (updateClient.isNewer(it.version, MeloXVersion.updateVersion)) {
                             "发现新版本 ${it.version}：${it.name}"
                         } else {
-                            "当前已是最新版本（${com.lladlam.melox.core.MeloXVersion.display}）"
+                            "当前已是最新版本（${MeloXVersion.display}）"
                         }
                     }
                 }
@@ -4321,7 +4322,7 @@ private fun AboutSettings(context: android.content.Context) {
         Spacer(Modifier.height(10.dp))
         Text(message, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
     }
-    release?.takeIf { updateClient.isNewer(it.version, BuildConfig.VERSION_NAME) }?.let { available ->
+    release?.takeIf { updateClient.isNewer(it.version, MeloXVersion.updateVersion) }?.let { available ->
         Spacer(Modifier.height(10.dp))
         var deltaPatch by remember(available.version, forceSecurityUpdates) {
             mutableStateOf<com.lladlam.melox.core.remoteconfig.MeloXRemoteUpdatePatch?>(null)

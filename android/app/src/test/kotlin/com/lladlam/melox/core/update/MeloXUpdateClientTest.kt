@@ -95,6 +95,7 @@ class MeloXUpdateClientTest {
     fun releasesSelectTheSecurityTagAsARelease() {
         val release = client.parseReleases(
             """[{"tag_name":"0.7.4-security","draft":false,"html_url":"https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.7.4-security","assets":[{"name":"MeloX-Android-0.7.4-security-arm64-v8a.apk","browser_download_url":"https://github.com/MeloX-Third/MeloX-Android/releases/download/0.7.4-security/MeloX-Android-0.7.4-security-arm64-v8a.apk"}]}]""",
+            supportedAbis = listOf("arm64-v8a"),
         )
         requireNotNull(release)
         assertEquals("0.7.4-security", release.version)
@@ -118,5 +119,45 @@ class MeloXUpdateClientTest {
 
         assertEquals("0.5.0", release.version)
         assertEquals("MeloX.apk", release.apkName)
+    }
+
+    @Test
+    fun releaseRevisionDoesNotRepeatOrDowngrade() {
+        assertFalse(client.isNewer("0.8.0-v1", "0.8.0"))
+        assertTrue(client.isNewer("0.8.0-v2", "0.8.0-v1"))
+        assertFalse(client.isNewer("0.8.0-v3", "0.8.0-v3"))
+        assertFalse(client.isNewer("0.8.0-v2", "0.8.0-v3"))
+        assertTrue(client.isNewer("0.8.1", "0.8.0-v3"))
+    }
+
+    @Test
+    fun githubSelectsDeviceAbiAndOrdersRevisionsBeforeDates() {
+        val body = """[
+            {"tag_name":"0.8.0-v2","html_url":"https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.0-v2","published_at":"2026-12-16T00:00:00Z"},
+            {"tag_name":"0.8.0-v3","html_url":"https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.0-v3","published_at":"2026-12-14T00:00:00Z","assets":[
+                {"name":"MeloX-arm64-v8a.apk","browser_download_url":"https://github.com/MeloX-Third/MeloX-Android/releases/download/0.8.0-v3/MeloX-arm64-v8a.apk"},
+                {"name":"MeloX-armeabi-v7a.apk","browser_download_url":"https://github.com/MeloX-Third/MeloX-Android/releases/download/0.8.0-v3/MeloX-armeabi-v7a.apk"}
+            ]}
+        ]""".trimIndent()
+        val arm32 = requireNotNull(client.parseReleases(body, listOf("armeabi-v7a")))
+        assertEquals("0.8.0-v3", arm32.version)
+        assertEquals("MeloX-armeabi-v7a.apk", arm32.apkName)
+        assertEquals("MeloX-arm64-v8a.apk", client.parseReleases(body, listOf("arm64-v8a", "armeabi-v7a"))?.apkName)
+        val x86 = requireNotNull(client.parseReleases(body, listOf("x86_64")))
+        assertEquals(null, x86.apkUrl)
+        assertTrue(x86.pageUrl.endsWith("/0.8.0-v3"))
+    }
+
+    @Test
+    fun incompatibleMirrorDefaultDoesNotOverrideMissingAbi() {
+        val body = """{
+            "version":"0.8.0",
+            "pageUrl":"https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.0",
+            "apkUrl":"https://mdl.lladlam.top/app/0.8.0/MeloX-arm64-v8a.apk",
+            "apkName":"MeloX-arm64-v8a.apk",
+            "assets":[{"abi":"arm64-v8a","name":"MeloX-arm64-v8a.apk","url":"https://mdl.lladlam.top/app/0.8.0/MeloX-arm64-v8a.apk"}]
+        }""".trimIndent()
+        assertEquals(null, client.parseManifest(body, listOf("armeabi-v7a")).apkUrl)
+        assertEquals("MeloX-arm64-v8a.apk", client.parseManifest(body, listOf("arm64-v8a")).apkName)
     }
 }
