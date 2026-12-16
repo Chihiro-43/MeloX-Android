@@ -15,6 +15,8 @@ import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseSearchClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
@@ -86,11 +88,13 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
         onResult: suspend (Result) -> Unit,
     ) = withContext(Dispatchers.IO) {
         require(targets.all { it.id != source })
-        val sourceProvider = registry.require(source)
+        val sourceProvider = registry[source]
         val matched = mutableMapOf<Pair<SourceId, MusicResourceId>, MusicTrack?>()
         for (playlist in playlists.distinctBy { it.id }) {
-            val tracks = attempt { tracks(sourceProvider, playlist) }
+            currentCoroutineContext().ensureActive()
+            val tracks = sourceProvider?.let { attempt { tracks(it, playlist) } }
             for (target in targets.distinctBy { it.id }) {
+                currentCoroutineContext().ensureActive()
                 var copied = 0
                 var unmatched = 0
                 val completed = tracks != null && attempt {
@@ -103,6 +107,7 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
                     }
                     require(destination.id.sourceId == target.id)
                     for (track in tracks) {
+                        currentCoroutineContext().ensureActive()
                         check(registry[target.id] === provider)
                         val key = target.id to track.id
                         if (key !in matched) {
@@ -117,6 +122,8 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
                             unmatched++
                             continue
                         }
+                        currentCoroutineContext().ensureActive()
+                        check(registry[target.id] === provider)
                         if (target.id.builtIn == MusicSource.Netease) {
                             neteaseOperations.addSongToPlaylist(match.id.value.toLong(), destination.id.value.toLong())
                         } else {
@@ -147,6 +154,7 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
         var page = 1
         do {
             check(registry[provider.sourceId] === provider)
+            currentCoroutineContext().ensureActive()
             val result = reader.playlistDetail(playlist, page++, PageSize)
             val more = result.hasMore ?: result.total?.let { tracks.size + result.tracks.size < it }
                 ?: (result.tracks.size == PageSize)

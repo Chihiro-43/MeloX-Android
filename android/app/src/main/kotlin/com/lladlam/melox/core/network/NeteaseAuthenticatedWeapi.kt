@@ -75,17 +75,15 @@ internal class NeteaseAuthenticatedWeapi(
 
         httpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
-            if (!response.isSuccessful) throw IOException("网易云请求失败：HTTP ${response.code}")
+            if (!response.isSuccessful) throw NeteaseRequestException(response.code, "网易云请求失败：HTTP ${response.code}")
             if (body.isBlank()) throw IOException("网易云返回了空响应")
             val result = JSONObject(body)
             val code = result.optInt("code", response.code)
             if (code !in 200..299) {
-                throw IOException(
-                    result.optString("message")
-                        .ifBlank { result.optString("msg") }
-                        .ifBlank { "请求失败（$code）" } +
-                        " | ${body.take(300)}",
-                )
+                val detail = result.optString("message").ifBlank { result.optString("msg") }
+                    .takeUnless { it.isBlank() || it == "成功" || it.equals("success", ignoreCase = true) }
+                    ?: "网易云请求失败"
+                throw NeteaseRequestException(code, "$detail（$code）")
             }
             return result
         }

@@ -30,6 +30,10 @@
     <string name="tab_settings">Ayarlar</string>
     <string name="tab_services">Müzik servisleri</string>
     <string name="tab_search">Ara</string>
+    <string name="search_previous_page">Önceki</string>
+    <string name="search_next_page">Sonraki</string>
+    <string name="search_page_number">Sayfa %1$d</string>
+    <string name="search_users">Kullanıcılar</string>
     <string name="tab_messages">Mesajlar</string>
     <string name="action_back">Geri</string>
     <string name="action_close">Kapat</string>

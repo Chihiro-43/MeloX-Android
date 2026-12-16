@@ -19,6 +19,26 @@ import java.io.File
  */
 class NeteaseLibraryCacheTest {
 
+    @Test
+    fun snapshotDoesNotPersistOrRestoreAppOwnedPlaylists() = runBlocking {
+        val dir = tempDir()
+        try {
+            val cache = NeteaseLibraryCache(dir)
+            val remote = NeteasePlaylistSummary(13L, "Online", null, 1, creatorName = "Me")
+            val local = remote.copy(id = -42L, name = "Local", isMeloXLocal = true)
+            cache.saveSnapshot(42, NeteaseLibrarySnapshot(listOf(local, remote), emptyList(), emptyList()))
+            val file = File(dir, "library_42.json")
+            val json = org.json.JSONObject(file.readText())
+            assertEquals(1, json.getJSONArray("playlists").length())
+            // A cache from older builds can contain the local row without its flag.
+            json.getJSONArray("playlists").put(org.json.JSONObject().put("id", local.id))
+            file.writeText(json.toString())
+            assertEquals(listOf(remote), cache.loadSnapshot(42)?.playlists)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun tempDir(): File {
         val dir = File.createTempFile("netease_cache_", "")
         dir.delete()

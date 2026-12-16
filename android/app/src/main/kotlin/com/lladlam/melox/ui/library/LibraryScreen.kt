@@ -404,7 +404,7 @@ fun LibraryScreen(
                 loading = false
                 return
             }
-            runCatching { client.snapshot(userId) }
+            runCatching { client.snapshot(userId, cachedRecentSongs = snapshot?.recentSongs.orEmpty()) }
                 .onSuccess { fresh ->
                     // ⚠⚠ 自动刷新**不许凭空缩小收藏列表**（2026-10-19 用户报障
                     //   「在 MeloX 喜欢的歌曲，过一段时间就被移除」）。
@@ -418,7 +418,7 @@ fun LibraryScreen(
                     //   ⇒ 现在先对账、再同时落到 UI 与磁盘，并用服务端自报的
                     //     `trackCount` 当裁决器（见 [reconcileLikedSongs]）。
                     val trusted = reconcileLikedSongs(fresh, cache.loadSnapshot(userId))
-                    snapshot = trusted
+                    snapshot = trusted.withUnifiedFavorites(appContext)
                     cache.saveSnapshot(userId, trusted)
                     runCatching { withContext(Dispatchers.IO) { collectionDetails.savedAlbums() } }
                         .onSuccess { albums ->

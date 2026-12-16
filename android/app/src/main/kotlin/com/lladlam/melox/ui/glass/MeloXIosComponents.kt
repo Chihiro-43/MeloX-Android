@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -139,11 +140,7 @@ fun MeloXIosListRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            // 默认仍是固定高度（与历史行为一致）；只有显式放开行数的调用方才允许整行变高。
-            .then(
-                if (subtitleMaxLines > 2) Modifier.heightIn(min = minHeight)
-                else Modifier.height(minHeight),
-            )
+            .heightIn(min = minHeight)
             .drawBehind {
                 if (showTopSeparator) {
                     drawLine(
@@ -162,14 +159,17 @@ fun MeloXIosListRow(
                     onClick = onClick,
                 ) else Modifier,
             )
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.let {
             it()
             Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            Modifier.weight(1f).padding(end = if (trailing != null || detail != null) 8.dp else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(title, style = MeloXTypography.body.inheritAmbientFamily(), color = MaterialTheme.colorScheme.onBackground)
             subtitle?.let {
                 Text(
@@ -184,8 +184,11 @@ fun MeloXIosListRow(
         detail?.let {
             Text(
                 it,
+                modifier = Modifier.widthIn(max = 128.dp),
                 style = MeloXTypography.subheadline.inheritAmbientFamily(),
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.52f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         trailing?.invoke()

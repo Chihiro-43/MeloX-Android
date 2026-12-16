@@ -384,11 +384,7 @@ private fun PluginCatalogContent(
             )
         }
         accountName?.let { Text(it, Modifier.padding(horizontal = 20.dp)) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(enabled = page > 1 && !loading, onClick = { page-- }) { Text("上一页") }
-            Text("第 $page 页", Modifier.padding(12.dp))
-            TextButton(enabled = hasMore && !loading, onClick = { page++ }) { Text("下一页") }
-        }
+        SearchPagination(page, hasMore, enabled = !loading && !mutationBusy) { page = it }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error) }
         if (rows.isNotEmpty()) LazyColumn(Modifier.weight(if (tracks.isEmpty()) 1f else .45f)) {

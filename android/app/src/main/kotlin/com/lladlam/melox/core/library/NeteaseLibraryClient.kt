@@ -2,6 +2,7 @@ package com.lladlam.melox.core.library
 
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.model.SearchSong
+import com.lladlam.melox.core.network.NeteaseRequestException
 import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -20,6 +21,7 @@ import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -51,11 +53,8 @@ internal fun isTruncatedSongDetailResponse(
  * 再补上 `song/like/get` 独有的 id（歌单 trackIds 被服务端截断时兜底）。
  * 两侧都按首次出现去重。
  */
-internal fun mergeLikedSongIds(likeIds: List<Long>, playlistIds: List<Long>): List<Long> {
-    if (playlistIds.isEmpty()) return likeIds
-    val known = playlistIds.toHashSet()
-    return playlistIds + likeIds.filterNot { it in known }
-}
+internal fun mergeLikedSongIds(likeIds: List<Long>, playlistIds: List<Long>): List<Long> =
+    (playlistIds + likeIds).distinct()
 
 /**
  * 收藏列表是否需要回读「我喜欢的音乐」歌单本体。
@@ -94,7 +93,10 @@ class NeteaseLibraryClient(
     private val syntheticDeviceId: String = randomHex(26).uppercase()
     private val authenticatedWeapi = com.lladlam.melox.core.network.NeteaseAuthenticatedWeapi(cookieProvider, httpClient)
 
-    suspend fun snapshot(userId: Long): NeteaseLibrarySnapshot = withContext(Dispatchers.IO) {
+    suspend fun snapshot(
+        userId: Long,
+        cachedRecentSongs: List<SearchSong> = emptyList(),
+    ): NeteaseLibrarySnapshot = withContext(Dispatchers.IO) {
         ensureLoggedIn()
         val allPlaylists = userPlaylistsBlocking(userId)
         // 「我喜欢的音乐」是 specialType == 5 的系统歌单。靠列表顺序取 firstOrNull() 是
@@ -132,7 +134,14 @@ class NeteaseLibraryClient(
             throw IOException("liked song details unavailable")
         }
         val liked = likedIds.mapNotNull(likedById::get)
-        val recent = recentSongsBlocking(100)
+        // History is optional. Keep the previous list only on failure, never on a valid empty response.
+        val recent = try {
+            recentSongsBlocking(100)
+        } catch (_: IOException) {
+            cachedRecentSongs
+        } catch (_: JSONException) {
+            cachedRecentSongs
+        }
         NeteaseLibrarySnapshot(playlists = playlists, likedSongs = liked, recentSongs = recent, likedPlaylistId = likedPlaylistId)
     }
 
@@ -479,17 +488,21 @@ class NeteaseLibraryClient(
         return ids.toList()
     }
 
-    fun recentSongsBlocking(limit: Int = 100): List<SearchSong> {
-        ensureLoggedIn()
-        val path = "/api/play-record/song/list"
-        val data = JSONObject().put("limit", limit)
-        val response = try {
+    // Some accounts receive HTTP 200 with a 404 payload from the web route.
+    // Only retry these read-only requests, and never retry an authentication error.
+    private fun authenticatedLibraryRead(path: String, data: JSONObject): JSONObject =
+        try {
             authenticatedWeapi.post(path, data)
         } catch (error: IOException) {
-            if (!error.message.orEmpty().contains("空响应")) throw error
+            if ((error as? NeteaseRequestException)?.code != 404 && !error.message.orEmpty().contains("空响应")) throw error
             eapi(path, data, true)
         }
-        val list = response.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
+
+    fun recentSongsBlocking(limit: Int = 100): List<SearchSong> {
+        ensureLoggedIn()
+        val response = authenticatedLibraryRead("/api/play-record/song/list", JSONObject().put("limit", limit))
+        val list = response.optJSONObject("data")?.optJSONArray("list")
+            ?: throw IOException("网易云没有返回最近播放列表")
         return buildList {
             for (index in 0 until list.length()) {
                 val songObject = list.optJSONObject(index)?.optJSONObject("data") ?: continue
@@ -599,12 +612,7 @@ class NeteaseLibraryClient(
         val path = "/api/v3/song/detail"
         val data = JSONObject().put("c", descriptors.toString())
         val authenticated = NeteaseSessionStore.containsMusicU(cookieProvider())
-        val response = if (authenticated) try {
-            authenticatedWeapi.post(path, data)
-        } catch (error: IOException) {
-            if (!error.message.orEmpty().contains("空响应")) throw error
-            eapi(path, data, true)
-        } else eapi(path, data, false)
+        val response = if (authenticated) authenticatedLibraryRead(path, data) else eapi(path, data, false)
         val songs = response.optJSONArray("songs") ?: JSONArray()
         // 服务端截断不返回错误码；响应填满上限却少于请求数时必须拆批，
         // 否则歌单、收藏和一起听会永久缺歌。单 id 不再拆分，已删除歌曲可正常结束。

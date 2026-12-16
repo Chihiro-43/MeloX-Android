@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.search
 
+import android.widget.Toast
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 import com.lladlam.melox.ui.state.rememberRetainedPageState
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
@@ -55,7 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -75,13 +77,16 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +107,7 @@ import com.lladlam.melox.core.music.model.MusicArtistSummary
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.CatalogSearchCapability
@@ -115,6 +121,8 @@ import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.music.provider.UnifiedMusicService
 import com.lladlam.melox.core.network.MeloXSearchKind
+import com.lladlam.melox.core.network.NeteaseClipboardLink
+import com.lladlam.melox.core.network.NeteaseClipboardTarget
 import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.network.MeloXSearchMediaItem
 import com.lladlam.melox.core.network.NeteaseSearchClient
@@ -161,7 +169,34 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class SearchBackAction { ClearOverlay, ClearQuery, SwitchToHome }
+/** Input and its results are retained as a unit. A cleared field cannot reuse a stale "loaded" flag. */
+internal data class SearchQuery(
+    val source: MusicSource,
+    val keyword: String,
+    val kind: MeloXSearchKind,
+    val unifiedSources: Set<SourceId>,
+) {
+    val linkedSongId: Long? = if (source == MusicSource.Netease) {
+        (NeteaseClipboardLink.parse(keyword) as? NeteaseClipboardTarget.Song)?.id
+    } else null
+    val unified: Boolean get() = linkedSongId == null && kind == MeloXSearchKind.Songs && unifiedSources.size > 1
+}
+
+private sealed interface SearchResults {
+    val hasMore: Boolean get() = false
+
+    data class Songs(val songs: List<SearchSong>, override val hasMore: Boolean = false) : SearchResults
+    data class Tracks(
+        val tracks: List<MusicTrack>,
+        override val hasMore: Boolean,
+        val failures: List<UnifiedMusicService.SearchFailure> = emptyList(),
+    ) : SearchResults
+    data class Media(val items: List<MeloXSearchMediaItem>) : SearchResults
+    data class Collections(
+        val items: List<ProviderSearchDestination>,
+        override val hasMore: Boolean,
+    ) : SearchResults
+}
 
 data class MeloXSearchLaunch(val query: String, val kind: MeloXSearchKind, val nonce: Long = System.nanoTime())
 object MeloXSearchLaunchBus {
@@ -288,8 +323,7 @@ private sealed interface SearchSubPage {
 @Composable
 fun SearchScreen(
     source: MusicSource = MusicSource.Netease,
-    backClearSignal: MutableState<SearchBackAction> = remember { mutableStateOf(SearchBackAction.SwitchToHome) },
-    onSearchBackState: (SearchBackAction) -> Unit = {},
+    backEnabled: Boolean = true,
     onSearchExit: () -> Unit = {},
     onOpenRecognition: () -> Unit = {},
     pluginSourceId: String? = null,
@@ -300,7 +334,6 @@ fun SearchScreen(
     val songClient = remember(appContext) { NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
     val universal = remember(appContext) { NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
     val library = remember(appContext) { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(appContext) }) }
-    val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
     val providerRegistry = remember(appContext) { MeloXMusicProviders.create(appContext) }
     val currentProvider = remember(source, providerRegistry) { providerRegistry.require(source) }
     val providerSongSearch = currentProvider as? SearchCapability
@@ -310,23 +343,24 @@ fun SearchScreen(
     val unifiedEnabled = MusicProviderSelectionStore.unifiedEnabled(appContext)
     val unifiedSources = MusicProviderSelectionStore.unifiedSourceIds(appContext)
 
-    val availableKinds = remember(source, providerCatalog) {
+    val podcastsEnabled = MeloXSettingsRuntime.podcastsEnabled
+    val availableKinds = remember(source, currentProvider, podcastsEnabled) {
         if (source == MusicSource.Netease) {
-            MeloXSearchKind.entries.filter { it != MeloXSearchKind.Podcasts || MeloXSettingsRuntime.podcastsEnabled }
+            MeloXSearchKind.entries.filter { it != MeloXSearchKind.Podcasts || podcastsEnabled }
         } else {
             buildList {
                 add(MeloXSearchKind.Songs)
                 if (providerCatalog != null) {
-                    add(MeloXSearchKind.Playlists)
-                    add(MeloXSearchKind.Albums)
-                    add(MeloXSearchKind.Artists)
+                    if (currentProvider is PlaylistCapability) add(MeloXSearchKind.Playlists)
+                    if (currentProvider is AlbumCapability) add(MeloXSearchKind.Albums)
+                    if (currentProvider is ArtistCapability) add(MeloXSearchKind.Artists)
                 }
             }
         }
     }
 
     var query by rememberSaveable(source.name) { mutableStateOf("") }
-    var selectedPlugin by rememberSaveable(source.name, pluginSourceId) { mutableStateOf(pluginSourceId) }
+    var selectedPlugin by remember(source.name, pluginSourceId) { mutableStateOf(pluginSourceId) }
     val pluginGeneration by providerRegistry.changes.collectAsState()
     val neteaseSearchBinding = LegacyNeteaseSearch.binding
     remember(appContext) { neteaseSearchBinding.initialize(appContext) }
@@ -341,19 +375,20 @@ fun SearchScreen(
     var searchTrigger by rememberSaveable(source.name) { mutableIntStateOf(0) }
     var skipSearchDebounce by rememberSaveable(source.name) { mutableStateOf(false) }
     var kind by rememberSaveable(source.name) { mutableStateOf(MeloXSearchKind.Songs) }
-    var songs by rememberRetainedPageState(source) { mutableStateOf<List<SearchSong>>(emptyList()) }
-    var providerSongs by rememberRetainedPageState(source) { mutableStateOf<List<MusicTrack>>(emptyList()) }
-    var providerPlaylists by rememberRetainedPageState(source) { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
-    var providerAlbums by rememberRetainedPageState(source) { mutableStateOf<List<MusicAlbumSummary>>(emptyList()) }
-    var providerArtists by rememberRetainedPageState(source) { mutableStateOf<List<MusicArtistSummary>>(emptyList()) }
+    val keyword = query.trim()
+    val request = remember(source, keyword, kind, unifiedEnabled, unifiedSources) {
+        SearchQuery(source, keyword, kind, if (unifiedEnabled) unifiedSources else emptySet())
+    }
+    var searchPage by rememberRetainedPageState(request, selectedPlugin) { mutableIntStateOf(1) }
+    val page = searchPage
+    val resultState = rememberRetainedPageState(
+        request, selectedPlugin, page, searchTrigger, pluginGeneration, neteasePluginSearchEnabled,
+    ) { mutableStateOf<SearchResults?>(null) }
+    val results = resultState.value
+    var searchError by remember(resultState) { mutableStateOf<String?>(null) }
     var providerRecommendations by rememberRetainedPageState(source) { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
-    var unifiedFailures by remember(source) { mutableStateOf<List<UnifiedMusicService.SearchFailure>>(emptyList()) }
-    var providerSearchPage by rememberRetainedPageState(source, kind, query, unifiedSources, selectedPlugin) { mutableStateOf(1) }
-    var providerSearchHasMore by rememberRetainedPageState(source, kind, query) { mutableStateOf(false) }
-    var media by rememberRetainedPageState(source) { mutableStateOf<List<MeloXSearchMediaItem>>(emptyList()) }
     var recommendations by rememberRetainedPageState(source) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var categoryTitle by rememberSaveable(source) { mutableStateOf<String?>(null) }
-    var categoryPlaylists by rememberRetainedPageState(source) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var selectedDetail by rememberRetainedPageState(source) { mutableStateOf<SearchDetailDestination?>(null) }
     // 详情覆盖层的内容与可见性必须拆成两个 state：返回时只关 selectedDetail，
     // overlayDetail 一直保留到退出过渡跑完。否则返回瞬间 let 取到空、详情子树被
@@ -365,24 +400,26 @@ fun SearchScreen(
     //   退出途中再点卡直接改向即可 —— 排队会把点击压到 ~350ms 后才响应（＝「退出后不能立刻点击」）。
     // 整页子页面（分类页 / 播客页 / 没有 hero 的详情页）的**内容**：同样的道理，
     // 打开时写入、返回时不清，可见性由 subPageOpen 实时推导。
-    var subPageContent by rememberRetainedPageState(source) { mutableStateOf<SearchSubPage?>(null) }
-    val detailBackProgress = remember { Animatable(0f) }
     var podcastDiscovery by rememberSaveable(source) { mutableStateOf(false) }
-    var loading by remember(source) { mutableStateOf(false) }
-    var error by remember(source) { mutableStateOf<String?>(null) }
+    var subPageContent by rememberRetainedPageState(source) {
+        mutableStateOf<SearchSubPage?>(
+            if (podcastDiscovery) SearchSubPage.Podcast else categoryTitle?.let { SearchSubPage.Category(it) },
+        )
+    }
+    val detailBackProgress = remember { Animatable(0f) }
     var selectedActionSong by rememberRetainedPageState(source) { mutableStateOf<SearchSong?>(null) }
     val launchRequest = MeloXSearchLaunchBus.request
-    var loadedSearch by rememberRetainedPageState(source) { mutableStateOf<List<Any?>?>(null) }
-
-    val visibleSongs = songs
-    val visibleProviderSongs = providerSongs
+    val visibleSongs = (results as? SearchResults.Songs)?.songs.orEmpty()
 
     // 顶部折叠头驱动 —— 复刻 [ExploreCollapsingHeader] 的精确逻辑：折叠进度直接由
     // 子列表自身的 firstVisibleItemScrollOffset 驱动（与发现页同款），不依赖嵌套滚动
     // 连接。首屏内随 offset 从 0→1 收缩；越过首屏（index>0）后强制保持折叠、不回弹。
     val density = LocalDensity.current
     val collapseDistancePx = with(density) { 120.dp.toPx() }
-    val listState = rememberLazyListState()
+    val browseState = rememberLazyListState()
+    val listState = if (keyword.isEmpty()) browseState else key(source, keyword, kind, page, selectedPlugin, searchTrigger) {
+        rememberLazyListState()
+    }
     // ⚠⚠ 这里**故意不** `by` 展开成 Float：折叠进度随滚动每帧变化，一旦在 SearchScreen
     //   主体的组合期读取，整个页面（含下方结果列表 `Box(weight(1f))`）就会每帧重组 ——
     //   滚动时的稳定掉帧源。改为把 State 对象往下传给独立的 [SearchCollapsingTitle]，
@@ -406,8 +443,8 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(source) {
-        if (recommendations.isNotEmpty() || providerRecommendations.isNotEmpty()) return@LaunchedEffect
+    LaunchedEffect(source, selectedPlugin) {
+        if (selectedPlugin != null || recommendations.isNotEmpty() || providerRecommendations.isNotEmpty()) return@LaunchedEffect
         if (source == MusicSource.Netease) {
             runCatching { library.explorePlaylists("推荐歌单", 10) }
                 .onSuccess { recommendations = it }
@@ -420,162 +457,84 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration, neteasePluginSearchEnabled) {
-        val requestKey = listOf(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration, neteasePluginSearchEnabled)
-        if (loadedSearch == requestKey) return@LaunchedEffect
-        providerSearchHasMore = false
-        if (selectedPlugin != null) return@LaunchedEffect
-        val keyword = query.trim()
-        if (keyword.isBlank()) {
-            songs = emptyList()
-            providerSongs = emptyList()
-            providerPlaylists = emptyList()
-            providerAlbums = emptyList()
-            providerArtists = emptyList()
-            unifiedFailures = emptyList()
-            media = emptyList()
-            error = null
-            loading = false
+    LaunchedEffect(resultState) {
+        if (selectedPlugin != null || keyword.isEmpty() || resultState.value != null) return@LaunchedEffect
+        if (request.linkedSongId != null && kind != MeloXSearchKind.Songs) {
+            kind = MeloXSearchKind.Songs
             return@LaunchedEffect
         }
-        if (!skipSearchDebounce) delay(1500)
+        if (!skipSearchDebounce) delay(1_500)
         skipSearchDebounce = false
-        loading = true
-        error = null
-
-        val linkedId = if (source == MusicSource.Netease) parseSongLink(keyword) else null
-        if (linkedId != null) {
-            providerSongs = emptyList()
-            unifiedFailures = emptyList()
-            runCatching { universal.songDetail(linkedId) }
-                .onSuccess {
-                    songs = listOfNotNull(it)
-                    media = emptyList()
-                    kind = MeloXSearchKind.Songs
-                }
-                .onFailure { error = it.message ?: "无法读取歌曲链接" }
-            loading = false
-            if (error == null) loadedSearch = requestKey
-            return@LaunchedEffect
-        }
-
-        when (kind) {
-            MeloXSearchKind.Songs -> {
-                media = emptyList()
-                providerPlaylists = emptyList()
-                providerAlbums = emptyList()
-                providerArtists = emptyList()
-                if (unifiedEnabled && unifiedSources.size > 1) {
-                    songs = emptyList()
-                    runCatching {
-                        withContext(Dispatchers.IO) {
-                            unifiedService.searchSourceIds(
-                                query = keyword,
-                                sources = unifiedSources,
-                                page = providerSearchPage,
-                                pageSizePerProvider = 25,
-                            )
+        try {
+            resultState.value = withContext(Dispatchers.IO) {
+                when {
+                    request.linkedSongId != null ->
+                        SearchResults.Songs(listOfNotNull(universal.songDetail(request.linkedSongId)))
+                    request.unified -> {
+                        val result = unifiedService.searchSourceIds(keyword, request.unifiedSources, page, 25)
+                        SearchResults.Tracks(
+                            result.aggregated.mapNotNull { it.recommendation?.track }.ifEmpty { result.tracks },
+                            hasMore = result.pages.values.any { it.hasMore },
+                            failures = result.failures,
+                        )
+                    }
+                    source == MusicSource.Netease && request.kind == MeloXSearchKind.Songs -> {
+                        val result = LegacyNeteaseSearch.search(appContext, keyword, page, 20)
+                            ?: songClient.searchSongPage(keyword, page, 20)
+                        SearchResults.Songs(songClient.ensureArtwork(result.items.distinctBy { it.id }), result.hasMore)
+                    }
+                    source == MusicSource.Netease ->
+                        SearchResults.Media(universal.searchMedia(keyword, request.kind).distinctBy { it.id })
+                    request.kind == MeloXSearchKind.Songs -> {
+                        val search = requireNotNull(providerSongSearch) {
+                            context.getString(R.string.search_songs_unavailable, source.displayName)
                         }
-                    }.onSuccess { result ->
-                        providerSongs = result.aggregated.mapNotNull { it.recommendation?.track }.ifEmpty { result.tracks }
-                        unifiedFailures = result.failures
-                        providerSearchHasMore = result.pages.values.any { it.hasMore }
-                    }.onFailure { failure ->
-                        if (failure is CancellationException) throw failure
-                        providerSongs = emptyList()
-                        unifiedFailures = emptyList()
-                        error = failure.message ?: "搜索失败"
+                        val result = search.searchSongs(keyword, page, 50)
+                        SearchResults.Tracks(result.items, result.hasMore)
                     }
-                } else if (source == MusicSource.Netease) {
-                    providerSongs = emptyList()
-                    unifiedFailures = emptyList()
-                    runCatching {
-                        val result = LegacyNeteaseSearch.search(appContext, keyword, 1, 20)
-                        songClient.ensureArtwork(result?.items ?: songClient.searchSongs(keyword))
-                    }
-                        .onSuccess { songs = it }
-                        .onFailure {
-                            if (it is CancellationException) throw it
-                            error = it.message ?: "搜索失败"
+                    else -> {
+                        val catalog = requireNotNull(providerCatalog) {
+                            context.getString(R.string.search_kind_unavailable, source.displayName, request.kind.title)
                         }
-                } else {
-                    songs = emptyList()
-                    unifiedFailures = emptyList()
-                    val capability = providerSongSearch
-                    if (capability == null) {
-                        providerSongs = emptyList()
-                        error = "${source.displayName} 当前没有歌曲搜索能力"
-                    } else {
-                        runCatching {
-                            withContext(Dispatchers.IO) { capability.searchSongs(keyword, page = providerSearchPage, pageSize = 50) }
-                        }.onSuccess { providerSongs = it.items; providerSearchHasMore = it.hasMore }
-                            .onFailure { error = it.message ?: "搜索失败" }
+                        val result = when (request.kind) {
+                            MeloXSearchKind.Playlists -> catalog.searchPlaylists(keyword, page, 40).let {
+                                SearchResults.Collections(it.items.map(ProviderSearchDestination::Playlist), it.hasMore)
+                            }
+                            MeloXSearchKind.Albums -> catalog.searchAlbums(keyword, page, 40).let {
+                                SearchResults.Collections(it.items.map(ProviderSearchDestination::Album), it.hasMore)
+                            }
+                            MeloXSearchKind.Artists -> catalog.searchArtists(keyword, page, 40).let {
+                                SearchResults.Collections(it.items.map(ProviderSearchDestination::Artist), it.hasMore)
+                            }
+                            else -> error(context.getString(R.string.search_kind_unavailable, source.displayName, request.kind.title))
+                        }
+                        result.copy(items = result.items.distinctBy { it.key })
                     }
                 }
             }
-
-            MeloXSearchKind.Playlists -> {
-                songs = emptyList(); providerSongs = emptyList(); media = emptyList(); unifiedFailures = emptyList()
-                if (source == MusicSource.Netease) {
-                    runCatching { universal.searchMedia(keyword, kind) }
-                        .onSuccess { media = it }
-                        .onFailure { error = it.message ?: "搜索失败" }
-                } else {
-                    val capability = providerCatalog
-                    if (capability == null || currentProvider !is PlaylistCapability) error = "${source.displayName} 当前没有可用的歌单详情能力"
-                    else runCatching {
-                        withContext(Dispatchers.IO) { capability.searchPlaylists(keyword, page = 1, pageSize = 40).items }
-                    }.onSuccess { providerPlaylists = it }
-                        .onFailure { error = it.message ?: "搜索失败" }
-                }
-            }
-
-            MeloXSearchKind.Albums -> {
-                songs = emptyList(); providerSongs = emptyList(); media = emptyList(); unifiedFailures = emptyList()
-                if (source == MusicSource.Netease) {
-                    runCatching { universal.searchMedia(keyword, kind) }
-                        .onSuccess { media = it }
-                        .onFailure { error = it.message ?: "搜索失败" }
-                } else {
-                    val capability = providerCatalog
-                    if (capability == null || currentProvider !is AlbumCapability) error = "${source.displayName} 当前没有可用的专辑详情能力"
-                    else runCatching {
-                        withContext(Dispatchers.IO) { capability.searchAlbums(keyword, page = 1, pageSize = 40).items }
-                    }.onSuccess { providerAlbums = it }
-                        .onFailure { error = it.message ?: "搜索失败" }
-                }
-            }
-
-            MeloXSearchKind.Artists -> {
-                songs = emptyList(); providerSongs = emptyList(); media = emptyList(); unifiedFailures = emptyList()
-                if (source == MusicSource.Netease) {
-                    runCatching { universal.searchMedia(keyword, kind) }
-                        .onSuccess { media = it }
-                        .onFailure { error = it.message ?: "搜索失败" }
-                } else {
-                    val capability = providerCatalog
-                    if (capability == null || currentProvider !is ArtistCapability) error = "${source.displayName} 当前没有可用的歌手详情能力"
-                    else runCatching {
-                        withContext(Dispatchers.IO) { capability.searchArtists(keyword, page = 1, pageSize = 40).items }
-                    }.onSuccess { providerArtists = it }
-                        .onFailure { error = it.message ?: "搜索失败" }
-                }
-            }
-
-            else -> {
-                providerSongs = emptyList(); unifiedFailures = emptyList()
-                if (source != MusicSource.Netease) {
-                    media = emptyList()
-                    error = "${source.displayName} 不提供${kind.title}搜索"
-                } else {
-                    runCatching { universal.searchMedia(keyword, kind) }
-                        .onSuccess { media = it; songs = emptyList() }
-                        .onFailure { error = it.message ?: "搜索失败" }
-                }
-            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            searchError = failure.message ?: context.getString(
+                if (request.linkedSongId != null) R.string.search_link_failed else R.string.search_failed,
+            )
         }
-        if (error == null) loadedSearch = requestKey
-        loading = false
+    }
+
+    fun submitSearch() {
+        skipSearchDebounce = true
+        searchTrigger++
+    }
+
+    fun clearQuery() {
+        query = ""
+        skipSearchDebounce = false
+    }
+
+    fun showActionError(failure: Throwable, fallback: Int) {
+        scope.launch {
+            Toast.makeText(appContext, failure.message ?: context.getString(fallback), Toast.LENGTH_SHORT).show()
+        }
     }
 
     // 走「右侧滑入覆盖层」的详情：封面能从搜索结果卡片一镜到底接进详情 hero 的那几类。
@@ -644,46 +603,10 @@ fun SearchScreen(
             overlayDetail = null
         }
     }
-    // The host-level BackHandler always wins over the system back button, so the
-    // search page reports its current back action to the host through
-    // onSearchBackState. The host reads it inside its own BackHandler and either
-    // clears the query/overlay (via backClearSignal) or switches to the home
-    // page. The search page never writes backClearSignal itself, otherwise
-    // reacting to an overlay would clear the overlay and loop forever.
-    LaunchedEffect(query, podcastDiscovery, selectedDetail, categoryTitle, overlayDestination) {
-        onSearchBackState(
-            when {
-                overlayDestination != null || podcastDiscovery || selectedDetail != null || categoryTitle != null ->
-                    SearchBackAction.ClearOverlay
-                query.isNotBlank() -> SearchBackAction.ClearQuery
-                else -> SearchBackAction.SwitchToHome
-            },
-        )
+    BackHandler(enabled = backEnabled && !subPageOpen && overlayDestination == null && query.isNotEmpty()) {
+        clearQuery()
     }
-    var backActionConsumed by remember { mutableStateOf(SearchBackAction.SwitchToHome) }
-    LaunchedEffect(backClearSignal.value, backActionConsumed) {
-        val action = backClearSignal.value
-        if (action == SearchBackAction.SwitchToHome || action == backActionConsumed) return@LaunchedEffect
-        backActionConsumed = action
-        when (action) {
-            SearchBackAction.ClearOverlay -> {
-                podcastDiscovery = false
-                selectedDetail = null
-                categoryTitle = null
-                // ⚠ 这里**不清** categoryPlaylists：分类页要留着列表才播得完退场动画，
-                // 下次打开会先 loading=true 再覆盖，不会闪到旧数据。
-                error = null
-            }
-            SearchBackAction.ClearQuery -> {
-                query = ""
-                skipSearchDebounce = false
-                searchTrigger += 1
-            }
-            SearchBackAction.SwitchToHome -> Unit
-        }
-        backClearSignal.value = SearchBackAction.SwitchToHome
-    }
-    PredictiveBackHandler(enabled = overlayDestination != null) {
+    PredictiveBackHandler(enabled = backEnabled && overlayDestination != null) {
         try {
             it.collect { event -> detailBackProgress.snapTo(event.progress) }
             // 先启动退出过渡：此刻位移仍停在手势落点上，封面从这里一镜到底
@@ -696,11 +619,10 @@ fun SearchScreen(
             detailBackProgress.animateTo(0f, tween(160))
         }
     }
-    BackHandler(enabled = overlayDestination == null && (podcastDiscovery || selectedDetail != null || categoryTitle != null)) {
+    BackHandler(enabled = backEnabled && overlayDestination == null && (podcastDiscovery || selectedDetail != null || categoryTitle != null)) {
         when {
             podcastDiscovery -> podcastDiscovery = false
             selectedDetail != null -> selectedDetail = null
-            // 只关可见性；categoryPlaylists 留给退场动画用（下次打开先 loading=true 再覆盖）。
             else -> categoryTitle = null
         }
     }
@@ -755,9 +677,8 @@ fun SearchScreen(
         SearchField(
             value = query,
             onValueChange = { query = it; skipSearchDebounce = false },
-            onSearch = { skipSearchDebounce = true; searchTrigger += 1 },
-            source = source,
-            onBack = { if (query.isNotBlank()) query = "" else onSearchExit() },
+            onSearch = ::submitSearch,
+            onBack = { if (query.isNotEmpty()) clearQuery() else onSearchExit() },
             onOpenRecognition = onOpenRecognition,
         )
         PluginUiEntries(PluginUiSlot.Search, initialQuery = query, compact = true)
@@ -776,7 +697,12 @@ fun SearchScreen(
             }
         }
         if (query.isNotBlank() && selectedPlugin == null) {
-            SearchScopes(kind = kind, availableKinds = availableKinds, onKind = { kind = it })
+            SearchScopes(kind = kind, availableKinds = availableKinds, onKind = {
+                if (kind != it) {
+                    skipSearchDebounce = true
+                    kind = it
+                }
+            })
         }
 
         Box(Modifier.weight(1f)) {
@@ -787,22 +713,15 @@ fun SearchScreen(
                     recommendations = recommendations,
                     onPlaylist = { openDetail(SearchDetailDestination.Netease(it.asSearchItem())) },
                     sharedTransitionScope = searchSharedScope,
-                     selectedKey = homeSelectedKey,
-                     onCategory = { category ->
-                         onDetailSelected()
+                    selectedKey = homeSelectedKey,
+                    onCategory = { category ->
+                        onDetailSelected()
                         if (category == "播客") {
                             subPageContent = SearchSubPage.Podcast
                             podcastDiscovery = true
                         } else {
                             subPageContent = SearchSubPage.Category(category)
                             categoryTitle = category
-                            loading = true; error = null
-                            scope.launch {
-                                runCatching { library.explorePlaylists(category, 50) }
-                                    .onSuccess { categoryPlaylists = it }
-                                    .onFailure { error = it.message ?: "类别加载失败" }
-                                loading = false
-                            }
                         }
                     },
                 )
@@ -814,84 +733,78 @@ fun SearchScreen(
                     sharedTransitionScope = searchSharedScope,
                     selectedKey = homeSelectedKey,
                 )
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                searchError != null -> Column(
+                    Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(searchError.orEmpty(), color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = ::submitSearch) { Text(stringResource(R.string.account_retry)) }
+                    if (page > 1) {
+                        TextButton(onClick = { skipSearchDebounce = true; searchPage = page - 1 }) {
+                            Text(stringResource(R.string.search_previous_page))
+                        }
+                    }
+                }
+                results == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = SearchAccent)
                 }
-                error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                }
-                // The render branch must use the same predicate as the fetch branch
-                // (unifiedEnabled && unifiedSources.size > 1). Otherwise enabling unified
-                // search with a single source renders an empty provider list while the
-                // legacy NetEase results were fetched successfully and discarded.
-                kind == MeloXSearchKind.Songs &&
-                    ((unifiedEnabled && unifiedSources.size > 1) || source != MusicSource.Netease) ->
-                    Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(enabled = providerSearchPage > 1, onClick = { providerSearchPage-- }) { Text("上一页") }
-                        Text("第 $providerSearchPage 页", Modifier.padding(12.dp))
-                        TextButton(enabled = providerSearchHasMore, onClick = { providerSearchPage++ }) { Text("下一页") }
+                else -> Column(Modifier.fillMaxSize()) {
+                    SearchPagination(page, results.hasMore) { newPage ->
+                        skipSearchDebounce = true
+                        searchPage = newPage
                     }
-                    Box(Modifier.weight(1f)) { ProviderSearchSongResults(
-                    state = listState,
-                    values = visibleProviderSongs,
-                    failures = unifiedFailures,
-                    showSource = unifiedEnabled,
-                    onPlay = { index ->
-                        ProviderPlaybackCommands.playQueueAt(
-                            context = context,
-                            tracks = visibleProviderSongs,
-                            selectedIndex = index,
-                            onFailure = { failure -> error = failure.message ?: "播放失败" },
-                        )
-                    },
-                ) }
+                    Box(Modifier.weight(1f)) {
+                        when (results) {
+                            is SearchResults.Tracks -> ProviderSearchSongResults(
+                                state = listState,
+                                values = results.tracks,
+                                failures = results.failures,
+                                showSource = request.unified,
+                                onPlay = { index ->
+                                    ProviderPlaybackCommands.playQueueAt(
+                                        context = context,
+                                        tracks = results.tracks,
+                                        selectedIndex = index,
+                                        onFailure = { showActionError(it, R.string.search_play_failed) },
+                                    )
+                                },
+                            )
+                            is SearchResults.Songs -> SearchSongResults(
+                                state = listState,
+                                values = results.songs,
+                                onPlay = { song -> PlaybackCommands.playQueue(context, results.songs, song.id) },
+                                onMore = { selectedActionSong = it },
+                                onLike = { song ->
+                                    NeteaseFavoriteSync.submit(context, song.id, true) { result ->
+                                        result.onFailure { showActionError(it, R.string.library_add_failed) }
+                                    }
+                                },
+                            )
+                            is SearchResults.Collections -> ProviderSearchMediaResults(
+                                state = listState,
+                                values = results.items,
+                                onOpen = { openDetail(SearchDetailDestination.Provider(it)) },
+                                sharedTransitionScope = searchSharedScope,
+                                selectedKey = homeSelectedKey,
+                            )
+                            is SearchResults.Media -> SearchMediaResults(
+                                state = listState,
+                                values = results.items,
+                                onOpen = { item ->
+                                    when (item.kind) {
+                                        MeloXSearchKind.Albums, MeloXSearchKind.Artists, MeloXSearchKind.Podcasts ->
+                                            MeloXCollectionDetailActivity.launch(context, item)
+                                        MeloXSearchKind.Users -> MeloXAccountActivity.launch(context, item.id)
+                                        else -> openDetail(SearchDetailDestination.Netease(item))
+                                    }
+                                },
+                                sharedTransitionScope = searchSharedScope,
+                                selectedKey = homeSelectedKey,
+                            )
+                        }
+                    }
                 }
-                kind == MeloXSearchKind.Songs -> SearchSongResults(
-                    state = listState,
-                    values = visibleSongs,
-                    onPlay = { song -> PlaybackCommands.playQueue(context, visibleSongs, song.id) },
-                    onMore = { selectedActionSong = it },
-                    onLike = { song ->
-                        NeteaseFavoriteSync.submit(context, song.id, true) { result ->
-                            scope.launch {
-                                result.onFailure { error = it.message ?: "添加到资料库失败" }
-                            }
-                        }
-                    },
-                )
-                source != MusicSource.Netease && kind == MeloXSearchKind.Playlists -> ProviderSearchMediaResults(
-                    state = listState,
-                    values = providerPlaylists.map { ProviderSearchDestination.Playlist(it) },
-                    onOpen = { openDetail(SearchDetailDestination.Provider(it)) },
-                    sharedTransitionScope = searchSharedScope,
-                    selectedKey = homeSelectedKey,
-                )
-                source != MusicSource.Netease && kind == MeloXSearchKind.Albums -> ProviderSearchMediaResults(
-                    state = listState,
-                    values = providerAlbums.map { ProviderSearchDestination.Album(it) },
-                    onOpen = { openDetail(SearchDetailDestination.Provider(it)) },
-                    sharedTransitionScope = searchSharedScope,
-                    selectedKey = homeSelectedKey,
-                )
-                source != MusicSource.Netease && kind == MeloXSearchKind.Artists -> ProviderSearchMediaResults(
-                    state = listState,
-                    values = providerArtists.map { ProviderSearchDestination.Artist(it) },
-                    onOpen = { openDetail(SearchDetailDestination.Provider(it)) },
-                )
-                else -> SearchMediaResults(
-                    state = listState,
-                    values = media,
-                    onOpen = { item ->
-                        when (item.kind) {
-                            MeloXSearchKind.Albums, MeloXSearchKind.Artists, MeloXSearchKind.Podcasts -> MeloXCollectionDetailActivity.launch(context, item)
-                            MeloXSearchKind.Users -> MeloXAccountActivity.launch(context, item.id)
-                            else -> openDetail(SearchDetailDestination.Netease(item))
-                        }
-                    },
-                    sharedTransitionScope = searchSharedScope,
-                    selectedKey = homeSelectedKey,
-                )
             }
         }
             }
@@ -931,10 +844,8 @@ fun SearchScreen(
                 ) else MeloXSubPagePlaceholder()
                 is SearchSubPage.Category -> SearchCategoryPage(
                     title = page.title,
-                    values = categoryPlaylists,
-                    loading = loading,
-                    error = error,
-                    onBack = { categoryTitle = null; error = null },
+                    library = library,
+                    onBack = { categoryTitle = null },
                     onPlaylist = { openDetail(SearchDetailDestination.Netease(it.asSearchItem())) },
                     sharedTransitionScope = searchSharedScope,
                     selectedKey = selectedDetail?.key,
@@ -983,6 +894,29 @@ fun SearchScreen(
             visible = true,
             onDismiss = { selectedActionSong = null },
         )
+    }
+}
+
+@Composable
+internal fun SearchPagination(
+    page: Int,
+    hasMore: Boolean,
+    enabled: Boolean = true,
+    onPage: (Int) -> Unit,
+) {
+    if (page <= 1 && !hasMore) return
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        TextButton(enabled = enabled && page > 1, onClick = { onPage(page - 1) }) {
+            Text(stringResource(R.string.search_previous_page))
+        }
+        Text(stringResource(R.string.search_page_number, page), style = MaterialTheme.typography.bodyMedium)
+        TextButton(enabled = enabled && hasMore, onClick = { onPage(page + 1) }) {
+            Text(stringResource(R.string.search_next_page))
+        }
     }
 }
 
@@ -1069,26 +1003,40 @@ private fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     onSearch: () -> Unit,
-    source: MusicSource,
     onBack: () -> Unit,
     onOpenRecognition: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val showBack = focused || value.isNotEmpty()
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val clearDescription = stringResource(R.string.search_clear)
+    val searchDescription = stringResource(R.string.search_content_description)
+    val recognitionDescription = stringResource(R.string.home_action_recognize)
+    fun submit() {
+        if (value.isBlank()) return
+        focusManager.clearFocus()
+        onSearch()
+    }
     MeloXGlassTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier
-            .padding(horizontal = 20.dp),
+        modifier = Modifier.padding(horizontal = 20.dp),
+        inputFocusRequester = focusRequester,
         leadingContent = {
             MeloXSearchBackMorphIcon(
-                focused = focused,
+                focused = showBack,
                 modifier = Modifier
                     .size(44.dp)
-                    .clickable(role = Role.Button, onClick = onBack)
+                    .clickable(role = Role.Button) {
+                        if (showBack) {
+                            focusManager.clearFocus()
+                            onBack()
+                        } else focusRequester.requestFocus()
+                    }
                     .padding(11.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f),
-                contentDescription = stringResource(if (focused) R.string.action_back else R.string.tab_search),
+                contentDescription = if (showBack) stringResource(R.string.action_back) else searchDescription,
             )
         },
         placeholder = stringResource(R.string.search_placeholder),
@@ -1098,8 +1046,8 @@ private fun SearchField(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clickable(role = Role.Button) { onSearch() }
-                            .semantics { contentDescription = "搜索" },
+                            .clickable(role = Role.Button) { submit() }
+                            .semantics { contentDescription = searchDescription },
                         contentAlignment = Alignment.Center,
                     ) {
                         MeloXSymbolIcon(
@@ -1128,7 +1076,7 @@ private fun SearchField(
                         modifier = Modifier
                             .size(44.dp)
                             .clickable(role = Role.Button) { onOpenRecognition() }
-                            .semantics { contentDescription = "听歌识曲" },
+                            .semantics { contentDescription = recognitionDescription },
                         contentAlignment = Alignment.Center,
                     ) {
                         // Microphone 已在 MeloXSymbolIcon 里被换成 ic_melox_mic
@@ -1148,7 +1096,7 @@ private fun SearchField(
             lineHeight = 22.sp,
         ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+        keyboardActions = KeyboardActions(onSearch = { submit() }),
         onFocusChanged = { focused = it },
     )
 }
@@ -1167,8 +1115,8 @@ private fun SearchScopes(
             MeloXGlassButton(
                 onClick = { onKind(item) },
                 modifier = Modifier
-                    .height(44.dp)
-                    .padding(horizontal = 0.dp),
+                    .heightIn(min = 44.dp)
+                    .semantics { selected = item == kind },
                 style = MeloXGlassButtonStyle.Bordered,
                 shape = MeloXShapes.capsule,
                 tint = if (item == kind) MeloXSystemColors.Blue.copy(alpha = .28f) else Color.Transparent,
@@ -1176,7 +1124,7 @@ private fun SearchScopes(
                 contentPadding = PaddingValues(horizontal = 15.dp),
             ) {
                 Text(
-                    item.title,
+                    stringResource(item.labelRes),
                     color = if (item == kind) SearchAccent else MaterialTheme.colorScheme.onSurface,
                     fontWeight = if (item == kind) FontWeight.SemiBold else FontWeight.Medium,
                 )
@@ -1301,7 +1249,7 @@ private fun ProviderSearchDiscovery(
         }
         item {
             Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp), contentAlignment = Alignment.Center) {
-                Text("搜索 ${source.displayName} 的歌曲、歌单、专辑或歌手", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
+                Text(stringResource(R.string.search_source_hint, source.displayName), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
             }
         }
     }
@@ -1618,20 +1566,33 @@ private fun MeloXSubPagePlaceholder() {
 @Composable
 private fun SearchCategoryPage(
     title: String,
-    values: List<NeteasePlaylistSummary>,
-    loading: Boolean,
-    error: String?,
+    library: NeteaseLibraryClient,
     onBack: () -> Unit,
     onPlaylist: (NeteasePlaylistSummary) -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     selectedKey: String? = null,
 ) {
+    // The outgoing category remains composed during its exit animation. Its response
+    // must never overwrite a new category, the search spinner or a search error.
+    val context = LocalContext.current
+    var playlists by rememberRetainedPageState(title) { mutableStateOf<List<NeteasePlaylistSummary>?>(null) }
+    var error by remember(title) { mutableStateOf<String?>(null) }
+    LaunchedEffect(title, library) {
+        if (playlists != null) return@LaunchedEffect
+        try {
+            playlists = library.explorePlaylists(title, 50).distinctBy { it.id }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: context.getString(R.string.search_category_failed)
+        }
+    }
+    val values = playlists.orEmpty()
     Column(Modifier.fillMaxSize().padding(top = rememberMeloXStableStatusBarHeight()).padding(top = 16.dp)) {
         SearchDetailHeader(title, onBack)
         when {
-            title == "播客" -> SearchEmpty(stringResource(R.string.search_podcast_hint))
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            error != null -> SearchEmpty(error)
+            error != null -> SearchEmpty(error.orEmpty())
+            playlists == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             values.isEmpty() -> SearchEmpty(stringResource(R.string.melox_state_empty))
             else -> LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = MeloXBottomContentClearance)) {
                 items(values, key = { it.id }) { p ->
@@ -1664,7 +1625,7 @@ private fun SearchCategoryPage(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                Text("${p.trackCount} 首歌曲", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f))
+                                Text(stringResource(R.string.search_song_count_short, p.trackCount), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f))
                             }
                         }
                     }
@@ -1921,10 +1882,15 @@ private fun SearchEmptyInline(message: String) {
     }
 }
 
-private fun parseSongLink(value: String): Long? {
-    val patterns = listOf(Regex("[?&]id=(\\d+)"), Regex("/song/(\\d+)"))
-    return patterns.firstNotNullOfOrNull { it.find(value)?.groupValues?.getOrNull(1)?.toLongOrNull() }
-}
+private val MeloXSearchKind.labelRes: Int
+    get() = when (this) {
+        MeloXSearchKind.Songs -> R.string.library_page_songs
+        MeloXSearchKind.Albums -> R.string.library_browse_albums
+        MeloXSearchKind.Artists -> R.string.library_browse_artists
+        MeloXSearchKind.Playlists -> R.string.library_page_playlists
+        MeloXSearchKind.Podcasts -> R.string.library_page_podcasts
+        MeloXSearchKind.Users -> R.string.search_users
+    }
 
 private fun NeteasePlaylistSummary.asSearchItem() = MeloXSearchMediaItem(
     id = id,

@@ -29,6 +29,11 @@
     <string name="tab_settings">Settings</string>
     <string name="tab_services">Music services</string>
     <string name="tab_search">Search</string>
+    <string name="search_previous_page">Previous</string>
+    <string name="search_next_page">Next</string>
+    <string name="search_page_number">Page %1$d</string>
+    <string name="search_users">Users</string>
+    <string name="settings_snap_threshold">Snap threshold</string>
     <string name="tab_messages">Messages</string>
     <string name="home_greeting">Good afternoon</string>
     <!-- Sonify page-appearance strings migrated from Sonify master @ 209e1aa. -->

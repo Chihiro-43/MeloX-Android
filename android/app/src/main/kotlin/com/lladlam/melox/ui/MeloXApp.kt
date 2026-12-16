@@ -225,7 +225,6 @@ import com.lladlam.melox.ui.player.MeloXShellGeom
 import com.lladlam.melox.ui.provider.ProviderExploreScreen
 import com.lladlam.melox.ui.provider.ProviderHomeScreen
 import com.lladlam.melox.ui.provider.ProviderLibraryScreen
-import com.lladlam.melox.ui.provider.ProviderSearchScreen
 import com.lladlam.melox.ui.provider.ProviderSettingsHub
 import com.lladlam.melox.ui.recognition.MeloXRecognitionOverlay
 import com.lladlam.melox.ui.provider.MeloXProviderServicesActivity
@@ -263,6 +262,11 @@ enum class AppTab(@StringRes val titleRes: Int) {
     Settings(R.string.tab_settings),
     Search(R.string.tab_search),
 }
+
+// Some providers and user configurations have no Home tab. Back must reach
+// a visible root instead of repeatedly switching to a hidden tab.
+internal fun rootBackTab(visibleTabs: List<AppTab>): AppTab =
+    if (AppTab.Home in visibleTabs) AppTab.Home else visibleTabs.firstOrNull() ?: AppTab.Settings
 
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -774,8 +778,8 @@ fun MeloXApp(
         val songs = runCatching {
             val snapshot = client.snapshot(userId)
             val seed = snapshot.likedSongs.randomOrNull() ?: error("收藏歌曲为空")
-            val playlist = snapshot.playlists.firstOrNull() ?: error("没有可用歌单")
-            client.intelligenceModeSongs(seed.id, playlist.id)
+            val playlistId = snapshot.likedPlaylistId ?: error("没有找到“我喜欢的音乐”歌单")
+            client.intelligenceModeSongs(seed.id, playlistId)
         }.getOrNull().orEmpty()
         PlaybackCommands.playAll(context, songs, heartMode = true)
     }
@@ -793,7 +797,7 @@ fun MeloXApp(
         }
     }
 
-    val visibleRootTabs = (if (selectedSource == MusicSource.Bilibili) {
+    val visibleRootTabs = (if (selectedSourceId.builtIn == MusicSource.Bilibili) {
         listOf(AppTab.Library, AppTab.Settings)
     } else MeloXSettingsRuntime.tabOrder.mapNotNull { runCatching { AppTab.valueOf(it) }.getOrNull() })
         .filter {
@@ -808,6 +812,7 @@ fun MeloXApp(
                 AppTab.Search -> false
             }
         }.let { if (AppTab.Settings in it) it else it + AppTab.Settings }
+    val backTab = rootBackTab(visibleRootTabs)
     LaunchedEffect(visibleRootTabs, selectedTab) {
         if (selectedTab !in visibleRootTabs && selectedTab != AppTab.Search) {
             selectedTab = visibleRootTabs.first()
@@ -1164,8 +1169,6 @@ fun MeloXApp(
                             heartModeLaunchAttempted = false
                         },
                     ) {
-                    val searchTabBackClear = remember { mutableStateOf(com.lladlam.melox.ui.search.SearchBackAction.SwitchToHome) }
-                    var searchTabAction by remember { mutableStateOf(com.lladlam.melox.ui.search.SearchBackAction.SwitchToHome) }
                     // ⚠ 覆盖层优先于切 tab：覆盖层（听歌识曲 / 私信 / 云控同意 / 更新 / 剪贴板）
                     // 可在任意 tab 上打开。原写法先判 `selectedTab != AppTab.Home`，于是浮在非主页
                     // 上的覆盖层第一次返回被「切回主页」吞掉、第二次才关 —— 用户感知即「退两次、
@@ -1188,18 +1191,9 @@ fun MeloXApp(
                             }
                             return@BackHandler
                         }
-                        if (selectedTab != AppTab.Home) {
-                            if (selectedTab == AppTab.Search) {
-                                if (searchTabAction != com.lladlam.melox.ui.search.SearchBackAction.SwitchToHome) {
-                                    searchTabBackClear.value = searchTabAction
-                                    return@BackHandler
-                                }
-                            }
-                            // Any non-home root page returns to the default launch
-                            // page first. System back from the search page or any
-                            // other tab no longer exits the app directly.
+                        if (selectedTab != backTab) {
                             tabBarMinimized = false
-                            selectedTab = AppTab.Home
+                            selectedTab = backTab
                             return@BackHandler
                         }
                         val now = System.currentTimeMillis()
@@ -1246,17 +1240,17 @@ fun MeloXApp(
                         label = "melox-page-transition",
                     ) { tab ->
                     rootPageState.SaveableStateProvider(tab.name) { when (tab) {
-                         AppTab.Search -> if (selectedSourceId.builtIn == null) SearchScreen(pluginSourceId = selectedSourceId.value)
-                         else if (selectedSource == MusicSource.Netease) SearchScreen(
-                             backClearSignal = searchTabBackClear,
-                             onSearchBackState = { searchTabAction = it },
-                              onSearchExit = {
-                                  detailPaneState.clearPages()
+                         AppTab.Search -> SearchScreen(
+                             source = selectedSource,
+                             pluginSourceId = selectedSourceId.takeIf { it.builtIn == null }?.value,
+                             backEnabled = selectedTab == AppTab.Search && !anyOverlayVisible,
+                             onSearchExit = {
+                                 detailPaneState.clearPages()
                                  tabBarMinimized = false
-                                 selectedTab = AppTab.Home
+                                 selectedTab = backTab
                              },
                              onOpenRecognition = { recognitionVisible = true },
-                         ) else ProviderSearchScreen(selectedSource)
+                         )
                          AppTab.Home -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, "home") else MeloXHomeScreen(
                             source = selectedSource,
                             onOpenTool = { route ->

@@ -29,6 +29,10 @@
     <string name="tab_settings">設定</string>
     <string name="tab_services">音楽サービス</string>
     <string name="tab_search">検索</string>
+    <string name="search_previous_page">前へ</string>
+    <string name="search_next_page">次へ</string>
+    <string name="search_page_number">%1$d ページ</string>
+    <string name="search_users">ユーザー</string>
     <string name="tab_messages">メッセージ</string>
     <string name="home_greeting">こんにちは</string>
     <string name="action_back">戻る</string>
