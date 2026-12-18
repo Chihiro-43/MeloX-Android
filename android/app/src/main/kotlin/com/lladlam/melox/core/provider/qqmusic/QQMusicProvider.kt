@@ -4,6 +4,7 @@ import android.content.Context
 import com.lladlam.melox.core.lyrics.withoutPlaceholderLyrics
 
 import com.lladlam.melox.core.lyrics.LyricsDocument
+import com.lladlam.melox.core.lyrics.withoutPlaceholderLyrics
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicAccountSummary
 import com.lladlam.melox.core.music.model.MusicAlbumDetail
@@ -18,6 +19,8 @@ import com.lladlam.melox.core.music.model.MusicRankingSummary
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
+import com.lladlam.melox.core.music.provider.AccountProfileCapability
+import com.lladlam.melox.core.music.provider.ProviderAccountProfile
 import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.CatalogSearchCapability
@@ -47,6 +50,7 @@ class QQMusicProvider(
     FavoriteCapability,
     HomeFeedCapability,
     UserLibraryCapability,
+    AccountProfileCapability,
     PlaylistCapability,
     RankingCapability,
     AlbumCapability,
@@ -179,6 +183,16 @@ class QQMusicProvider(
         newSongLimit: Int,
         rankingLimit: Int,
     ): MusicHomeFeed = api.homeFeed(playlistLimit, newSongLimit, rankingLimit)
+
+    override suspend fun accountProfile(): ProviderAccountProfile? = runCatching {
+        api.accountProfile().let { profile ->
+            ProviderAccountProfile(
+                id = profile.uin,
+                nickname = profile.nickname,
+                avatarUrl = profile.avatarUrl,
+            )
+        }
+    }.getOrNull()
 
     override suspend fun accountSummary(): MusicAccountSummary? = api.accountSummary()
 

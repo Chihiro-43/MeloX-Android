@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.spotify
 
 import android.content.Context
+import com.lladlam.melox.core.music.provider.ProviderAccountProfile
 import com.lladlam.melox.core.music.model.MusicAccountSummary
 import com.lladlam.melox.core.music.model.MusicAlbumDetail
 import com.lladlam.melox.core.music.model.AudioQualityTier
@@ -138,6 +139,19 @@ class SpotifyApiClient(
             displayName = root.optString("display_name").ifBlank { id },
             avatarUrl = root.optJSONArray("images")?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
             subtitle = root.optString("product").takeIf(String::isNotBlank),
+        )
+    }
+
+    suspend fun accountProfile(): ProviderAccountProfile = withContext(Dispatchers.IO) {
+        val root = get("me")
+        val id = root.optString("id").takeIf(String::isNotBlank)
+            ?: throw IOException("Spotify 账号响应缺少 id")
+        ProviderAccountProfile(
+            id = id,
+            nickname = root.optString("display_name").ifBlank { id },
+            avatarUrl = root.optJSONArray("images")?.optJSONObject(0)?.optString("url")
+                ?.takeIf(String::isNotBlank),
+            followers = root.optJSONObject("followers")?.optInt("total", -1)?.takeIf { it >= 0 },
         )
     }
 
@@ -294,6 +308,32 @@ class SpotifyApiClient(
         request("DELETE", "playlists/${playlist.id.value}/followers")
         Unit
     }
+
+    /**
+     * Follow (true) / unfollow (false) a playlist for the current account.
+     * Spotify models "收藏歌单" as following the playlist resource.
+     */
+    suspend fun setPlaylistSubscribed(playlist: MusicPlaylistSummary, subscribed: Boolean) =
+        withContext(Dispatchers.IO) {
+            require(playlist.id.source == MusicSource.Spotify) { "只能收藏 Spotify 歌单" }
+            request(
+                if (subscribed) "PUT" else "DELETE",
+                "playlists/${playlist.id.value}/followers",
+            )
+            Unit
+        }
+
+    /** Whether the current account follows this playlist. */
+    suspend fun isPlaylistSubscribed(playlist: MusicPlaylistSummary): Boolean =
+        withContext(Dispatchers.IO) {
+            require(playlist.id.source == MusicSource.Spotify) { "只能查询 Spotify 歌单" }
+            val root = get(
+                "playlists/${playlist.id.value}/followers/contains",
+                mapOf("ids" to playlist.id.value),
+            )
+            val ids = root.optJSONArray("ids")
+            ids?.length() == 1 && ids.optBoolean(0, false)
+        }
 
     suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) = withContext(Dispatchers.IO) {
         val body = JSONObject().put("uris", JSONArray().put("spotify:track:${track.id.value}"))

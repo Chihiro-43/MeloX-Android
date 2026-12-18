@@ -130,6 +130,14 @@ sealed interface ProviderTrackMetadata {
         val cid: Long,
         val aid: Long? = null,
         val page: Int = 1,
+        /**
+         * 搜索结果里平台标注的 tag（`音乐现场,LIVE,日语现场`）。
+         *
+         * 2026-12-17：本地 B站匹配算法合进上游跨平台链后，上游的现场版判据也靠它工作 ——
+         * 标题一字不差、时长只差 5.7% 的现场版只有 tag 说得清。加在末尾并给默认值，
+         * 不影响已有的 bvid/cid/aid/page 构造点。
+         */
+        val tag: String = "",
     ) : ProviderTrackMetadata
 
     data class Spotify(
@@ -269,6 +277,8 @@ sealed interface PlaybackResolution {
     data class Preview(
         val url: String,
         val durationMs: Long? = null,
+        /** 与 [Playable.requestHeaders] 同理：试听直链也可能需要覆盖全局 Referer/UA。 */
+        val requestHeaders: Map<String, String> = emptyMap(),
     ) : PlaybackResolution
 
     data object LoginRequired : PlaybackResolution

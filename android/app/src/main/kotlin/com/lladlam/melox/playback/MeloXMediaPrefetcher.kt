@@ -6,8 +6,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,7 +15,10 @@ import kotlinx.coroutines.ensureActive
 @OptIn(UnstableApi::class)
 internal class MeloXMediaPrefetcher(
     private val analysisDirectory: File,
-    private val dataSourceFactory: CacheDataSource.Factory,
+    // 2026-10-24：放宽为 DataSource.Factory —— 缓存修复后传入的是
+    // ResolvingDataSource.Factory（解析在外层，cache key = 解析后的直链/资源 id）。
+    // 预取与播放必须走同一条链，否则两边缓存键不一致，预取内容永远打不中。
+    private val dataSourceFactory: DataSource.Factory,
     private val cache: SimpleCache,
 ) {
     init {
@@ -25,12 +26,21 @@ internal class MeloXMediaPrefetcher(
     }
 
     fun cache(mediaItem: MediaItem) {
-        CacheWriter(
-            dataSourceFactory.createDataSource(),
-            dataSpec(mediaItem),
-            null,
-            null,
-        ).cache()
+        // 2026-10-24：不再走 CacheWriter —— 它只接受 CacheDataSource，而缓存修复后这条链的
+        // 入口是 ResolvingDataSource.Factory（解析在外层）。直接读穿整条链即可：内层
+        // CacheDataSource 会把读到的字节按「解析后的直链」写进缓存，与播放路径同一键，
+        // 语义与 CacheWriter 等价（CacheWriter 本身也只是打开数据源读穿）。
+        val source = dataSourceFactory.createDataSource()
+        try {
+            source.open(dataSpec(mediaItem))
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val read = source.read(buffer, 0, buffer.size)
+                if (read <= 0) break
+            }
+        } finally {
+            source.close()
+        }
     }
 
     suspend fun materialize(mediaItem: MediaItem): File {

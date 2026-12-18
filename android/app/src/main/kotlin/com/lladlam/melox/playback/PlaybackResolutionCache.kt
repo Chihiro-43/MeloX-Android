@@ -26,13 +26,20 @@ internal class PlaybackResolutionCache<K, V : Any>(
         } else hit
     }
 
-    fun invalidate(matches: (K) -> Boolean) {
-        synchronized(lock) {
-            values.keys.removeAll(matches)
-            val obsolete = inFlight.filterKeys(matches)
-            obsolete.keys.forEach { inFlight.remove(it) }
-            obsolete.values.forEach { it.completeExceptionally(invalidated()) }
-        }
+    fun invalidate(matches: (K) -> Boolean): List<V> = synchronized(lock) {
+        val removed = values.entries.filter { matches(it.key) }.map { it.value }
+        values.keys.removeAll(matches)
+        val obsolete = inFlight.filterKeys(matches)
+        obsolete.keys.forEach { inFlight.remove(it) }
+        obsolete.values.forEach { it.completeExceptionally(invalidated()) }
+        removed
+    }
+
+    /** fork 新增：按已解析出的直链作废（播放断流自愈用），上游只按 key 作废。 */
+    fun invalidateValues(matches: (V) -> Boolean): List<V> = synchronized(lock) {
+        val removed = values.entries.filter { matches(it.value) }.map { it.value }
+        values.entries.removeAll { matches(it.value) }
+        removed
     }
 
     fun getOrResolve(key: K, resolve: () -> V): V {

@@ -12,8 +12,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -70,6 +73,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
@@ -151,6 +155,31 @@ internal fun meloXSkylineCanRender(page: MeloXNowPlayingPage, twoPane: Boolean):
     MeloXNowPlayingPage.Queue -> false
 }
 
+/** 耳机类音频输出设备类型（2026-12-05：播放页中间按钮据此显示 AirPods 图标）。 */
+private val MELOX_HEADPHONE_OUTPUT_TYPES: Set<Int> = buildSet {
+    add(AudioDeviceInfo.TYPE_WIRED_HEADSET)
+    add(AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
+    add(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+    add(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        add(AudioDeviceInfo.TYPE_USB_HEADSET)
+        add(AudioDeviceInfo.TYPE_HEARING_AID)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+    }
+}
+
+/** 拿不到 productName 时的类型 fallback 名（蓝牙名受 BLUETOOTH_CONNECT 权限限制）。 */
+private fun meloXHeadphoneFallbackName(type: Int): String = when (type) {
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    -> "蓝牙耳机"
+    AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 耳机"
+    AudioDeviceInfo.TYPE_HEARING_AID -> "助听器"
+    else -> "有线耳机"
+}
+
 internal val LocalMeloXPlaybackState = androidx.compose.runtime.staticCompositionLocalOf<MeloXPlaybackUiState?> { null }
 
 enum class MeloXQueueOrigin { Base, Manual }
@@ -178,6 +207,60 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      *   ⚠ 默认 `true` ⇒ 未接线前行为与旧版逐字一致（宁可多花电，不丢手感）。
      */
     var playerVisible by mutableStateOf(true)
+
+    /**
+     * 当前已连接的耳机名（`null` = 未连接耳机）—— 播放页底部中间按钮据此在
+     * AirPlay 图标 ↔ AirPods 图标（底部带耳机名）之间切换（2026-12-05 用户要求）。
+     *
+     * 数据源：AudioManager 的耳机类输出设备（有线 / 蓝牙 A2DP·SCO / USB / 助听器 / BLE）。
+     * 名字优先取 [AudioDeviceInfo.getProductName]；Android 12+ 蓝牙名受
+     * BLUETOOTH_CONNECT 权限限制，取不到时按类型 fallback（「蓝牙耳机」等）。
+     * ⚠ 判据是「耳机类设备已连接」而非「当前媒体路由」，用户原话「连接耳机生效」。
+     */
+    var headphoneName by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        installHeadphoneWatcher()
+    }
+
+    /**
+     * 耳机插拔 / 蓝牙连接监听（2026-12-05）。
+     *
+     * 注册一次、跟随 app 进程存活（不注销 —— 与 state 本身同生命周期）。
+     * 回调统一回主线程（Handler(Looper.getMainLooper())），直接写 Compose 状态。
+     */
+    private fun installHeadphoneWatcher() {
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                refreshHeadphoneName(audioManager)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                refreshHeadphoneName(audioManager)
+            }
+        }
+        runCatching {
+            audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+        }
+        refreshHeadphoneName(audioManager)
+    }
+
+    private fun refreshHeadphoneName(audioManager: AudioManager) {
+        val devices = runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrDefault(emptyArray())
+        val headphone = devices.firstOrNull { it.type in MELOX_HEADPHONE_OUTPUT_TYPES }
+        headphoneName = headphone?.let { device ->
+            // 蓝牙设备的 productName 在 Android 12+ 受 BLUETOOTH_CONNECT 限制；
+            // 空串 / "null" 一律走类型 fallback，避免按钮下方出现空白文字。
+            device.productName?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                ?: meloXHeadphoneFallbackName(device.type)
+        }
+    }
+
     private var controller: MediaController? = null
     private val downloadStore by lazy(LazyThreadSafetyMode.NONE) { MeloXDownloadStore.get(appContext) }
     private val sleepTimerHandler = Handler(Looper.getMainLooper())
@@ -191,6 +274,15 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      * 状态并下发 `playQueue`，所以它必须是 Main。
      */
     private val heartModeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * 🔴 2026-12-09：Player 事件直驱回调（对齐 meilox MainActivity 的 Player.Listener）。
+     *   冷启动恢复队列时，hasMedia 走 UI 快照 + LaunchedEffect 重组链，慢 1.4s 且撞主线程
+     *   卡顿 ⇒ 迷你栏弹出动画首帧丢 161ms 变「跳变」。meilox 用真实 Player 事件回调直接
+     *   驱动 sheet.syncPlaybackVisibility，绕过重组。这里在 onEvents 里同步回调当前是否有
+     *   currentMediaItem，由 MeloXApp 直接喂给 playerSheetState。
+     */
+    var onPlaybackVisibilityChanged: ((Boolean) -> Unit)? = null
 
     internal var originalQueueIndex by mutableIntStateOf(-1)
         private set
@@ -291,7 +383,20 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         internal set
     var incomingArtworkUrl by mutableStateOf<String?>(null)
         internal set
-    var volume by mutableFloatStateOf(1f)
+    // ★ 2026-12-06 修「进播放页音量条从满格抽到空」：初值不能写死 1f。刚进软件立刻点迷你栏
+    //   进播放页时，refresh() 还没跑过一次，volume 会停留在默认满格，约 300ms 后
+    //   syncSystemVolumeNow()/首次 refresh() 才把系统真值写回 ⇒ 条从满格砸到空（实测埋点
+    //   scene-effect vol=1.0 → syncSystem cur=0 → vol=0.0）。改为构造时直接读一次系统真值，
+    //   让第一帧就等于当前音量，消除落差。Player 模式下进页会立刻被 refresh() 的 player.volume
+    //   取代；System 模式下这正是该显示的值。
+    var volume by mutableFloatStateOf(
+        run {
+            val audioManager =
+                appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.toFloat()
+        },
+    )
         private set
     var sleepTimerEndRealtimeMs by mutableLongStateOf(0L)
         private set
@@ -347,6 +452,9 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             //     一轮 shuffle 重排只付一次 buildQueue。
             refresh(rebuildQueue = false)
             if (queueDirty) scheduleQueueRebuild(player)
+            // 🔴 2026-12-09：Player 事件直驱迷你栏可见性（对齐 meilox EVENT_MEDIA_ITEM_TRANSITION）。
+            //   用 player.currentMediaItem 真值，不走 hasMedia 重组链。
+            onPlaybackVisibilityChanged?.invoke(player.currentMediaItem != null)
         }
     }
 
@@ -358,6 +466,9 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         // 这里不再自行 `setMediaItems`——否则会和 Service 的恢复竞争，把整条队列
         // 覆盖成 1 首 / 或卡在 `mediaItemCount>0` 短路掉全量恢复。
         refresh(rebuildQueue = true)
+        // 🔴 2026-12-09：controller 绑定首帧即同步一次（对齐 meilox DisposableEffect 里的
+        //   syncPlayerVisibility() 立即调用），让冷启动时已恢复的队列在最早时机弹出。
+        onPlaybackVisibilityChanged?.invoke(newController.currentMediaItem != null)
     }
 
     internal fun unbind(releaseController: Boolean = true) {
@@ -456,7 +567,13 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         positionMs = reconcilePosition(item.mediaId, player.currentPosition)
         durationMs = player.duration
             .takeUnless { it == C.TIME_UNSET || it < 0L }
-            ?: 0L
+            ?: durationMs
+        // ★★ 2026-12-06（用户「进播放页一直最小最大抽搐 / 关了音量条也出现」）：
+        //   真凶是**进度条**不是音量条 —— buffering 期 player.duration 会在 C.TIME_UNSET
+        //   与实际值之间反复（refreshProgress 每 500ms 写一次），旧实现 `?: 0L` 把它回退 0
+        //   ⇒ durationMs 0↔实际值跳动 ⇒ sourceProgress 在 0 ↔ position/duration 高频抽搐。
+        //   修法：UNSET 时**保留旧值**（`?: durationMs`）。切歌时新歌 position=0 ⇒ 进度自然
+        //   归零；新 duration 到位后自动刷新，右侧时长最多短暂残留旧歌值（远好于抽搐）。
         // ⚠ 本地推荐记录**不在**这里落库了（2026-09-28 修「无音源的歌被记进历史」）：
         //   `refresh()` 在 `onMediaItemTransition` 的同批事件里就被调用，此时只说明
         //   「切过去了」，数据源还没打开 —— 一首无音源的 VIP 歌同样会走到这里，于是
@@ -474,12 +591,22 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         autoMixEnabled = MeloXPlaybackModePreferences.autoMix(appContext)
         heartModeEnabled = MeloXPlaybackModePreferences.heartMode(appContext)
         smartQueueEnabled = MeloXPlaybackModePreferences.smartQueue(appContext)
-        volume = if (MeloXSettingsRuntime.volumeControlMode == MeloXVolumeControlMode.Player) {
-            player.volume
-        } else {
-            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.toFloat()
+        // ★★ 2026-12-06 修复「进入软件马上进播放页，音量条乱动抽搐（最小最大跳变）」：
+        //   System 模式下**不再在这里读系统音量** —— 该模式的音量由单源维护：
+        //   `registerSystemVolumeSync` 注册首读 + VOLUME_CHANGED 广播 + 60ms 轮询
+        //   （全部走 `syncSystemVolumeNow`，带 maxVolumeCached 与「值没变不写」幂等判断）。
+        //   旧实现这里每次 refresh 都**重新** getStreamMaxVolume 再相除：
+        //     · 冷启动音频服务未就绪时 getStreamMaxVolume 可能返回 0，
+        //       经 coerceAtLeast(1) 变成 1 ⇒ `getStreamVolume(30) / 1 = 30` ⇒ volume 写 30
+        //       ⇒ 音量条瞬间满格；下一次轮询用缓存的 150 档又回 0.2 ⇒ **满格 ↔ 中段反复抽搐**；
+        //     · refresh 随 Player 事件高频触发，与 60ms 轮询**双源交替写**同一状态 ⇒ 放大抖动。
+        //   Player 模式保留（player.volume 是 Media3 服务端权威值），并加越界钳制。
+        // ★★ 2026-12-06（用户「刚进入软件立刻点迷你栏进播放页，音量条抽搐」）：
+        //   临时诊断埋点 —— adb logcat -s MeloXVol 抓 volume 的每次写入来源。
+        //   抓完确认根因后删除。
+        if (MeloXSettingsRuntime.volumeControlMode == MeloXVolumeControlMode.Player) {
+            android.util.Log.i("MeloXVol", "refresh.player => ${player.volume} (t=${System.currentTimeMillis() % 100000})")
+            volume = player.volume.coerceIn(0f, 1f)
         }
         sleepTimerEndRealtimeMs = com.lladlam.melox.ui.settings.MeloXSettingsPreferences.long(
             appContext,
@@ -525,6 +652,14 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         val player = controller ?: return
         if (player.currentMediaItem == null) return
         isPlaying = player.isPlaybackActiveForUi()
+        positionMs = player.currentPosition.coerceAtLeast(0L)
+        // ★★ 2026-12-06（同 refresh：防「进度条 0↔满格抽搐」）：本函数每 500ms 跑一次，
+        //   旧实现把 duration 的 C.TIME_UNSET 回退 0 ⇒ 缓冲期 durationMs 在 0↔实际值间反复
+        //   ⇒ 进度条高频最小/最大跳变。只在有效值时更新。
+        val reportedDuration = player.duration
+        if (reportedDuration != C.TIME_UNSET && reportedDuration >= 0L) {
+            durationMs = reportedDuration
+        }
         positionMs = reconcilePosition(player.currentMediaItem?.mediaId, player.currentPosition)
         durationMs = player.duration
             .takeUnless { it == C.TIME_UNSET || it < 0L }
@@ -669,13 +804,22 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     }
 
     private fun applyDlnaState() {
-        if (MeloXUsbAudioSession.active) volume = MeloXUsbAudioSession.volume
-        if (MiPlaySession.active) MiPlaySession.volume?.let { volume = it }
+        if (MeloXUsbAudioSession.active) {
+            android.util.Log.i("MeloXVol", "usb => ${MeloXUsbAudioSession.volume}")
+            volume = MeloXUsbAudioSession.volume
+        }
+        if (MiPlaySession.active) MiPlaySession.volume?.let {
+            android.util.Log.i("MeloXVol", "miplay => $it")
+            volume = it
+        }
         if (!DlnaSession.active) return
         isPlaying = DlnaSession.playing
         positionMs = DlnaSession.displayedPosition()
         durationMs = DlnaSession.durationMs
-        DlnaSession.volume?.let { volume = it }
+        DlnaSession.volume?.let {
+            android.util.Log.i("MeloXVol", "dlna => $it")
+            volume = it
+        }
     }
 
     fun togglePlayPause() {
@@ -961,12 +1105,23 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     /** 取 STREAM_MUSIC 最大档位（带缓存；缓存无效时才真正问一次 AudioManager）。 */
     private fun maxVolumeCached(audioManager: AudioManager): Int {
         if (cachedMaxVolume <= 0) {
-            cachedMaxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            // ★ 2026-12-06：冷启动音频服务未就绪时 getStreamMaxVolume 可能返回 0 ——
+            //   此时**不要缓存**（本次按 1 兜底，下次重读）。旧实现把它 coerce 成 1 后
+            //   就缓存住了，之后所有 current/1 都被放大 150 倍 ⇒ 音量条满格抽搐。
+            val max = runCatching {
+                audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            }.getOrDefault(0)
+            if (max > 0) cachedMaxVolume = max
+            return max.coerceAtLeast(1)
         }
         return cachedMaxVolume
     }
 
     fun changeVolume(value: Float) {
+        // 🔇 静音变体（`-PmeloxForceMute=true`）：音量条**彻底失效** ——
+        //   不改系统音量、不改播放器音量、也不碰 USB/投屏/DLNA 的增益。
+        //   放在函数第一行，任何入口（播放页滑条 / 输出面板 / 点按跳档）都被挡住。
+        if (com.lladlam.melox.BuildConfig.FORCE_MUTE) return
         if (MeloXUsbAudioSession.active) { MeloXUsbAudioSession.changeVolume(value); return }
         if (MiPlaySession.active) { MiPlaySession.changeVolume(value); return }
         if (DlnaSession.active) { DlnaSession.changeVolume(value); return }
@@ -992,7 +1147,11 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         }
         // 同样只在跨格时写 volume（同格内不触发 UI 重组 / 动画重启）。
         val fresh = target.toFloat() / maxVolume.toFloat()
-        if (fresh != volume) volume = fresh
+        if (fresh != volume) {
+            // 临时诊断埋点（抓完删）
+            android.util.Log.i("MeloXVol", "changeVolume => $fresh (t=${System.currentTimeMillis() % 100000})")
+            volume = fresh
+        }
     }
 
     // ★ 拖拽抑制（2026-10-06）：用户正在拖本滑块时，系统音量回灌（广播 / 轮询）**不写** [volume]。
@@ -1079,13 +1238,22 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             // temporarily unavailable OEM audio service must not kill that scope.
             return false
         }
+        // ★ 2026-12-06：冷启动音频服务未就绪时 getStreamMaxVolume 可能读到 0（上面按 1 兜底），
+        //   current/1 会被放大成假「满格」⇒ 本次直接跳过不写（不缓存该值，下次轮询重读 max）。
+        //   STREAM_MUSIC 的正常档数都远大于 1（vivo=150 / AOSP=15），max<=1 一定是异常读数。
+        if (maxVolume <= 1) return false
         // 外部（音量键）改了音量时同步本地缓存，避免下次拖动误判成"跨格"。
         cachedStep = current
-        val fresh = current.toFloat() / maxVolume.toFloat()
+        // ★ 2026-12-06：越界防御 —— 冷启动窗口 getStreamVolume 可能返回负值/超过 max 的
+        //   异常读数（个别 ROM 音频服务未就绪），直接除会写出 <0 或 >1 的 volume
+        //   ⇒ 音量条抽搐。统一钳到 0..1。
+        val fresh = (current.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f)
         // ⚠ 值没变就**不写**（2026-10-06 用户连续报「不丝滑」）：
         //   150ms 轮询每拍都会读回同一个值；若无条件写 `volume`，UI 侧跟随动画的
         //   target 每拍被"重新赋值" ⇒ 动画被反复重启 ⇒ 顿挫。音量没变就跳过写入。
         if (fresh == volume) return false
+        // 临时诊断埋点（抓完删）
+        android.util.Log.i("MeloXVol", "syncSystem => $fresh (cur=$current max=$maxVolume t=${System.currentTimeMillis() % 100000})")
         volume = fresh
         return true
     }
@@ -1094,6 +1262,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     internal fun registerSystemVolumeSync() {
         if (MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System) return
         if (systemVolumeReceiver != null) return
+        android.util.Log.i("MeloXVol", "registerSystemVolumeSync (t=${System.currentTimeMillis() % 100000})")
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 // ⚠ EXTRA_VOLUME_STREAM 判据不可靠：部分 ROM（含 vivo）发这个广播时**不带**该 extra
@@ -1119,6 +1288,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     /** 反注册系统音量监听。 */
     internal fun unregisterSystemVolumeSync() {
+        android.util.Log.i("MeloXVol", "unregisterSystemVolumeSync (t=${System.currentTimeMillis() % 100000})")
         systemVolumeReceiver?.let { receiver ->
             runCatching { appContext.unregisterReceiver(receiver) }
                 .onFailure { android.util.Log.w("MeloXPlayerUi", "Unable to unregister system volume receiver", it) }
@@ -1902,19 +2072,46 @@ private fun MeloXPageButton(
     }
 }
 
+/**
+ * 封面小图。
+ *
+ * ★ 2026-11-29：**必须传 [targetSizePx]**（队列页「第一次打开卡」的一处原因）。
+ *
+ * 之前这里直接把 `model = url` 丢给 [AsyncImage]，Coil3 拿不到目标尺寸就按**原图分辨率**
+ * 解码（默认 `Precision.INEXACT` + `Size.ORIGINAL`），再把 1000×1000 的位图缩到 56dp 画。
+ * 队列页 / 播放列表一屏几十首 ⇒ 首帧连开几十次大图解码，正好命中「第一次打开很卡、
+ * 第二次以后好了」（第二次解码结果进了 Coil 内存缓存）。
+ *
+ * 显式 `size(w, h)` 后 Coil 在 **decode 阶段**就按目标尺寸采样（省掉解码期的大图分配），
+ * 内存占用也按实际显示尺寸算，缓存命中率更高。
+ *
+ * ⚠ 只在「已知像素尺寸」的列表 / 小图标处传；大封面（NowPlaying 主视觉）保持不传，
+ *    它的目标尺寸随布局变化，传死了反而会糊。
+ */
 @Composable
 internal fun Artwork(
     url: String?,
     modifier: Modifier,
     model: Any? = url,
+    targetSizePx: IntSize? = null,
 ) {
     Box(
         modifier = modifier.background(Color.White.copy(alpha = 0.07f)),
         contentAlignment = Alignment.Center,
     ) {
         if (model != null && (model !is String || model.isNotBlank())) {
+            val context = LocalContext.current
+            val request = remember(model, targetSizePx) {
+                if (model is coil3.request.ImageRequest) {
+                    model
+                } else {
+                    coil3.request.ImageRequest.Builder(context).data(model).apply {
+                        if (targetSizePx != null) size(targetSizePx.width, targetSizePx.height)
+                    }.build()
+                }
+            }
             AsyncImage(
-                model = model,
+                model = request,
                 contentDescription = stringResource(R.string.player_artwork),
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,

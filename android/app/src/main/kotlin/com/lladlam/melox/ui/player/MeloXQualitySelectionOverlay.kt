@@ -2,7 +2,6 @@ package com.lladlam.melox.ui.player
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,8 +31,8 @@ import com.lladlam.melox.playback.PlaybackTrackIdentity
 import com.lladlam.melox.playback.CrossProviderPlaybackRuntime
 import com.lladlam.melox.playback.ProviderPlaybackQualityRuntime
 import com.lladlam.melox.core.music.provider.PlaybackAccountStore
+import com.lladlam.melox.ui.glass.MeloXAlertButton
 import com.lladlam.melox.ui.glass.MeloXAlertDialog
-import io.github.neoruaa.glasmio.ui.GlasmioButton
 import com.lladlam.melox.ui.meloXHaptic
 import com.lladlam.melox.ui.meloXSelectionHaptic
 import kotlinx.coroutines.delay
@@ -137,14 +136,39 @@ internal fun MeloXQualitySelectionOverlay(
     }
 
     val haptic = meloXHaptic()
+    // 按钮走弹窗自带的 GlasmioAlertButton（纯色胶囊 + clip，不采 backdrop）。
+    // ⚠ 不要在 content 里塞 GlasmioButton：它默认 sampleBackdrop，会拿外层的
+    //   LocalGlassBackdrop 在**弹窗独立窗口**里再采一次像素，跨窗口坐标映射不成立
+    //   ⇒ 采样区错位，按钮下方露出一块透着封面像素的灰矩形（真机实测 2026-12-17）。
     MeloXAlertDialog(
         visible = visible,
         onDismiss = onDismiss,
         title = stringResource(R.string.player_quality_title),
-        buttons = emptyList(),
-    ) { close ->
+        buttons = listOf(
+            MeloXAlertButton(
+                label = stringResource(R.string.player_quality_settings),
+                cancel = true,
+                closeOnClick = false,
+                onClick = {
+                    meloXSelectionHaptic(haptic)
+                    // 先同步关掉浮层状态，再跳转设置。走 close{} 会等退场动画结束才跳转，
+                    // 期间宿主仍视为「音质浮层可见」，回到播放器时浮层会被重新弹出。
+                    onDismiss()
+                    onOpenPlaybackSettings()
+                },
+            ),
+            MeloXAlertButton(
+                label = stringResource(R.string.player_quality_confirm),
+                closeOnClick = false,
+                onClick = {
+                    meloXSelectionHaptic(haptic)
+                    onDismiss()
+                },
+            ),
+        ),
+    ) { _ ->
         val foreground = LocalContentColor.current
-        Column(Modifier.padding(horizontal = 8.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.padding(horizontal = 8.dp)) {
             Text(
                 text = stringResource(
                     R.string.player_quality_current,
@@ -166,32 +190,6 @@ internal fun MeloXQualitySelectionOverlay(
                 modifier = Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = foreground.copy(alpha = 0.7f),
-            )
-        }
-        androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
-        ) {
-            GlasmioButton(
-                onClick = {
-                    meloXSelectionHaptic(haptic)
-                    // 先同步关掉浮层状态，再跳转设置。走 close{} 会等退场动画结束才跳转，
-                    // 期间宿主仍视为「音质浮层可见」，回到播放器时浮层会被重新弹出。
-                    onDismiss()
-                    onOpenPlaybackSettings()
-                },
-                modifier = Modifier.weight(1f),
-                emphasis = io.github.neoruaa.glasmio.glass.GlassEmphasis.Regular,
-                content = { Text(stringResource(R.string.player_quality_settings)) },
-            )
-            GlasmioButton(
-                onClick = {
-                    meloXSelectionHaptic(haptic)
-                    close(onDismiss)
-                },
-                modifier = Modifier.weight(1f),
-                emphasis = io.github.neoruaa.glasmio.glass.GlassEmphasis.Prominent,
-                content = { Text(stringResource(R.string.player_quality_confirm)) },
             )
         }
     }

@@ -1,4 +1,4 @@
-﻿package com.lladlam.melox.ui.player
+package com.lladlam.melox.ui.player
 
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
@@ -127,15 +127,27 @@ fun MeloXIOSNowPlayingV2(
                     isPlaying = state.isPlaying,
                 )
             } else if (MeloXSettingsRuntime.playerBackgroundMode == MeloXPlayerBackgroundMode.FlowingLight) {
-                MeloXFlowingLightBackdrop(
-                    artworkUrl = state.artworkUrl,
-                    isPlaying = state.isPlaying,
-                    mixProgress = { state.transitionProgress },
-                    mixOutgoingArtworkUrl = state.outgoingArtworkUrl
-                        .takeIf { state.isInTransition && !state.transitionHandedOff },
-                    mixIncomingArtworkUrl = state.incomingArtworkUrl
-                        .takeIf { state.isInTransition && !state.transitionHandedOff },
-                )
+                // 2026-11-30（方案 A+D）：低端机改用静态模糊封面，见 `MeloXPlayerBackgroundLayer`。
+                if (MeloXBackdropMotion.animated) {
+                    MeloXFlowingLightBackdrop(
+                        artworkUrl = state.artworkUrl,
+                        isPlaying = state.isPlaying,
+                        mixProgress = { state.transitionProgress },
+                        mixOutgoingArtworkUrl = state.outgoingArtworkUrl
+                            .takeIf { state.isInTransition && !state.transitionHandedOff },
+                        mixIncomingArtworkUrl = state.incomingArtworkUrl
+                            .takeIf { state.isInTransition && !state.transitionHandedOff },
+                    )
+                } else {
+                    // 🔴 2026-11-30 13:2x：与 `MeloXPlayerBackgroundLayer` 同步 —— 降级档
+                    //   改成「静态模糊」：复用歌词页材质（384px 取样 + 高斯 + 饱和度），
+                    //   但只挂 1 层且不推进时钟 ⇒ 一次性光栅、稳态零重绘。
+                    MeloXLyricsArtworkBackdrop(
+                        artworkUrl = state.artworkUrl,
+                        isPlaying = false,
+                        planeOverride = 1,
+                    )
+                }
             } else if (MeloXSettingsRuntime.playerBackgroundMode == MeloXPlayerBackgroundMode.CustomImage) {
                 MeloXCustomImageBackdrop(
                     path = MeloXSettingsRuntime.customBackgroundPath,
@@ -486,7 +498,15 @@ private fun MeloXProgressControlV3(state: MeloXPlaybackUiState) {
     // ★ 统一「按压放大 + 相对拖动」：首次按下不跳值，拖动按相对位移增减。
     val sliderGesture = rememberMeloXRelativeSliderGesture()
     val trackHeight by animateDpAsState(
-        targetValue = if (scrubbing) MeloXMediaBarThicknessActive else MeloXMediaBarThickness,
+        // 🔴🔴 2026-11-13（与 SceneProgressControl 同款修复）：`scrubbing` 只在滑动
+        //   时置位 ⇒ 长按不动条不变粗，必须动手指才竖向放大。并入按住旁听态
+        //   （`sliderGesture.pressed`，由下方 [meloXRelativeSliderPress] 的
+        //   press detector 驱动）⇒ 长按 / 滑动 / 点按都立即变粗。
+        targetValue = if (scrubbing || sliderGesture.pressed) {
+            MeloXMediaBarThicknessActive
+        } else {
+            MeloXMediaBarThickness
+        },
         animationSpec = tween(120),
         label = "progress-track-height",
     )
@@ -882,7 +902,9 @@ private fun MeloXVolumeControlV3(state: MeloXPlaybackUiState) {
         Slider(
             value = localVolume,
             // ⚠ 过渡期禁用（收起动画中/收尾瞬间音量仍可被点到，用户报障）。
-            enabled = LocalMeloXPlayerControlsEnabled.current,
+            // 🔇 静音变体：整条灰掉、不可交互。
+            enabled = LocalMeloXPlayerControlsEnabled.current &&
+                !com.lladlam.melox.BuildConfig.FORCE_MUTE,
             onValueChange = { raw ->
                 // 首次按下只锚定、返回 null ⇒ 音量绝不跳到手指位置。
                 sliderGesture.onAbsoluteValue(raw, localVolume)?.let { v ->
