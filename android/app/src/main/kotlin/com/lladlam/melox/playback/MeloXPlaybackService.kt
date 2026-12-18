@@ -1738,9 +1738,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
             .apply {
-                // 🔇 静音变体兜底（见 `MeloXCastAudioProcessor.forceSilence`）：PCM 已经抹零，
-                //   这里再把播放器音量钉在 0 —— 双保险，任何路径都不会出声。
-                if (com.lladlam.melox.BuildConfig.FORCE_MUTE) volume = 0f
                 setAudioAttributes(audioAttributes, managesAudioFocus)
                 setHandleAudioBecomingNoisy(managesAudioFocus)
                 // Issue #130: 恢复上次的播放顺序
