@@ -161,7 +161,14 @@ internal class QishuiApiClient(
         return MusicPage(all.drop(((page - 1L) * size).coerceIn(0, all.size.toLong()).toInt()).take(size), page, size, all.size.toLong())
     }
 
-    class Qr(val token: String, val link: String, val frontier: Boolean, initialCookies: Map<String, String>) {
+    class Qr(
+        val token: String,
+        val link: String,
+        val frontier: Boolean,
+        initialCookies: Map<String, String>,
+        /** 出码时用的 iid，轮询必须复用同一个（见 pollQr 注释）。 */
+        val installId: String,
+    ) {
         val initialCookies = initialCookies.toMap()
         val cookies = initialCookies.toMutableMap()
     }
@@ -170,8 +177,13 @@ internal class QishuiApiClient(
 
     suspend fun createQr(computerName: String): Qr {
         val cookies = linkedMapOf<String, String>()
+        // 🔴 2026-12-17：iid 必须**出码时定死**并在轮询里复用。原来两边各自调 localInstallId()，
+        //   而它读加密存储——重装/keystore 失效时每次调用都会重新生成 ⇒ 出码一个 iid、轮询另一个，
+        //   服务端直接回 2156「系统繁忙」（实测）。
+        val installId = localInstallId()
         val url = passportUrl("/passport/web/get_qrcode/", mapOf(
-            "next" to "https://api.qishui.com", "need_logo" to "false", "need_short_url" to "false", "is_new_login" to "1",
+            "next" to "https://api.qishui.com", "need_logo" to "false", "need_short_url" to "false",
+            "is_new_login" to "1", "iid" to installId,
         ))
         val response = passportRequest(url, cookies).body
         val data = response.optJSONObject("data") ?: response
@@ -180,15 +192,26 @@ internal class QishuiApiClient(
         val indexUrl = QishuiParsing.text(data, "qrcode_index_url")
         val scanUrl = scanLoginUrl(indexUrl, computerName)
         if (token.isBlank() || scanUrl == null) throw IOException("汽水音乐未返回有效的登录二维码")
-        return Qr(token, scanUrl, data.optBoolean("is_frontier"), cookies)
+        return Qr(token, scanUrl, data.optBoolean("is_frontier"), cookies, installId)
     }
 
     suspend fun pollQr(qr: Qr): QrState {
         val form = FormBody.Builder().add("need_logo", "false").add("need_short_url", "false")
-            .add("is_frontier", qr.frontier.toString()).add("token", qr.token)
+            // 🔴 2026-12-17：对齐参考实现 guowenye/qishui-api —— 轮询恒定 is_frontier=true
+            //   （服务端出码返回的 is_frontier 是 false，按它发会被判异常）。
+            .add("is_frontier", "true").add("token", qr.token)
             .add("is_new_login", "1").add("next", "https://api.qishui.com").build()
-        val url = passportUrl("/passport/web/check_qrconnect/", mapOf("iid" to "27960026095955"))
+        val url = passportUrl("/passport/web/check_qrconnect/", mapOf("iid" to qr.installId))
         val (response, location, redirected) = passportRequest(url, qr.cookies, form)
+        // 🔴 2026-12-17：服务端可能**一边下发登录态 cookie、一边回 error_code=7**。
+        //   公开可用实现（ly-music-source）就是靠「从轮询响应里捡 Set-Cookie」判定成功的：
+        //   只要 jar 里出现了新的 sessionid 就算登录成功，不能因为 error 7 把凭据丢掉。
+        sessionCredential(qr)?.let { credential ->
+            return QrState(
+                QrStatus.Confirmed,
+                QishuiSession(sessionId = credential, cookie = cookieHeader(qr.cookies)),
+            )
+        }
         val data = response.optJSONObject("data") ?: response
         when (val error = passportError(response, data)) {
             2 -> return QrState(QrStatus.Expired)
@@ -207,12 +230,18 @@ internal class QishuiApiClient(
         }
         var callback = location ?: QishuiParsing.text(data, "redirect_url").takeIf(String::isNotBlank)
         var callbackBase = url
-        for (hop in 0 until 3) {
+        // 🔴 2026-12-17：原来把回调域名死锁成 api.qishui.com，passport 的 SSO 跳转只要落到
+        //   sso.douyin.com 或别的 qishui.com 子域就直接抛「无效的登录回调」——这也是用户看到的
+        //   「提示各种」来源之一。放宽到 qishui.com / douyin.com 及其子域（仅 https），
+        //   跳数 3 → 6，cookie 全程累积。
+        for (hop in 0 until 6) {
             val target = callback ?: break
             if (sessionCredential(qr) != null) break
             val next = callbackBase.resolve(target)
-                ?.takeIf { it.isHttps && it.host == ApiUrl.host && it.port == ApiUrl.port &&
-                    it.username.isEmpty() && it.password.isEmpty() }
+                ?.takeIf {
+                    it.isHttps && isTrustedCallbackHost(it.host) &&
+                        it.username.isEmpty() && it.password.isEmpty()
+                }
                 ?: throw IOException("汽水音乐返回了无效的登录回调")
             callback = passportRequest(next, qr.cookies, callback = true).location
             callbackBase = next
@@ -240,8 +269,8 @@ internal class QishuiApiClient(
             .header("Accept", "application/json").header("User-Agent", WebAgent)
         if (cookies.isNotEmpty()) builder.header("Cookie", cookieHeader(cookies))
         if (form != null) {
-            (cookies["passport_csrf_token"] ?: cookies["passport_csrf_token_default"])
-                ?.let { builder.header("x-tt-passport-csrf-token", it) }
+            // 🔴 2026-12-17：不再发 `x-tt-passport-csrf-token`。参考实现 guowenye/qishui-api 只带
+            //   UA + Cookie；我们多带这个头（且 createQr 本身是无 cookie 的），怀疑被风控判异常。
             builder.post(form)
         }
         http.newCall(builder.build()).execute().use { response ->
@@ -285,8 +314,17 @@ internal class QishuiApiClient(
         if (code != 0) throw IOException("汽水音乐登录请求未获通过（$code）")
     }
 
+    /** 本机持久化的 installId（每台设备唯一），出码与轮询必须用同一个。 */
+    private fun localInstallId(): String =
+        sessionProvider().installId.takeIf(String::isNotBlank) ?: InstallId
+
     private fun cookieHeader(cookies: Map<String, String>): String =
         cookies.entries.joinToString("; ") { (name, value) -> "$name=$value" }
+
+    /** 登录回调链允许的域名：passport 会在 qishui.com / douyin.com 之间来回跳。 */
+    private fun isTrustedCallbackHost(host: String): Boolean =
+        host == ApiUrl.host || host == "qishui.com" || host.endsWith(".qishui.com") ||
+            host == "douyin.com" || host.endsWith(".douyin.com")
 
     private fun sessionCredential(qr: Qr): String? =
         sequenceOf("sessionid", "sessionid_ss", "sid_guard", "sid_tt").firstNotNullOfOrNull { name ->
@@ -294,6 +332,12 @@ internal class QishuiApiClient(
         }
 
     companion object {
+        /**
+         * 兜底 iid：仅在会话存储里拿不到本机 installId 时使用。
+         * 🔴 2026-12-17：原来出码/轮询都写死这个值 ⇒ 所有设备共用同一个 iid，
+         *   短时间大量请求极易被服务端判成异常（表现为扫码后 error_code=7）。
+         */
+        private const val InstallId = "27960026095955"
         const val WebAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
         private val ApiUrl = "https://api.qishui.com".toHttpUrl()
         private val NoAuthCache = CacheControl.Builder().noCache().noStore().build()
@@ -302,15 +346,24 @@ internal class QishuiApiClient(
 }
 
 /**
- * The live desktop scan-login page. Upstream's `qrcode_index_url` still embeds
- * the retired `ucenter_web/app/sdk-next` path (HTTP 404). The token in the
- * scan URL can differ from the token used to poll Passport.
+ * 扫码链接 = 服务端 `qrcode_index_url` 原文（2026-12-17 修「汽水无法登录」）。
+ *
+ * 🔴 根因（实测）：服务端 `get_qrcode` 除了返回 token/indexUrl，还返回一张 base64 PNG 二维码。
+ * 用 ZXing 解码那张官方二维码，里面编码的**正是 `qrcode_index_url` 原文**
+ * （`ucenter_web/app/sdk-next?...&uc_sdk=scan-auth`）。
+ *
+ * 旧实现把它改写成 `light/invoke/scan_login?token=...`（上游当年因 sdk-next 404 而改），
+ * 但该链接现在带 token 访问会 **302 → scan_error.html** ⇒ 抖音/汽水扫了也到错误页，登不上。
+ * 服务端既然亲自把 sdk-next 编进官方二维码，就跟服务端走：不再改写，直接返回原文，
+ * 让本地 ZXing 重绘的二维码与官方二维码内容字节级一致。
+ *
+ * ⚠ 用 PC curl 直接访问 sdk-next 会得到 404 —— 那是正常的：该落地页是给 App 扫码后
+ *   在抖音/汽水内置浏览器里打开的，不是给 PC 浏览器直接访问的。判定以服务端官方
+ *   二维码编码的内容为准，不是 curl 的 HTTP 状态。
  */
 internal fun scanLoginUrl(indexUrl: String, computerName: String): String? {
-    val token = indexUrl.toHttpUrlOrNull()?.queryParameter("token")?.takeIf(String::isNotBlank) ?: return null
-    return "https://bff-pc.qishui.com/light/invoke/scan_login".toHttpUrl().newBuilder()
-        .addQueryParameter("token", token)
-        .addQueryParameter("os", "Windows")
-        .addQueryParameter("computer_name", computerName.ifBlank { "MeloX" })
-        .build().toString()
+    val parsed = indexUrl.toHttpUrlOrNull() ?: return null
+    val token = parsed.queryParameter("token")?.takeIf(String::isNotBlank) ?: return null
+    // computerName/os 只在旧改写链接里用；服务端官方二维码不带这两个参数，保持原样。
+    return indexUrl
 }

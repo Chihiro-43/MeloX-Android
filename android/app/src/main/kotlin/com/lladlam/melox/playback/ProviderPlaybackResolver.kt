@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import com.lladlam.melox.core.audio.MeloXPlaybackUnavailableException
 import com.lladlam.melox.core.audio.MusicQualityRuntime
+import com.lladlam.melox.core.audio.NeteasePlaybackUnavailableException
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -49,10 +50,25 @@ class ProviderPlaybackResolver(
     private val localSourceProvider: (MusicResourceId) -> Uri? = { null },
     private val authKeyProvider: (MusicSource) -> String = { "" },
     private val providerPlaybackEnabled: (MusicSource) -> Boolean = { true },
+    private val lxUserPlayback: LxUserPlaybackResolver? = null,
+    private val pyncmdPlayback: PyncmdPlaybackResolver? = null,
     private val thirdPartySourcesEnabled: () -> Boolean = { true },
+    /** 本地 fork 的「第三方只用于会员/版权兜底」开关（前置 LX 替换层据此跳过）。 */
+    private val thirdPartyOnlyForMembership: () -> Boolean = { false },
     private val crossProviderFallback: CrossProviderPlaybackFallbackResolver? = null,
     private val thirdPartyResolver: ThirdPartyPlaybackResolver? = null,
+    /**
+     * 只能拿到试听片段时的提示回调（由播放服务弹 toast）。
+     * 开了「从其他平台获取不可用资源」会先尝试换成完整音频，只有换不到时才回调。
+     */
+    private val previewOnlyNotice: ((MusicTrack) -> Unit)? = null,
 ) : ResolvingDataSource.Resolver {
+    private val thirdPartyCoordinator = ThirdPartyFallbackCoordinator(
+        lxUserPlayback = lxUserPlayback,
+        pyncmdPlayback = pyncmdPlayback,
+        logTag = TAG,
+    )
+
     private data class ResolveKey(
         val requestUri: String,
         val authKey: String,
@@ -63,6 +79,13 @@ class ProviderPlaybackResolver(
         val uri: Uri,
         val headers: Map<String, String>,
         val expiresAtEpochMs: Long? = null,
+        /**
+         * 第三方通道胜出时的原始请求。
+         *
+         * 直链失效（B 站 CDN 几分钟就 403 / 响应体被截断）时需要拿它去作废**通道层**的
+         * 缓存，否则重解析会立刻从 `BilibiliPlaybackResolver.resolved` 拿回同一条死链。
+         */
+        val fallbackRequest: CrossProviderFallbackRequest? = null,
     )
 
     private val resolvedUris = PlaybackResolutionCache<ResolveKey, ResolvedRequest>(
@@ -101,6 +124,12 @@ class ProviderPlaybackResolver(
             .setHttpRequestHeaders(dataSpec.httpRequestHeaders + resolved.headers)
             // Provider CDN URLs are short-lived. Do not reuse bytes cached for an earlier resolution.
             .setKey(resolved.uri.toString())
+            // ⚠ 内置 provider 解析出的 CDN 直链不带任何 plugin 媒体授权上下文。若保留上游
+            //   dataSpec 里的 `PluginMediaRequest`，`PluginMediaDataSource` 会误判为 plugin
+            //   媒体而走 `mediaClient(credentialRequested=true)`，给 CDN 加上认证/Cookie 头
+            //   → douyinvod 直接回 403（真机实测：裸 OkHttp 请求同一 URL 是 206）。
+            //   清除后走普通 `fallback` DataSource，与 curl 行为一致。
+            .setCustomData(null)
             .build()
     }
 
@@ -275,6 +304,42 @@ class ProviderPlaybackResolver(
         if (isProviderTrackUri(uri)) resolveProviderRequest(uri)
     }
 
+    /**
+     * 作废「某条已解析直链」的缓存，并连带作废产出它的第三方通道缓存。
+     *
+     * ⚠ 为什么必须要有这一步（2026-10-24 真机复现）：第三方（B 站）直链带时效。
+     * 播放中把进度条拖到缓冲外时 ExoPlayer 会丢弃媒体周期、重开 DataSource，
+     * `resolveDataSpec` 于是又跑一遍 —— 而 LRU 里躺着的还是那条**已经死掉**的直链
+     * （TTL 3 分钟），取流在 `DefaultExtractorInput` 读到 EOFException。
+     * ExoPlayer 默认把它当可重试错误连试 3 次，可每次拿回的都是同一条死链 ⇒ 三次全灭 ⇒
+     * `onPlayerError` ⇒ 用户看到的就是「一拖进度条就跳无音源 / 卡住不动」。
+     * 所以取流一失败就要把这条直链、以及 B 站 / pyncmd 通道层的解析结果与失败冷却
+     * 一起作废，让下一次重试真的重新解析出一条新链。
+     */
+    internal fun invalidateResolvedUrl(url: String) {
+        val removed = resolvedUris.invalidateValues { it.uri.toString() == url }.firstOrNull() ?: return
+        onInvalidated(removed, "url")
+    }
+
+    /** 按音轨 URI（`melox://track/...`）作废解析结果，供播放器原地重开前调用。 */
+    internal fun invalidateTrack(uri: Uri) {
+        val source = parseSource(uri) ?: return
+        val key = ResolveKey(uri.toString(), authKeyProvider(source), currentQuality(uri), fallbackIdentity())
+        val removed = resolvedUris.invalidate { it == key }.firstOrNull() ?: return
+        onInvalidated(removed, "track")
+    }
+
+    private fun onInvalidated(removed: ResolvedRequest, via: String) {
+        Log.i(
+            TAG,
+            "Invalidate stale link via=$via thirdParty=${removed.fallbackRequest != null} " +
+                "url=${removed.uri.toString().take(72)}",
+        )
+        // 通道层缓存也要清：B 站 resolved 有 3 分钟 TTL、pyncmd 干脆没有 TTL，
+        // 留着的话重解析会原样交回同一条死链。
+        removed.fallbackRequest?.let { thirdPartyCoordinator.invalidate(it) }
+    }
+
     /** 作废指定多平台曲目的已缓存直链，供播放中途断流或链接过期自愈重连使用。 */
     internal fun invalidate(uri: Uri?) {
         uri ?: return
@@ -303,7 +368,7 @@ class ProviderPlaybackResolver(
         }
         val quality = currentQuality(uri)
         val key = ResolveKey(uri.toString(), authKeyProvider(source), quality, fallbackIdentity())
-        return resolvedUris.getOrResolve(key) {
+        return resolvedUris.getOrResolve(key) resolve@{
             val track = MusicTrack(
                 id = id,
                 title = uri.getQueryParameter(TrackTitleQuery).orEmpty(),
@@ -316,32 +381,121 @@ class ProviderPlaybackResolver(
             Log.d(TAG, "resolve detail source=${source.storageValue} id=${resourceValue.take(8)} title=${track.title.take(40)} " +
                 "artists=${track.artistText.take(60)} durationMs=${track.durationMs} metadata=${track.providerMetadata.javaClass.simpleName}")
             Log.i(TAG, "Resolve start source=${source.storageValue} quality=${quality.name} thirdParty=${thirdPartySourcesEnabled()}")
+
+            // ── 前置「替换」：第三方脚本优先（0.6.0 语义）────────────────────────
+            // `c8465c2`（merge 上游 0.6.5）删掉了这一层，导致第三方脚本永远跑不到
+            // （上一轮只恢复了「官方失败后才兜底」）。0.5.2 / 0.6.0 的正确语义是：
+            //   非 Jellyfin + 启用第三方 + 非「仅会员兜底」→ 先在**官方解析之前**让
+            //   LX 脚本试一把，拿到直链就直接用（替换官方音源）；失败才回落官方。
+            // ⚠ `membershipFallbackOnly` 置真时跳过前置层（保持"只有会员歌才用第三方"）；
+            //   但兜底层（subscription/版权）不受它限制 —— 见下方 thirdPartyFallbackOrThrow。
+            val allowExternalResolver = source != MusicSource.Jellyfin
+            val lx = if (allowExternalResolver && thirdPartySourcesEnabled() && !thirdPartyOnlyForMembership()) {
+                runCatching { lxUserPlayback?.resolve(track, quality) }
+                    .onFailure { error ->
+                        Log.w(TAG, "LX stage failed source=${source.storageValue} detail=${error.message.orEmpty()}")
+                    }
+                    .getOrNull()
+            } else null
+            if (lx != null) {
+                Log.i(TAG, "Resolve success source=${source.storageValue} stage=lx script=${lx.sourceId}")
+                val result = ResolvedRequest(Uri.parse(lx.url), lx.requestHeaders)
+                return@resolve result
+            }
+
             val provider = providers.require(source)
             val playback = provider as? PlaybackCapability
                 ?: throw IOException("${provider.displayName} 当前没有实现播放能力")
+            // `builtInPlaybackResult` 会把「无音源」异常归一化成 `SubscriptionRequired`。
+            // 这里把被归一化掉的那个原始异常留住，否则「无版权 / 只有试听」在 provider
+            // 路径上会一律显示成「需要会员」。
+            val officialCause = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+            /**
+             * 若被归一化掉的是网易云「无音源」异常，就用它带的 detail 生成官方通道结果。
+             *
+             * 这样 provider 路径上的网易云曲目也能区分「无版权 / 只有试听 / 需要会员」，
+             * 而不是一律显示 `SubscriptionRequired`。
+             */
+            fun neteaseOutcome(): PlaybackChannelOutcome? =
+                (officialCause.get() as? NeteasePlaybackUnavailableException)
+                    ?.let { NeteaseFailureMapper.toOutcome(it.detail) }
             val resolution = runBlocking(Dispatchers.IO) {
                 kotlinx.coroutines.withTimeout(PROVIDER_RESOLVE_TIMEOUT_MS) {
-                    builtInPlaybackResult(thirdPartySourcesEnabled()) { playback.resolvePlayback(track, quality) }
+                    builtInPlaybackResult(
+                        fallbackEnabled = thirdPartySourcesEnabled(),
+                        onCause = officialCause::set,
+                    ) { playback.resolvePlayback(track, quality) }
                 }
             }
 
             /**
-             * Playback order: current provider → strict full-audio match from
-             * another built-in source → user-configured third-party resolvers.
+             * 官方音源不可用时的统一兜底入口。
              *
-             * The cross-provider stage only runs when the user enabled
-             * "fetch unavailable resources from other platforms"; the final
-             * stage only runs when a third-party source is configured and its
-             * consent switch is on.
+             * 2026-10-19：`c8465c2`（merge 上游 0.6.5 / fork public upload）曾把这里的
+             * `lxUserPlayback` 接线删掉，第三方脚本不再参与播放（官方失败直接抛异常）。
+             * 现在按 0.5.2 恢复：官方失败（会员 / 版权 / 地区 / 拿不到链接）时先让本地导入的
+             * LX 音乐源脚本试一把，拿到直链就用；全失败才抛不可播放异常。
+             *
+             * ⚠ `disabled` 语义：官方失败且**不启用**第三方 / 没有脚本时，直接抛原始
+             *   `MeloXPlaybackUnavailableException`（保持「无音源」跳过语义不变）。
+             *
+             * 2026-10-25（merge 上游 0.7.0）之后的实际顺序：
+             *  1. 本地第三方裁决层（[ThirdPartyFallbackCoordinator]：B 站 / pyncmd / LX 脚本，
+             *     由 [ThirdPartyArbiter] 按「准确性 > 音质 > 通道可靠度」裁决）；
+             *  2. 上游统一兜底链 [PlaybackFallbackChain]：跨平台官方严格全曲匹配
+             *     → 已配置的第三方解析器（CHKSZ / LX）。
+             *  跨平台阶段只在用户打开「从其他平台获取不可用资源」时跑；最后一层只在配置了
+             *  第三方源且授权开关打开时跑。本地裁决层仍然在前（2026-10-23 的优先级决定）。
              */
             fun fallbackOrThrow(
                 track: MusicTrack,
                 quality: AudioQualityTier,
                 message: String,
                 membershipFailure: Boolean,
+                kind: PlaybackFailureKind = PlaybackFailureKind.NO_SOURCE,
+                officialOutcome: PlaybackChannelOutcome? = null,
             ): ResolvedRequest {
+                // 门控与 0.5.2 的 `resolveThirdParty` 一致：`thirdPartySourcesEnabled()` 开 +
+                // 非 Jellyfin 即可试（会员/版权/地区都是「官方失败」场景，`membershipFallbackOnly`
+                // 不额外排除它 —— 它会排除**正常歌**的前置尝试，而不是这里的兜底）。
+                val allowExternal = source != MusicSource.Jellyfin && thirdPartySourcesEnabled()
+                val thirdPartyAttempted = allowExternal &&
+                    track.title.isNotBlank() && track.artistText.isNotBlank() &&
+                    (lxUserPlayback != null || pyncmdPlayback != null)
+                // 每条第三方通道这次的结论；失败时随异常一起给 UI。纯观测，不参与裁决。
+                val thirdPartyOutcomes = mutableListOf<PlaybackChannelOutcome>()
+                if (thirdPartyAttempted) {
+                    // 2026-10-24：不再按固定 ladder 抢答。所有通道各自出候选，由
+                    // ThirdPartyArbiter 按「准确性 > 音质 > 通道历史可靠度」裁决。
+                    val request = CrossProviderFallbackRequest(
+                        songId = 0L,
+                        title = track.title,
+                        artist = track.artistText,
+                        durationMs = track.durationMs,
+                        quality = quality,
+                    )
+                    thirdPartyCoordinator.resolve(
+                        request,
+                        onDiagnostics = { thirdPartyOutcomes += it },
+                    )?.let { winner ->
+                        return ResolvedRequest(
+                            Uri.parse(winner.url),
+                            winner.headers,
+                            expiresAtEpochMs = System.currentTimeMillis() + THIRD_PARTY_URL_TTL_MS,
+                            fallbackRequest = request,
+                        )
+                    }
+                }
+                // 上游 0.7.0 的统一兜底链（跨平台官方严格匹配 → 已配置的第三方解析器
+                // CHKSZ / LX）。放在本地裁决层之后：本地通道优先（2026-10-23 的优先级决定），
+                // 上游新增的 CHKSZ 通道由这一层负责，仍然可达。
+                // 跨平台严格匹配 / 已配置解析器这两级的结果也带上，失败时才能说出
+                // 「不只是没会员，连跨平台兜底也没找到」。
+                val fallbackOutcomes = mutableListOf<PlaybackChannelOutcome>()
                 val fallback = runCatching {
-                    fallbackChain.resolve(track, quality, membershipFailure)
+                    fallbackChain.resolve(track, quality, membershipFailure) { diagnostics ->
+                        fallbackOutcomes += diagnostics
+                    }
                 }.onFailure { Log.w(TAG, "Playback fallback failed", it) }
                     .getOrNull()
                 if (fallback != null) {
@@ -365,7 +519,43 @@ class ProviderPlaybackResolver(
                         expiresAtEpochMs = fallback.expiresAtEpochMs,
                     )
                 }
-                throw MeloXPlaybackUnavailableException(message)
+                // 官方音源不可用 + 第三方已启用却也没拿到链接 ⇒ 把这一事实带进异常链，
+                // 让 `onPlayerError` / `describe()` 能在提示里告诉用户「不止没会员，第三方也试过」。
+                // 类型换成 [PlaybackFailureException]（仍是 MeloXPlaybackUnavailableException
+                // 子类），跳过 / 冷却语义不变，只是多带一份「每个平台各自为什么失败」。
+                val channels = buildList {
+                    add(
+                        officialOutcome ?: PlaybackChannelOutcome(
+                            sourceLabel = provider.displayName,
+                            kind = kind,
+                            detail = message,
+                        ),
+                    )
+                    addAll(fallbackOutcomes)
+                    addAll(thirdPartyOutcomes)
+                    if (thirdPartyAttempted) {
+                        add(
+                            PlaybackChannelOutcome(
+                                sourceLabel = "第三方替换",
+                                kind = PlaybackFailureKind.THIRD_PARTY_EXHAUSTED,
+                                detail = "已尝试，仍没有取得可播放链接",
+                            ),
+                        )
+                    } else if (thirdPartyOutcomes.isEmpty()) {
+                        add(
+                            PlaybackChannelOutcome(
+                                sourceLabel = "第三方替换",
+                                kind = PlaybackFailureKind.NOT_ATTEMPTED,
+                                detail = "没有参与（开关关闭或缺少歌名/歌手）",
+                                attempted = false,
+                            ),
+                        )
+                    }
+                }
+                throw PlaybackFailureException(
+                    message = if (thirdPartyAttempted) "$message${THIRD_PARTY_FAILED_SUFFIX}" else message,
+                    channels = channels,
+                )
             }
             when (resolution) {
                 is PlaybackResolution.Playable -> {
@@ -376,34 +566,81 @@ class ProviderPlaybackResolver(
                     )
                     ResolvedRequest(Uri.parse(resolution.url), resolution.requestHeaders, resolution.expiresAtEpochMs)
                 }
-                is PlaybackResolution.Preview -> ResolvedRequest(Uri.parse(resolution.url), emptyMap())
+                // 平台只给试听片段（汽水非会员常见 30 秒）：先按设置从其他平台换完整音频，
+                // 换不到（或「从其他平台获取不可用资源」关闭）才退回试听，并提示用户这是片段。
+                is PlaybackResolution.Preview -> {
+                    val whole = crossProviderFallback?.resolve(
+                        CrossProviderFallbackRequest(
+                            songId = 0L,
+                            title = track.title,
+                            artist = track.artistText,
+                            durationMs = track.durationMs,
+                            quality = quality,
+                            source = track.id.source,
+                            resourceId = track.id.value,
+                        ),
+                    )
+                    if (whole != null) {
+                        ProviderPlaybackQualityRuntime.recordActual(
+                            id = id,
+                            requested = quality,
+                            actual = whole.actualQuality,
+                        )
+                        ResolvedRequest(
+                            uri = Uri.parse(whole.url),
+                            headers = whole.requestHeaders,
+                            expiresAtEpochMs = whole.expiresAtEpochMs,
+                        )
+                    } else {
+                        previewOnlyNotice?.invoke(track)
+                        ResolvedRequest(Uri.parse(resolution.url), resolution.requestHeaders)
+                    }
+                }
                 // ⚠ 以下「拿不到链接」的分支必须用 `MeloXPlaybackUnavailableException`
                 //   而不是普通 `IOException`（2026-09-28 修「切到无音源的歌会弹回原曲」）：
                 //   服务端的 `onPlayerError` 靠这个类型把它和「网络抖动」区分开，
                 //   从而**向前跳过**而不是卡在错误态等一个永远不会来的重试。
                 //   注意 `LoginRequired` **不**归这一类 —— 登录态是全局的，一旦缺失
                 //   整队都播不了，逐个跳过只会把整个队列清空，应该保留现曲目等人处理。
-                PlaybackResolution.LoginRequired -> throw IOException("${provider.displayName} 需要登录后播放")
+                PlaybackResolution.LoginRequired -> throw PlaybackLoginRequiredException(
+                    providerLabel = provider.displayName,
+                    message = "${provider.displayName} 需要登录后播放",
+                )
                 PlaybackResolution.SubscriptionRequired -> fallbackOrThrow(
                     track, quality, "${provider.displayName} 当前歌曲需要对应会员权益", membershipFailure = true,
+                    kind = PlaybackFailureKind.SUBSCRIPTION_REQUIRED,
+                    officialOutcome = neteaseOutcome(),
                 )
                 PlaybackResolution.RegionRestricted -> fallbackOrThrow(
                     track, quality, "${provider.displayName} 当前地区不可播放", membershipFailure = true,
+                    kind = PlaybackFailureKind.REGION_RESTRICTED,
+                    officialOutcome = neteaseOutcome(),
                 )
                 PlaybackResolution.CopyrightRestricted -> fallbackOrThrow(
                     track, quality, "${provider.displayName} 当前版权不可播放", membershipFailure = true,
+                    kind = PlaybackFailureKind.COPYRIGHT_RESTRICTED,
+                    officialOutcome = neteaseOutcome(),
                 )
                 is PlaybackResolution.Unavailable -> fallbackOrThrow(
                     track, quality,
                     resolution.reason ?: "${provider.displayName} 暂时没有可播放音源",
                     membershipFailure = false,
+                    kind = PlaybackFailureKind.NO_SOURCE,
+                    officialOutcome = neteaseOutcome(),
                 )
             }
         }
     }
 
-    /** Settings that change the fallback chain must invalidate resolved URLs too. */
-    private fun fallbackIdentity(): String = fallbackChain.cacheIdentity()
+    /**
+     * Settings that change the fallback chain must invalidate resolved URLs too.
+     *
+     * 2026-10-25：上游的 [fallbackChain] 身份之外，把本地第三方裁决层
+     * （[ThirdPartyFallbackCoordinator]：B 站 / pyncmd / LX 脚本）也算进来 —— 换了脚本或
+     * 解析接口地址后，LRU 里那条由旧通道产出的直链必须失效。
+     */
+    private fun fallbackIdentity(): String =
+        "${fallbackChain.cacheIdentity()}|${thirdPartyCoordinator.cacheIdentity()}"
 
     private fun currentQuality(uri: Uri): AudioQualityTier {
         // The quality selector updates this runtime before Media3 prepare(). That
@@ -484,7 +721,12 @@ class ProviderPlaybackResolver(
         private const val TrackArtistsQuery = "trackArtists"
         private const val TrackDurationQuery = "trackDurationMs"
         private const val TAG = "MeloXThirdParty"
+        /** 第三方直链带签名/时效，缓存别超过这个时长，否则会把死链交给播放器（B 站实测几分钟就 403）。 */
+        private const val THIRD_PARTY_URL_TTL_MS = 3 * 60_000L
         private const val MAX_RESOLVED_URIS = 96
+
+        /** 追加到异常 message 的标记：第三方音源已启用且尝试过、但仍无结果。 */
+        const val THIRD_PARTY_FAILED_SUFFIX = "，已尝试第三方音源仍无可播放源"
 
         fun isProviderTrackUri(uri: Uri): Boolean =
             uri.scheme == MeloXScheme && uri.host == ProviderTrackHost

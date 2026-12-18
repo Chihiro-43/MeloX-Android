@@ -90,7 +90,8 @@ class NeteaseLibraryClient(
     private val cookieProvider: () -> String,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
-    private val syntheticDeviceId: String = randomHex(26).uppercase()
+    // 设备身份由进程级单例提供（2026-11-30）：修复前每个实例各自随机、每次启动换新。
+    private val deviceId: String get() = com.lladlam.melox.core.network.NeteaseDeviceIdentity.deviceId
     private val authenticatedWeapi = com.lladlam.melox.core.network.NeteaseAuthenticatedWeapi(cookieProvider, httpClient)
 
     suspend fun snapshot(
@@ -719,9 +720,9 @@ class NeteaseLibraryClient(
             authenticatedEapiHeader(cookies, timestampMillis)
         } else {
             JSONObject()
-                .put("os", "ios")
-                .put("appver", "9.0.90")
-                .put("osver", "18.0")
+                .put("os", com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS)
+                .put("appver", com.lladlam.melox.core.network.NeteaseDeviceIdentity.APP_VERSION)
+                .put("osver", com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS_VERSION)
                 .put("requestId", "${timestampMillis}_0000")
         }
         val requestData = JSONObject(data.toString())
@@ -737,14 +738,7 @@ class NeteaseLibraryClient(
 
         val requestBuilder = Request.Builder()
             .url("https://interface.music.163.com${uri.replace("/api/", "/eapi/")}")
-            .header(
-                "User-Agent",
-                if (authenticated) {
-                    "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)"
-                } else {
-                    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
-                },
-            )
+            .header("User-Agent", com.lladlam.melox.core.network.NeteaseDeviceIdentity.USER_AGENT)
             .header("Accept", "*/*")
         if (authenticated) {
             requestBuilder.header("Cookie", encodedCookieHeader(header))
@@ -776,14 +770,14 @@ class NeteaseLibraryClient(
         timestampMillis: Long,
     ): JSONObject {
         val header = JSONObject()
-            .put("osver", cookies["osver"] ?: "16.2")
-            .put("deviceId", cookies["deviceId"] ?: syntheticDeviceId)
-            .put("os", cookies["os"] ?: "iPhone OS")
-            .put("appver", cookies["appver"] ?: "9.0.90")
-            .put("versioncode", cookies["versioncode"] ?: "140")
+            .put("osver", cookies["osver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS_VERSION)
+            .put("deviceId", cookies["deviceId"] ?: deviceId)
+            .put("os", cookies["os"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS)
+            .put("appver", cookies["appver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.APP_VERSION)
+            .put("versioncode", cookies["versioncode"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.VERSION_CODE)
             .put("mobilename", cookies["mobilename"] ?: "")
-            .put("buildver", cookies["buildver"] ?: (timestampMillis / 1_000L).toString())
-            .put("resolution", cookies["resolution"] ?: "1170x2532")
+            .put("buildver", cookies["buildver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.BUILD_VERSION)
+            .put("resolution", cookies["resolution"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.RESOLUTION)
             .put("__csrf", cookies["__csrf"] ?: "")
             .put("channel", cookies["channel"] ?: "distribution")
             .put("requestId", "${timestampMillis}_${randomDigits(4)}")
@@ -812,12 +806,6 @@ class NeteaseLibraryClient(
             .replace("%28", "(")
             .replace("%29", ")")
             .replace("%7E", "~")
-
-    private fun randomHex(byteCount: Int): String {
-        val bytes = ByteArray(byteCount)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
 
     private fun randomDigits(length: Int): String = buildString(length) {
         repeat(length) { append(('0'.code + SecureRandom().nextInt(10)).toChar()) }

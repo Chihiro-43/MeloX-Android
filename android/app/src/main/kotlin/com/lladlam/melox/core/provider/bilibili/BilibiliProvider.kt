@@ -29,10 +29,31 @@ class BilibiliProvider(
      */
     private val directedTrafficProvider: () -> Boolean = { false },
     private val context: Context? = null,
-) : MusicProvider, SearchCapability, PlaybackCapability, UserLibraryCapability, PlaylistCapability {
+) : MusicProvider, SearchCapability, PlaybackCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability {
     override val source = MusicSource.Bilibili
     override val displayName = source.displayName
     override val capabilities = setOf(MusicCapability.Search, MusicCapability.Playback, MusicCapability.Library, MusicCapability.Playlists)
+
+    override suspend fun accountProfile(): ProviderAccountProfile? {
+        val session = sessionProvider()
+        if (!session.isLoggedIn) return null
+        val data = runCatching {
+            cachedGet("account", "/x/web-interface/nav", emptyMap(), BilibiliApiCache.Account).data()
+        }.getOrNull() ?: return ProviderAccountProfile(
+            id = session.userId,
+            nickname = "Bilibili 用户 ${session.userId}",
+        )
+        val mid = data.optLong("mid").takeIf { it > 0 }?.toString() ?: session.userId
+        return ProviderAccountProfile(
+            id = mid,
+            nickname = data.optString("uname").ifBlank { "Bilibili 用户 $mid" },
+            avatarUrl = secure(data.optString("face").orEmpty()),
+            signature = data.optString("sign").takeIf(String::isNotBlank),
+            level = data.optJSONObject("level_info")?.optInt("current_level", -1)?.takeIf { it >= 0 },
+            follows = data.optInt("following", -1).takeIf { it >= 0 },
+            followers = data.optInt("follower", -1).takeIf { it >= 0 },
+        )
+    }
 
     override suspend fun accountSummary(): MusicAccountSummary? {
         val session = sessionProvider()
@@ -332,7 +353,11 @@ class BilibiliProvider(
             MusicResourceId(source, "$bvid:$cid"), title, listOf(MusicArtistRef(name = artist)),
             artworkUrl = secure(pic.orEmpty().ifBlank { item.optString("pic").ifBlank { item.optString("cover") } }),
             durationMs = durationMs ?: parseDuration(item.optString("duration")), availability = TrackAvailability.Playable,
-            providerMetadata = ProviderTrackMetadata.Bilibili(bvid, cid, aid.takeIf { it > 0 }, page),
+            // 搜索结果的平台 tag（音乐现场 / LIVE …）是在视频列表/BVID 上唯一可靠的现场版判据。
+            // 跨平台匹配链据此排除标题与录音室版一字不差的现场录音（见 ThirdPartyArbiter.LIVE_TAG_MARKERS）。
+            providerMetadata = ProviderTrackMetadata.Bilibili(
+                bvid, cid, aid.takeIf { it > 0 }, page, item.optString("tag"),
+            ),
             bestQuality = AudioQualityTier.High,
             bestBitrate = 192_000,
         )

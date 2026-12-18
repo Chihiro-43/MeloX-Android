@@ -66,7 +66,7 @@ internal class NeteaseAuthenticatedWeapi(
         val request = Request.Builder()
             .url("https://music.163.com$path")
             .header("Accept", "*/*")
-            .header("User-Agent", WEB_USER_AGENT)
+            .header("User-Agent", NeteaseDeviceIdentity.WEB_USER_AGENT)
             .header("Referer", "https://music.163.com")
             .header("Cookie", processedCookie(cookies, uri))
             .apply { if (isNonIdempotentNeteaseApi(uri)) header(RetryInterceptor.NO_RETRY_HEADER, "true") }
@@ -90,20 +90,23 @@ internal class NeteaseAuthenticatedWeapi(
     }
 
     private fun processedCookie(values: MutableMap<String, String>, uri: String): String {
-        val profile = cookieProfile(values["os"])
         values["__remember_me"] = "true"
         values["ntes_kaola_ad"] = "1"
-        // 这几个是浏览器侧的「设备 token」：真实浏览器长期不变，修复前是每请求随机。
         values.putIfBlank("_ntes_nuid", NeteaseDeviceIdentity.ntesNuid)
         values.putIfBlank("_ntes_nnid", NeteaseDeviceIdentity.ntesNnid)
         values.putIfBlank("WNMCID", NeteaseDeviceIdentity.wnmcId)
         values.putIfBlank("WEVNSM", "1.0.0")
-        values.putIfBlank("osver", profile.osVersion)
-        values.putIfBlank("deviceId", NeteaseDeviceIdentity.deviceId)
-        values.putIfBlank("os", profile.os)
-        values.putIfBlank("channel", profile.channel)
-        values.putIfBlank("appver", profile.appVersion)
-        // 登录 cookie 里已带 NMTID 就用它（那才是这台浏览器真正的设备 token）。
+        // ★ 2026-11-30 B 方案（经用户核对后修正）：weapi 是**浏览器通道**，身份只由 UA 表达，
+        //   而 UA 与登录 WebView 逐字一致（macOS Chrome 124）。所以这里只补浏览器也会有的
+        //   `os=pc` / `appver`（仅缺省时），**不再**把 PC 客户端的 `osver` 塞进 cookie ——
+        //   旧代码是用 `osver=Microsoft-Windows-10...` 配 macOS UA，正是 kumone #221 里
+        //   「UA 与 header 不同源」的同类混搭。网页端也没有 `deviceId`。
+        values.putIfBlank("os", NeteaseDeviceIdentity.WEB_OS)
+        values.putIfBlank("appver", NeteaseDeviceIdentity.WEB_APP_VERSION)
+        values.remove("deviceId")
+        // 登录 cookie 里如果已经带 NMTID（WebView 登录时服务端下发），就用它 ——
+        // 那才是这台浏览器真正的设备 token；只有缺省时才用持久化的兜底值。
+        // （旧实现是每个请求随机覆盖，等于每请求换一台"设备"。）
         if (!uri.contains("login")) values.putIfBlank("NMTID", NeteaseDeviceIdentity.nmtid)
         return values.keys.sorted().joinToString("; ") { key ->
             "${encode(key)}=${encode(values[key].orEmpty())}"
@@ -112,20 +115,6 @@ internal class NeteaseAuthenticatedWeapi(
 
     private fun MutableMap<String, String>.putIfBlank(key: String, value: String) {
         if (this[key].isNullOrBlank()) this[key] = value
-    }
-
-    private data class CookieProfile(
-        val os: String,
-        val appVersion: String,
-        val osVersion: String,
-        val channel: String,
-    )
-
-    private fun cookieProfile(os: String?): CookieProfile = when (os) {
-        "linux" -> CookieProfile("linux", "1.2.1.0428", "Deepin 20.9", "netease")
-        "android" -> CookieProfile("android", "8.20.20.231215173437", "14", "xiaomi")
-        "iphone", "iPhone OS", "ios" -> CookieProfile("iPhone OS", "9.0.90", "16.2", "distribution")
-        else -> CookieProfile("pc", "3.1.17.204416", "Microsoft-Windows-10-Professional-build-19045-64bit", "netease")
     }
 
     private fun aesCbc(data: ByteArray, key: ByteArray): ByteArray =

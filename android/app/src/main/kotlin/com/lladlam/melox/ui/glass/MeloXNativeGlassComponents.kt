@@ -153,8 +153,8 @@ fun MeloXGlassButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-             .then(if (enabled && !MeloXSettingsRuntime.frostedGlassEnabled) interactiveHighlight.modifier else Modifier)
-             .then(if (enabled && !MeloXSettingsRuntime.frostedGlassEnabled) interactiveHighlight.gestureModifier else Modifier)
+             .then(if (enabled && !meloXChromeFrosted()) interactiveHighlight.modifier else Modifier)
+             .then(if (enabled && !meloXChromeFrosted()) interactiveHighlight.gestureModifier else Modifier)
             .padding(contentPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,

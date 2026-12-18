@@ -10,10 +10,24 @@ data class QishuiSession(
     val cookie: String = "",
     val userId: String = "",
     val nickname: String = "",
+    /** 账号头像：登录时服务端下发的完整签名 URL（可直接加载）。 */
+    val avatarUrl: String = "",
     val deviceId: String = "",
     val installId: String = "",
+    /**
+     * 车机 OAuth 通道的凭证（见 QishuiCarAuth）。和 sessionid 是两条独立通道：
+     * passport 扫码在平台侧已废，新登录只写这几个字段。
+     */
+    val ticket: String = "",
+    val guardKey: String = "",
+    val guardCert: String = "",
+    val guardTsSign: String = "",
+    val accessCode: String = "",
+    val ticketExpiresAt: Long = 0L,
+    /** 车机开放平台要求的 19 位设备号（与 PC 通道的 device_id 不同）。 */
+    val carDeviceId: String = "",
 ) {
-    val isLoggedIn: Boolean get() = sessionId.isNotBlank() || cookie.isNotBlank()
+    val isLoggedIn: Boolean get() = sessionId.isNotBlank() || cookie.isNotBlank() || ticket.isNotBlank()
 }
 
 /** Qishui credentials never share another provider's cookie jar or preferences. */
@@ -39,8 +53,16 @@ object QishuiSessionStore {
             cookie = prefs.getString("cookie", "").orEmpty(),
             userId = prefs.getString("user_id", "").orEmpty(),
             nickname = prefs.getString("nickname", "").orEmpty(),
+            avatarUrl = prefs.getString("avatar_url", "").orEmpty(),
             deviceId = identity("device_id"),
             installId = identity("install_id"),
+            ticket = prefs.getString("ticket", "").orEmpty(),
+            guardKey = prefs.getString("guard_key", "").orEmpty(),
+            guardCert = prefs.getString("guard_cert", "").orEmpty(),
+            guardTsSign = prefs.getString("guard_ts_sign", "").orEmpty(),
+            accessCode = prefs.getString("access_code", "").orEmpty(),
+            ticketExpiresAt = prefs.getLong("ticket_expires_at", 0L),
+            carDeviceId = prefs.getString("car_device_id", "").orEmpty(),
         )
     }
 
@@ -61,7 +83,56 @@ object QishuiSessionStore {
             .apply()
     }
 
+    /**
+     * 车机通道的设备号：协议要求 19 位纯数字，和 `device_id`（16 位）不是一回事，
+     * 单独持久化，避免每次登录换设备号被服务端当成新设备。
+     */
+    fun carDeviceId(context: Context): String {
+        val prefs = preferences(context)
+        val existing = prefs.getString("car_device_id", "").orEmpty()
+        if (existing.matches(Regex("^\\d{19}$"))) return existing
+        val random = SecureRandom()
+        val fresh = buildString { repeat(19) { append(random.nextInt(10)) } }.takeIf { it.first() != '0' }
+            ?: ("1" + buildString { repeat(18) { append(random.nextInt(10)) } })
+        prefs.edit().putString("car_device_id", fresh).apply()
+        return fresh
+    }
+
+    /** 保存车机 OAuth 凭证（登录成功后调用）。 */
+    fun saveTicket(
+        context: Context,
+        ticket: String,
+        guardKey: String,
+        guardCert: String,
+        guardTsSign: String,
+        accessCode: String,
+        expiresAt: Long,
+        userId: String,
+        nickname: String,
+        avatarUrl: String = "",
+    ) {
+        require(ticket.isNotBlank())
+        preferences(context).edit()
+            .putString("ticket", ticket)
+            .putString("guard_key", guardKey)
+            .putString("guard_cert", guardCert)
+            .putString("guard_ts_sign", guardTsSign)
+            .putString("access_code", accessCode)
+            .putLong("ticket_expires_at", expiresAt)
+            .putString("user_id", userId)
+            .putString("nickname", nickname)
+            .putString("avatar_url", avatarUrl)
+            .apply()
+    }
+
+    /** 在线 profile 补到的头像写回 session，供离线/失败路径读取。 */
+    fun saveAvatar(context: Context, avatarUrl: String) {
+        preferences(context).edit().putString("avatar_url", avatarUrl).apply()
+    }
+
     fun clear(context: Context) {
-        preferences(context).edit().remove("sessionid").remove("cookie").remove("user_id").remove("nickname").apply()
+        preferences(context).edit().remove("sessionid").remove("cookie").remove("user_id").remove("nickname")
+            .remove("avatar_url").remove("ticket").remove("guard_key").remove("guard_cert").remove("guard_ts_sign")
+            .remove("access_code").remove("ticket_expires_at").apply()
     }
 }

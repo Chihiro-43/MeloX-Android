@@ -11,6 +11,8 @@ import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
+import com.lladlam.melox.core.music.provider.AccountProfileCapability
+import com.lladlam.melox.core.music.provider.ProviderAccountProfile
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
@@ -36,6 +38,7 @@ class KuwoProvider(
     PlaybackCapability,
     LyricsCapability,
     UserLibraryCapability,
+    AccountProfileCapability,
     PlaylistCapability {
     override val source: MusicSource = MusicSource.Kuwo
     override val displayName: String = source.displayName
@@ -97,6 +100,15 @@ class KuwoProvider(
     ): PlaybackResolution = api.resolvePlayback(track, quality)
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument = lyricsClient.lyrics(track)
+
+    override suspend fun accountProfile(): ProviderAccountProfile? {
+        val session = sessionProvider()
+        if (!session.isLoggedIn) return null
+        return ProviderAccountProfile(
+            id = session.userId,
+            nickname = session.nickname.ifBlank { "酷我用户" },
+        )
+    }
 
     override suspend fun accountSummary(): MusicAccountSummary? = sessionProvider().takeIf(KuwoSession::isLoggedIn)?.let {
         MusicAccountSummary(source, it.userId, it.nickname.ifBlank { "酷我用户" }, subtitle = "手机号登录")

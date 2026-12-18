@@ -1,6 +1,5 @@
 package com.lladlam.melox.core.network
 
-import android.util.Log
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import java.io.IOException
@@ -18,6 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.Log
 
 data class MeloXMusicComment(
     val id: Long, val user: String, val avatarUrl: String?, val content: String,
@@ -74,6 +74,20 @@ private data class MeloXPrivateMessagePayload(
 
 internal data class NeteasePlaylistCreateSpec(val name: String, val privacy: Int)
 
+/**
+ * 「收藏单曲」的移动端 eapi 载荷（与官方客户端同契约）。
+ *
+ * 由上游 rework 拉取出来独立成函数（`NeteaseFavoriteRetryTest` 锁定字段契约）：
+ * `trackId`（字符串）/ `like`（"true"/"false" 字符串）/ `time`（固定 "3"）/
+ * `checkToken`（固定空串）。⚠ 移植树 `setSongLiked` 走同一接口但额外带
+ * `userid`（+resolveUserId 缓存，缺 uid 时服务端写库不稳定）——两者兼容并存。
+ */
+internal fun neteaseSongLikePayload(songId: Long, liked: Boolean): JSONObject = JSONObject()
+    .put("trackId", songId.toString())
+    .put("like", if (liked) "true" else "false")
+    .put("time", "3")
+    .put("checkToken", "")
+
 internal class NeteaseRequestException(val code: Int, message: String) : IOException(message)
 
 internal suspend fun <T> retryNeteaseFavorite(
@@ -99,17 +113,6 @@ internal suspend fun <T> retryNeteaseFavorite(
     }
     return operation()
 }
-
-/**
- * Payload for the EAPI `song/like` endpoint. `trackId`/`like` are strings and
- * `time=3` is required by the current mobile endpoint; sending a numeric id or
- * a JSON boolean can return code=200 without persisting the favorite.
- */
-internal fun neteaseSongLikePayload(songId: Long, liked: Boolean): JSONObject = JSONObject()
-    .put("trackId", songId.toString())
-    .put("like", if (liked) "true" else "false")
-    .put("time", "3")
-    .put("checkToken", "")
 
 internal fun neteasePlaylistCreateSpec(name: String, privatePlaylist: Boolean): NeteasePlaylistCreateSpec {
     val normalizedName = name.trim()
@@ -158,8 +161,13 @@ class NeteaseMusicOperationsClient(
     private val cookieProvider: () -> String,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
-    private val syntheticDeviceId = randomHex(26).uppercase()
+    // 设备身份由进程级单例提供（2026-11-30）：修复前每个实例各自随机、每次启动换新。
+    private val deviceId: String get() = NeteaseDeviceIdentity.deviceId
     private val authenticatedWeapi = NeteaseAuthenticatedWeapi(cookieProvider, httpClient)
+
+    /** [setSongLiked] 需要的 uid 缓存（键为 cookie；换账号/过期后自动重查）。 */
+    private var cachedUserId = 0L
+    private var cachedUserIdCookie = ""
 
     /**
      * 收藏 / 取消收藏单曲（写进「我喜欢的音乐」）。
@@ -172,26 +180,41 @@ class NeteaseMusicOperationsClient(
      *     ② 列表数据来自 `/api/song/like/get`（读的是**歌单**），服务端根本没这条记录；
      *     ③ 任何一次刷新/N 分钟后的冷启动（`FRESH_WINDOW_MS = 30min`）就用服务端真值
      *        覆盖本地 ⇒ 歌"被移除"，且每次刷新都少一点、越来越多。
-     *   ⇒ 正路是 `/api/song/like`：eapi，参数 `trackId`（字符串）+ `like`
-     *     （字符串 true/false）+ `time=3`，与官方移动端「收藏单曲」同一个接口。
-     *     注意：`trackId` 传数字、`like` 传 JSON 布尔值时，服务端可能返回 200
-     *     却不真正落库（2026-11-10 用户报障「点红心后歌曲过一会消失」）。
+     *   ⇒ 正路是 `/api/song/like`：eapi，参数 `trackId` + `userid` + `like`（布尔），
+     *     与官方客户端「收藏单曲」完全同一个接口。
      */
     suspend fun setSongLiked(songId: Long, liked: Boolean) = withContext(Dispatchers.IO) {
         if (songId <= 0L) return@withContext
         ensureLoggedIn()
-        val response = retryNeteaseFavorite {
+        retryNeteaseFavorite {
             eapi(
                 "/api/song/like",
-                neteaseSongLikePayload(songId, liked),
+                JSONObject()
+                    .put("trackId", songId)
+                    .put("userid", resolveUserId())
+                    .put("like", liked),
                 true,
             )
         }
-        Log.i(
-            "NeteaseOps",
-            "song/like id=$songId liked=$liked playlistId=${response.optLong("playlistId", -1L)}",
-        )
         Unit
+    }
+
+    /**
+     * 当前登录 uid。
+     *
+     * `/api/song/like` 的 `userid` 虽然服务端多半能从 MUSIC_U 推出来，但缺它时写库行为
+     * 不稳定（有时返回 200 却不落库）⇒ 显式带上。只在每个 client 实例的首次写入时
+     * 花一次 `accountProfile()`，之后按 cookie 命中缓存。
+     */
+    private suspend fun resolveUserId(): Long {
+        val cookie = cookieProvider()
+        if (cachedUserId > 0L && cachedUserIdCookie == cookie) return cachedUserId
+        val userId = NeteaseSearchClient(httpClient = httpClient, cookieProvider = cookieProvider)
+            .accountProfile(cookie)
+            .userId
+        cachedUserId = userId
+        cachedUserIdCookie = cookie
+        return userId
     }
 
     suspend fun addSongToPlaylist(songId: Long, playlistId: Long) = withContext(Dispatchers.IO) {
@@ -790,12 +813,12 @@ private fun collectWikiUiText(ui: JSONObject?, lines: MutableList<String>) {
 
     private fun eapi(uri: String, data: JSONObject, authenticated: Boolean): JSONObject {
         val now=System.currentTimeMillis(); val cookie=cookieProvider(); val cookies=NeteaseSessionStore.parseCookie(cookie)
-        val header=if(authenticated) authenticatedHeader(cookies,now) else JSONObject().put("os","ios").put("appver","9.0.90").put("osver","18.0").put("requestId","${now}_0000")
+        val header=if(authenticated) authenticatedHeader(cookies,now) else JSONObject().put("os",NeteaseDeviceIdentity.OS).put("appver",NeteaseDeviceIdentity.APP_VERSION).put("osver",NeteaseDeviceIdentity.OS_VERSION).put("buildver",NeteaseDeviceIdentity.BUILD_VERSION).put("channel",NeteaseDeviceIdentity.CHANNEL).put("requestId","${now}_0000")
         val payload=JSONObject(data.toString()).put("header",header).put("e_r",false); val json=payload.toString()
         val digest=md5Hex("nobody${uri}use${json}md5forencrypt"); val encrypted="$uri-36cd479b6b5-$json-36cd479b6b5-$digest"
         val params=aes(encrypted.toByteArray(),"e82ckenh8dichen8".toByteArray()).toHex()
         val b=Request.Builder().url("https://interface.music.163.com${uri.replace("/api/","/eapi/")}")
-            .header("Accept","*/*").header("User-Agent",if(authenticated) "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)" else "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148")
+            .header("Accept","*/*").header("User-Agent",NeteaseDeviceIdentity.USER_AGENT)
         if(authenticated)b.header("Cookie",encodedCookie(header))
         // Creating / deleting / updating resources is not idempotent: a retry
         // would create a second playlist (or delete twice).
@@ -809,11 +832,10 @@ private fun collectWikiUiText(ui: JSONObject?, lines: MutableList<String>) {
             if(code !in 200..299)throw NeteaseRequestException(code, (result.optString("message").ifBlank{result.optString("msg")}.ifBlank{"请求失败（$code）"})+" | ${body.take(300)}"); return result
         }
     }
-    private fun authenticatedHeader(c:Map<String,String>,now:Long)=JSONObject().put("osver",c["osver"]?:"16.2").put("deviceId",c["deviceId"]?:syntheticDeviceId).put("os",c["os"]?:"iPhone OS").put("appver",c["appver"]?:"9.0.90").put("versioncode",c["versioncode"]?:"140").put("buildver",c["buildver"]?:(now/1000L).toString()).put("resolution",c["resolution"]?:"1170x2532").put("__csrf",c["__csrf"]?:"").put("channel",c["channel"]?:"distribution").put("requestId","${now}_${randomDigits(4)}").apply{c["MUSIC_U"]?.takeIf(String::isNotBlank)?.let{put("MUSIC_U",it)}}
+    private fun authenticatedHeader(c:Map<String,String>,now:Long)=JSONObject().put("osver",c["osver"]?:NeteaseDeviceIdentity.OS_VERSION).put("deviceId",c["deviceId"]?:deviceId).put("os",c["os"]?:NeteaseDeviceIdentity.OS).put("appver",c["appver"]?:NeteaseDeviceIdentity.APP_VERSION).put("versioncode",c["versioncode"]?:NeteaseDeviceIdentity.VERSION_CODE).put("mobilename",c["mobilename"]?:"").put("buildver",c["buildver"]?:NeteaseDeviceIdentity.BUILD_VERSION).put("resolution",c["resolution"]?:NeteaseDeviceIdentity.RESOLUTION).put("__csrf",c["__csrf"]?:"").put("channel",c["channel"]?:NeteaseDeviceIdentity.CHANNEL).put("requestId","${now}_${randomDigits(4)}").apply{c["MUSIC_U"]?.takeIf(String::isNotBlank)?.let{put("MUSIC_U",it)}}
     private fun encodedCookie(v:JSONObject)=buildList{val it=v.keys();while(it.hasNext())add(it.next())}.sorted().joinToString("; "){k->"${enc(k)}=${enc(v.optString(k))}"}
     private fun enc(v:String)=URLEncoder.encode(v,Charsets.UTF_8.name()).replace("+","%20")
     private fun secure(v:String?)=v?.let{if(it.startsWith("http://",true))"https://${it.substringAfter("://")}" else it}
-    private fun randomHex(n:Int):String{val b=ByteArray(n);SecureRandom().nextBytes(b);return b.joinToString(""){"%02x".format(it)}}
     private fun randomDigits(n:Int)=buildString(n){repeat(n){append(('0'.code+SecureRandom().nextInt(10)).toChar())}}
     private fun md5Hex(v:String)=MessageDigest.getInstance("MD5").digest(v.toByteArray()).joinToString(""){"%02x".format(it)}
     private fun aes(d:ByteArray,k:ByteArray)=Cipher.getInstance("AES/ECB/PKCS5Padding").run{init(Cipher.ENCRYPT_MODE,SecretKeySpec(k,"AES"));doFinal(d)}
