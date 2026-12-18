@@ -18,6 +18,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -2181,7 +2182,7 @@ internal fun ScenePageSelector(
         val headphoneLabel = if (!useVectorGlyphs) null else state.headphoneName
         ScenePageButton(
             kind = if (headphoneLabel != null) SceneGlyphKind.AirPods else SceneGlyphKind.AirPlay,
-            selected = false,
+            selected = state.showOutputPicker,
             enabled = true,
             compact = compact,
             useVectorGlyphs = useVectorGlyphs,
@@ -2449,7 +2450,10 @@ private fun ScenePageButton(
                             SceneGlyphKind.Queue -> queueHolePath
                             else -> null
                         },
-                    ),
+                    )
+                    // 上游边框原值白 alpha 0.22 叠在 0.85 半透明白盘上几乎看不出（≈不可见）；
+                    // 提亮到 0.9 才能在白盘外缘看到一圈白描边（宽度仍取上游 0.6dp）。
+                    .border(0.6.dp, Color.White.copy(alpha = 0.9f), CircleShape),
             )
         }
         val glyphColor = when {
@@ -2490,7 +2494,9 @@ private fun ScenePageButton(
                         modifier = Modifier.size(glyphSize),
                         color = glyphColor,
                     )
-                    if (targetLabel != null) {
+                    // 选中态（含耳机 AirPods+耳机名）：点击打开输出选择器后隐藏耳机名，
+                    // 只留白盘 + 图标，避免文字与选中态圆盘重叠。
+                    if (targetLabel != null && !selected) {
                         Text(
                             text = targetLabel,
                             color = glyphColor.copy(alpha = 0.86f),
