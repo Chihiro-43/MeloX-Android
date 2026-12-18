@@ -177,35 +177,53 @@ class PlayerSheetMotionTest {
     }
 
     @Test
-    fun motionDirectionChangesOnlyAtCompleteEndpoints() {
-        for (p in listOf(0.5f, 0.95f, 0.9999f)) {
-            val path = PlayerSheetMotionPath(false)
-            path.frame(p, ::reversalFrame)
-            path.frame(p - 0.001f, ::reversalFrame)
-            assertFalse(path.closing)
-        }
+    fun motionDirectionFlipsOnReversingDeltasAndIgnoresSubEpsilonJitter() {
         val path = PlayerSheetMotionPath(false)
-        path.frame(1f, ::reversalFrame)
-        path.frame(0.9999f, ::reversalFrame)
-        assertTrue(path.closing)
-        path.frame(0.0001f, ::reversalFrame)
-        path.frame(0.0002f, ::reversalFrame)
-        assertTrue(path.closing)
-        path.frame(0f, ::reversalFrame)
-        path.frame(0.0001f, ::reversalFrame)
+        path.frame(0.5f, ::reversalFrame)
         assertFalse(path.closing)
+        // 小于 DirectionEpsilon 的帧间抖动不翻方向。
+        path.frame(0.4995f, ::reversalFrame)
+        assertFalse(path.closing)
+        path.frame(0.4990f, ::reversalFrame)
+        assertFalse(path.closing)
+        // 反向 delta 超过阈值 ⇒ 立即翻成关闭，不等端点。
+        path.frame(0.497f, ::reversalFrame)
+        assertTrue(path.closing)
+        path.frame(0.499f, ::reversalFrame)
+        assertFalse(path.closing)
+
+        val endpoint = PlayerSheetMotionPath(false)
+        endpoint.frame(1f, ::reversalFrame)
+        assertFalse(endpoint.closing)
+        endpoint.frame(0.998f, ::reversalFrame)
+        assertTrue(endpoint.closing)
+        endpoint.frame(0.9995f, ::reversalFrame)
+        assertFalse(endpoint.closing)
+        endpoint.frame(0f, ::reversalFrame)
+        assertTrue(endpoint.closing)
+        endpoint.frame(0.0005f, ::reversalFrame)
+        assertTrue(endpoint.closing)
+        endpoint.frame(0.002f, ::reversalFrame)
+        assertFalse(endpoint.closing)
     }
 
     @Test
-    fun middleReversalRetracesTheOriginalPath() {
-        for (closing in listOf(false, true)) {
-            val path = PlayerSheetMotionPath(closing)
-            val samples = if (closing) listOf(1f, 0.5f, 0.6f, 0.8f, 1f)
-            else listOf(0f, 0.5f, 0.4f, 0.2f, 0f)
-            for (p in samples) {
-                assertMotionFrame(reversalFrame(p, closing), path.frame(p, ::reversalFrame), 0f)
-                assertEquals(closing, path.closing)
-            }
+    fun middleReversalFlipsDirectionToFollowMovement() {
+        val opening = PlayerSheetMotionPath(false)
+        val openingSamples = listOf(
+            0f to false, 0.5f to false, 0.4f to true, 0.2f to true, 0f to true,
+        )
+        for ((p, expectedClosing) in openingSamples) {
+            assertMotionFrame(reversalFrame(p, expectedClosing), opening.frame(p, ::reversalFrame), 0f)
+            assertEquals(expectedClosing, opening.closing)
+        }
+        val closingPath = PlayerSheetMotionPath(true)
+        val closingSamples = listOf(
+            1f to true, 0.5f to true, 0.6f to false, 0.8f to false, 1f to false,
+        )
+        for ((p, expectedClosing) in closingSamples) {
+            assertMotionFrame(reversalFrame(p, expectedClosing), closingPath.frame(p, ::reversalFrame), 0f)
+            assertEquals(expectedClosing, closingPath.closing)
         }
     }
 

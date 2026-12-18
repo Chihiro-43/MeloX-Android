@@ -31,7 +31,7 @@ class QishuiProviderTest {
         assertEquals(MusicResourceId(MusicSource.Qishui, trackId), track.id)
         assertEquals(297240L, track.durationMs)
         assertEquals("歌手", track.artistText)
-        assertEquals("https://example.com/cover.jpg", track.artworkUrl)
+        assertEquals("https://p3.douyinpic.com/aweme/720x720/cover.jpg", track.artworkUrl)
     }
 
     @Test fun h5PreviewIsNeverAdvertisedAsFullPlayback() = runBlocking {
@@ -43,14 +43,27 @@ class QishuiProviderTest {
 
     @Test fun fullPlaybackDoesNotForwardSessionToCdn() = runBlocking {
         val provider = QishuiProvider({ session }, client { request ->
-            assertEquals("sessionid=session-test", request.header("Cookie"))
-            assertEquals("/luna/media-player", request.url.encodedPath)
-            val buffer = okio.Buffer()
-            request.body!!.writeTo(buffer)
-            assertEquals(trackId, JSONObject(buffer.readUtf8()).getString("media_id"))
-            JSONObject().put("player_infos", org.json.JSONArray().put(
-                seo(297.24).getJSONObject("track_player").put("media_id", trackId),
-            )).toString()
+            when {
+                request.url.encodedPath.endsWith("/client/token/get/") -> {
+                    assertNull(request.header("Cookie"))
+                    """{"client_token":"test-client-token"}"""
+                }
+                request.url.host == "open.douyin.com" -> {
+                    // 车机通道优先探测：无可用播放信息 ⇒ 回退到 luna/pc。
+                    assertNull(request.header("Cookie"))
+                    """{"data":{"media_list":[]}}"""
+                }
+                else -> {
+                    assertEquals("sessionid=session-test", request.header("Cookie"))
+                    assertEquals("/luna/media-player", request.url.encodedPath)
+                    val buffer = okio.Buffer()
+                    request.body!!.writeTo(buffer)
+                    assertEquals(trackId, JSONObject(buffer.readUtf8()).getString("media_id"))
+                    JSONObject().put("player_infos", org.json.JSONArray().put(
+                        seo(297.24).getJSONObject("track_player").put("media_id", trackId),
+                    )).toString()
+                }
+            }
         })
         val result = provider.resolvePlayback(checkNotNull(QishuiParsing.track(JSONObject(trackJson))), AudioQualityTier.Lossless)
         assertTrue(result is PlaybackResolution.Playable)
@@ -97,20 +110,22 @@ class QishuiProviderTest {
             val body = when (request.url.encodedPath) {
                 "/passport/web/get_qrcode/" -> {
                     assertNull(request.header("Cookie"))
+                    assertEquals("2345678901234567", request.url.queryParameter("iid"))
                     response.addHeader("Set-Cookie", "passport_csrf_token=initial; Path=/; Secure")
                     """{"data":{"token":"poll-token","is_frontier":false,"qrcode_index_url":"https://bff-pc.qishui.com/ucenter_web/app/sdk-next?token=scan%2Btoken"}}"""
                 }
                 "/passport/web/check_qrconnect/" -> {
+                    assertEquals("2345678901234567", request.url.queryParameter("iid"))
+                    assertNull(request.header("x-tt-passport-csrf-token"))
                     val form = request.body as okhttp3.FormBody
                     val fields = (0 until form.size).associate { form.name(it) to form.value(it) }
                     assertEquals("poll-token", fields["token"])
-                    assertEquals("false", fields["is_frontier"])
+                    assertEquals("true", fields["is_frontier"])
                     if (++polls == 1) {
-                        assertEquals("initial", request.header("x-tt-passport-csrf-token"))
+                        assertEquals("passport_csrf_token=initial", request.header("Cookie"))
                         response.addHeader("Set-Cookie", "passport_csrf_token=rotated; Path=/; Secure")
                         """{"data":{"status":"scanned"}}"""
                     } else {
-                        assertEquals("rotated", request.header("x-tt-passport-csrf-token"))
                         assertEquals("passport_csrf_token=rotated", request.header("Cookie"))
                         """{"data":{"status":3,"redirect_url":"https://api.qishui.com/passport/callback"}}"""
                     }
@@ -131,7 +146,7 @@ class QishuiProviderTest {
         }.build()
         val api = QishuiApiClient({ session }, client)
         val qr = api.createQr("")
-        assertEquals("https://bff-pc.qishui.com/light/invoke/scan_login?token=scan%2Btoken&os=Windows&computer_name=MeloX", qr.link)
+        assertEquals("https://bff-pc.qishui.com/ucenter_web/app/sdk-next?token=scan%2Btoken", qr.link)
         val scanned = api.pollQr(qr)
         assertEquals(QishuiApiClient.QrStatus.Scanned, scanned.status)
         assertNull(scanned.session)
@@ -142,12 +157,9 @@ class QishuiProviderTest {
         assertEquals("new-user", api.profile(newSession)?.id)
     }
 
-    @Test fun scanLoginUrlUsesTheLiveDesktopEndpoint() {
+    @Test fun scanLoginUrlReturnsTheServerQrIndexVerbatim() {
         val index = "https://bff-pc.qishui.com/ucenter_web/app/sdk-next?next_url=x&qr_source_aid=386088&token=abc_123&uc_sdk=scan-auth"
-        assertEquals(
-            "https://bff-pc.qishui.com/light/invoke/scan_login?token=abc_123&os=Windows&computer_name=Pixel%208",
-            scanLoginUrl(index, "Pixel 8"),
-        )
+        assertEquals(index, scanLoginUrl(index, "Pixel 8"))
         assertNull(scanLoginUrl("https://example.com/without-token", "Pixel"))
         assertNull(scanLoginUrl("", "Pixel"))
     }
