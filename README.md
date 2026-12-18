@@ -6,6 +6,14 @@ Apple Music 风格的开源 Android 音乐播放器。用一个播放器听网�
 
 支持 **Android 7.0 及以上**。大多数近年的手机选 `arm64-v8a`；只有 32 位 ARM 设备才选 `armeabi-v7a`。
 
+这是你能在安卓上用到的**像** iOS 的应用，**之一**；
+
+这是首个支持**所有主流音乐源**的三方客户端；
+
+支持拓展各种自定义音源。
+
+我们相信，**这个世界不会永远是强者恒强，后来者总有机会！**
+
 ## 安装与上手
 
 - **下载：** 请从 [GitHub Releases](https://github.com/MeloX-Third/MeloX-Android/releases/latest) 选正式版。已发布的 [0.8.0](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.0) 已重新打包，`arm64-v8a` 约 **28 MB**，`armeabi-v7a` 约 **26 MB**。
