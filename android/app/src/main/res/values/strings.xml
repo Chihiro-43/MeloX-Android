@@ -379,7 +379,7 @@
     <string name="account_waiting_scan">Waiting for a scan…</string>
     <string name="account_kugou_scanned">Scanned. Confirm in Kugou Music.</string>
     <string name="account_qr_expired">QR code expired</string>
-    <string name="account_kugou_waiting_status">Waiting for Kugou Music to confirm (%1$s)</string>
+    <string name="account_kugou_waiting_status">Waiting for Kugou Music to confirm (%1$d)</string>
     <string name="account_login_kugou">Sign in to Kugou Music</string>
     <string name="account_kugou_qr">Kugou Music sign-in QR code</string>
     <string name="account_regenerate">Generate again</string>
@@ -1678,7 +1678,15 @@
     <string name="settings_lyrics_qq_bracket_backing">QQ Music: bracket lines as backing vocals</string>
     <string name="player_lyrics_upload">Upload this lyric version</string>
     <string name="player_lyrics_upload_done">Uploaded to the shared lyric library</string>
-    <string name="player_lyrics_upload_failed">Nothing to upload — this track has no word-by-word timing yet</string>
+    <string name="player_lyrics_upload_failed">Lyrics upload failed. Try again later.</string>
+    <string name="player_lyrics_upload_missing">No lyrics available to upload.</string>
+    <string name="player_lyrics_upload_duplicate">This version has already been uploaded from this installation.</string>
+    <string name="player_lyrics_upload_invalid">This lyric timeline does not meet the sharing requirements.</string>
+    <string name="player_lyrics_upload_offline">No network connection.</string>
+    <string name="player_lyrics_upload_unavailable">Lyrics uploads are currently unavailable.</string>
+    <string name="player_lyrics_upload_daily_limit">This device has reached its daily upload limit (20).</string>
+    <string name="player_lyrics_upload_rate_limit">Too many upload requests from this network. Try again later.</string>
+    <string name="player_lyrics_upload_removed">This version has been removed from the shared library.</string>
     <string name="player_lyrics_report">Report this lyric version</string>
     <string name="player_lyrics_report_not_shared">This track is not using shared lyrics</string>
     <string name="player_lyrics_report_done">Reported, thanks</string>
@@ -1720,11 +1728,10 @@
     <string name="share_lyrics_confirm_cancel">Cancel</string>
     <string name="settings_lyrics_prefer_cloud">Prefer shared lyrics</string>
     <string name="settings_lyrics_prefer_cloud_note">When on, a matching shared document is used even if the provider already returns word timing. When off, shared lyrics only replace a lower-quality document.</string>
-    <string name="player_lyrics_upload_line_only">This track only has line-timed lyrics — the word-by-word effect is generated on device, and the shared library accepts only source timing.</string>
-    <string name="player_lyrics_upload_too_short">Not enough lyric lines to share this one yet.</string>
     <string name="player_lyrics_already_shared">This lyric version already comes from the shared library.</string>
     <string name="settings_lyrics_withdraw_confirm_title">Withdraw your uploads?</string>
     <string name="settings_lyrics_withdraw_confirm_body">This removes the %1$d tracks this device uploaded from the shared library. Versions that someone else also uploaded stay. It cannot be undone.</string>
     <string name="settings_lyrics_withdraw_confirm_ok">Withdraw</string>
     <string name="settings_lyrics_withdraw_confirm_wait">Withdraw (%1$d)</string>
+    <string name="player_quality_unknown">Unknown quality</string>
 </resources>

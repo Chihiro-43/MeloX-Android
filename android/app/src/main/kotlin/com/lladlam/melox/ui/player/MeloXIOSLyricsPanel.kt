@@ -746,6 +746,7 @@ private fun MeloXAppleMusicLyricsPanel(
     }
 
     val document = lyrics
+    LaunchedEffect(mediaId, document) { MeloXProviderLyricsLoader.recordShownDocument(mediaId, document) }
     val pseudoTimingEnabled = MeloXSettingsRuntime.lyricPseudoTimingEnabled
     val qqBracketBackingEnabled = MeloXSettingsRuntime.qqBracketBackingVocals
     // Downloaded lyrics are re-parsed as LyricSource.Local and online QQ

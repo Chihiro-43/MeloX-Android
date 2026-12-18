@@ -64,7 +64,7 @@ class NeteaseQualityClient(
         val currentCookie = cookieProvider()
         val loggedIn = NeteaseSessionStore.containsMusicU(currentCookie)
         val availability = audioAvailabilityBlocking(songId)
-        var lastError: Throwable? = null
+        var lastRequestError: Exception? = null
         var serverReportedUnavailable = false
         // Signed `compat` strategy: cap the request at 高品质 so lossless and
         // immersive endpoints can be abandoned remotely.
@@ -95,24 +95,20 @@ class NeteaseQualityClient(
                     cookieHeaderOverride = currentCookie.takeIf(String::isNotBlank),
                     clientOsOverride = "pc".takeIf { candidate == MusicQuality.Dolby },
                 )
-                val sources = response.optJSONArray("data") ?: JSONArray()
+                val sources = response.optJSONArray("data") ?: throw IOException("网易云音频接口响应缺少 data")
                 val source = (0 until sources.length())
                     .asSequence()
                     .mapNotNull(sources::optJSONObject)
                     .firstOrNull { it.optLong("id", -1L) == songId }
-                    ?: run {
-                        serverReportedUnavailable = true
-                        throw IOException("no source for ${candidate.apiLevel}")
-                    }
-                if (isPreviewSource(source)) {
-                    serverReportedUnavailable = true
-                    throw IOException("网易云返回试听音源 ${candidate.apiLevel}")
+                val sourceCode = source?.optInt("code", 200) ?: 200
+                if (sourceCode == 408 || sourceCode == 429 || sourceCode in 500..599) {
+                    throw IOException("网易云音频接口暂时不可用：$sourceCode")
                 }
-                val rawUrl = source.optString("url").takeIf(::isUsableHttpUrl)
-                    ?: run {
-                        serverReportedUnavailable = true
-                        throw IOException("no URL for ${candidate.apiLevel}")
-                    }
+                val rawUrl = source?.optString("url")?.takeIf(::isUsableHttpUrl)
+                if (source == null || rawUrl == null || isPreviewSource(source)) {
+                    serverReportedUnavailable = true
+                    continue
+                }
 
                 val actual = resolvedQuality(source, candidate)
 
@@ -125,7 +121,7 @@ class NeteaseQualityClient(
                 )
                 Log.i(
                     TAG,
-                    "Playback quality resolved: song=$songId requested=${requestedQuality.apiLevel} candidate=${candidate.apiLevel} actual=${actual.apiLevel} bitrate=${source.optInt("br")}",
+                    "Playback quality resolved: song=$songId requested=${requestedQuality.apiLevel} candidate=${candidate.apiLevel} actual=${actual?.apiLevel ?: "unknown"} bitrate=${source.optInt("br")}",
                 )
                 return NeteasePlaybackSource(
                     url = secureUrl(rawUrl),
@@ -133,8 +129,10 @@ class NeteaseQualityClient(
                     format = source.optString("type").takeIf(String::isNotBlank),
                     quality = actual,
                 )
-            } catch (error: Throwable) {
-                lastError = error
+            } catch (error: IOException) {
+                lastRequestError = error
+            } catch (error: org.json.JSONException) {
+                lastRequestError = error
             }
         }
 
@@ -142,7 +140,7 @@ class NeteaseQualityClient(
             loggedIn = loggedIn,
             serverReportedUnavailable = serverReportedUnavailable,
             requestedQuality = requestedQuality,
-            lastError = lastError,
+            lastError = lastRequestError,
         )?.let { throw it }
 
         MusicQualityRuntime.recordActual(
@@ -170,6 +168,9 @@ class NeteaseQualityClient(
             requestedQuality: MusicQuality,
             lastError: Throwable?,
         ): IOException? = when {
+            // An inconclusive candidate may have worked if its request had completed.
+            // Do not enter the no-source cooldown or skip based on a partial result.
+            serverReportedUnavailable && lastError != null -> IOException("网易云音质协商未完成，可重试", lastError)
             serverReportedUnavailable -> NeteasePlaybackUnavailableException(
                 "网易云未返回可播放的 ${requestedQuality.title} 音源，且 MeloX 降级链路也没有可用资源",
                 lastError,
@@ -178,12 +179,12 @@ class NeteaseQualityClient(
             else -> null
         }
 
-        fun resolvedQuality(source: JSONObject, candidate: MusicQuality): MusicQuality {
+        fun resolvedQuality(source: JSONObject, candidate: MusicQuality): MusicQuality? {
             MusicQuality.fromApiLevel(source.optString("level"))?.let { return it }
             if (candidate == MusicQuality.Dolby) {
                 throw IOException("网易云未确认杜比全景声音质")
             }
-            return candidate
+            return null
         }
 
         fun parseAvailability(response: JSONObject, songId: Long): SongAudioAvailability {

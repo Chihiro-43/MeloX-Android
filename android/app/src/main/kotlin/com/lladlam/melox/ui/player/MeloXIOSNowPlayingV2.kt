@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.R
+import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityPreferences
 import com.lladlam.melox.core.audio.MusicQualityRuntime
@@ -598,40 +599,47 @@ private fun MeloXQualityChipV3(
             MusicQualityPreferences.read(context).also { MusicQualityRuntime.selected = it },
         )
     }
+    val identity = state.mediaId?.let(PlaybackTrackIdentity::decode)
+    val neteaseSongId = identity?.takeIf { it.sourceId.builtIn == MusicSource.Netease }?.value?.toLongOrNull()
+    var actualUnknown by remember(state.mediaId) {
+        mutableStateOf(MusicQualityRuntime.actualIsUnknown(neteaseSongId))
+    }
     var actual by remember(state.mediaId) {
-        mutableStateOf(MusicQualityRuntime.actualFor(state.mediaId?.toLongOrNull()))
+        mutableStateOf(MusicQualityRuntime.actualFor(neteaseSongId))
     }
     var fallbackSource by remember(state.mediaId) {
-        mutableStateOf(CrossProviderPlaybackRuntime.sourceFor(state.mediaId?.toLongOrNull()))
+        mutableStateOf(CrossProviderPlaybackRuntime.sourceFor(neteaseSongId))
     }
     var availability by remember(state.mediaId) {
         mutableStateOf(SongAudioAvailability.Unknown)
     }
 
     LaunchedEffect(state.mediaId) {
-        val songId = state.mediaId?.toLongOrNull() ?: return@LaunchedEffect
+        val songId = neteaseSongId ?: return@LaunchedEffect
         availability = runCatching { qualityClient.audioAvailability(songId) }
             .getOrDefault(SongAudioAvailability.Unknown)
     }
     LaunchedEffect(state.mediaId, selected) {
-        val songId = state.mediaId?.toLongOrNull() ?: return@LaunchedEffect
+        val songId = neteaseSongId ?: return@LaunchedEffect
         while (true) {
             actual = MusicQualityRuntime.actualFor(songId)
+            actualUnknown = MusicQualityRuntime.actualIsUnknown(songId)
             fallbackSource = CrossProviderPlaybackRuntime.sourceFor(songId)
             delay(750L)
         }
     }
 
-    val downloadedQuality = state.mediaId?.toLongOrNull()
-        ?.let { MeloXDownloadStore.get(context).downloadedQuality(it) }
-    val providerActual = state.mediaId?.let(PlaybackTrackIdentity::decode)
+    val downloaded = neteaseSongId?.let { MeloXDownloadStore.get(context).recordFor(it) }
+    val providerActual = identity
         ?.let(ProviderPlaybackQualityRuntime::actualFor)
     val qualityTitle = resolveDisplayedQuality(
-        downloaded = downloadedQuality,
+        downloaded = downloaded?.quality,
         actualFor = actual,
         providerActual = providerActual,
         selected = selected,
-    ).title
+        actualUnknown = actualUnknown,
+        downloadedSource = downloaded != null,
+    )?.title ?: stringResource(R.string.player_quality_unknown)
     val displayTitle = fallbackSource?.let { "${it.displayName} · $qualityTitle" } ?: qualityTitle
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()

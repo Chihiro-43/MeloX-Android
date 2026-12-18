@@ -64,7 +64,6 @@ import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.lyrics.MeloXSharedLyrics
-import com.lladlam.melox.core.lyrics.isShareable
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.provider.FavoriteCapability
@@ -201,19 +200,13 @@ internal fun MeloXProviderSongActionsOverlay(
                     durationMs = duration,
                 )
             }.getOrNull()
-            val reason = when {
-                document == null -> R.string.player_lyrics_upload_failed
-                document.source == com.lladlam.melox.core.lyrics.LyricSource.Shared -> R.string.player_lyrics_already_shared
-                !document.isShareable() -> R.string.player_lyrics_upload_too_short
-                else -> null
-            }
-            if (reason != null) {
-                val feedback = context.getString(reason)
+            if (document == null || document.lines.isEmpty()) {
+                val feedback = context.getString(R.string.player_lyrics_upload_missing)
                 actionError = feedback
                 toast(context, feedback)
                 return@launch
             }
-            val uploaded = MeloXSharedLyrics.upload(
+            val result = MeloXSharedLyrics.upload(
                 context = context,
                 title = actionTrack.title,
                 artist = actionTrack.artistText,
@@ -221,12 +214,10 @@ internal fun MeloXProviderSongActionsOverlay(
                 durationMs = duration,
                 platform = identity.sourceId.value,
                 songId = identity.value,
-                document = document!!,
+                document = document,
             )
-            val feedback = context.getString(
-                if (uploaded) R.string.player_lyrics_upload_done else R.string.player_lyrics_upload_failed,
-            )
-            if (uploaded) actionStatus = feedback else actionError = feedback
+            val feedback = context.getString(result.feedbackRes())
+            if (result == MeloXSharedLyrics.UploadResult.Accepted) actionStatus = feedback else actionError = feedback
             toast(context, feedback)
         }
     }

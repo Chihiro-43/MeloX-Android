@@ -54,10 +54,11 @@ class MeloXFontPolicyTest {
     }
 
     @Test
-    fun sourceAndDownloadSizeArePinnedToTheSelectedRepositoryCommit() {
+    fun mdlIsPreferredAndUpstreamFallbackKeepsThePinnedCommit() {
+        assertEquals("https://mdl.lladlam.top/font/", MeloXPingFangFont.SourceUrl)
         assertEquals(
             "https://raw.githubusercontent.com/refinec/PingFangSC/ec0d24064c7573bea6416b00d719d4ba5342a452/ttf/",
-            MeloXPingFangFont.SourceUrl,
+            MeloXPingFangFont.UpstreamSourceUrl,
         )
         assertEquals(32_789_332L, MeloXPingFangFont.DownloadBytes)
     }

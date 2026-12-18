@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -133,7 +134,7 @@ internal object ArtworkDynamicPaletteProvider {
         }
         val cached = (image as? coil3.BitmapImage)?.bitmap
         if (cached != null) {
-            return if (cached.config == Bitmap.Config.HARDWARE) {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && cached.config == Bitmap.Config.HARDWARE) {
                 cached.copy(Bitmap.Config.ARGB_8888, false)
                     ?: error("Unable to read hardware artwork")
             } else {

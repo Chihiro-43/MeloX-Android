@@ -470,8 +470,8 @@ fun MeloXApp(
         } else {
             val span = (MeloXPlayerRecede.ScaleEnd - MeloXPlayerRecede.ScaleStart)
                 .takeIf { it > 0f } ?: 1f
-                    // ⚠ 只裁上界（1）：关闭过冲时 f<0（页面缩放 >1、被屏裁掉）必须放行，正是回弹来源。
-                    ((playerRootFraction - MeloXPlayerRecede.ScaleStart) / span).coerceAtMost(1f)
+            // ⚠ 只裁上界（1）：关闭过冲时 f<0（页面缩放 >1、被屏裁掉）必须放行，正是回弹来源。
+            ((playerRootFraction - MeloXPlayerRecede.ScaleStart) / span).coerceAtMost(1f)
         }
     }
     var playerArtworkPageUsesScale by remember { mutableStateOf(false) }
@@ -653,7 +653,7 @@ fun MeloXApp(
         val client = MeloXUpdateClient(context)
         runCatching { client.latestStableRelease() }.getOrNull()?.let { release ->
             MeloXSettingsPreferences.setString(context, "update_last_check_ms", now.toString())
-            if (client.isNewer(release.version, BuildConfig.VERSION_NAME)) {
+            if (client.isNewerThanInstalled(release.version)) {
                 if (forceSecurityUpdates && release.securityCritical) {
                     availableUpdate = null
                     MeloXForcedUpdate.require(release)

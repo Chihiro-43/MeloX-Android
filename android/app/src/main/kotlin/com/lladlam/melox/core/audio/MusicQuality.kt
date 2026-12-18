@@ -144,7 +144,7 @@ object MusicQualityPreferences {
 object MusicQualityRuntime {
     private data class QualityRecord(
         val requested: MusicQuality,
-        val actual: MusicQuality,
+        val actual: MusicQuality?,
         val bitrate: Int?,
         val format: String?,
     )
@@ -157,7 +157,7 @@ object MusicQualityRuntime {
     fun recordActual(
         songId: Long,
         requested: MusicQuality,
-        actual: MusicQuality,
+        actual: MusicQuality?,
         bitrate: Int? = null,
         format: String? = null,
     ) {
@@ -174,6 +174,9 @@ object MusicQualityRuntime {
             ?.let(actualBySong::get)
             ?.takeIf { it.requested == selected }
             ?.actual
+
+    fun actualIsUnknown(songId: Long?): Boolean =
+        songId?.let(actualBySong::get)?.let { it.requested == selected && it.actual == null } == true
 
     fun bitrateFor(songId: Long?): Int? = songId?.let(actualBySong::get)
         ?.takeIf { it.requested == selected }?.bitrate
@@ -195,11 +198,13 @@ fun resolveDisplayedQuality(
     actualFor: MusicQuality?,
     providerActual: AudioQualityTier?,
     selected: MusicQuality,
-): MusicQuality =
-    downloaded
-        ?: actualFor
-        ?: providerActual?.toDisplayedMusicQuality()
-        ?: selected
+    actualUnknown: Boolean = false,
+    downloadedSource: Boolean = downloaded != null,
+): MusicQuality? = when {
+    downloadedSource -> downloaded
+    actualUnknown -> null
+    else -> actualFor ?: providerActual?.toDisplayedMusicQuality() ?: selected
+}
 
 private fun AudioQualityTier.toDisplayedMusicQuality(): MusicQuality = when (this) {
     AudioQualityTier.Standard -> MusicQuality.Standard

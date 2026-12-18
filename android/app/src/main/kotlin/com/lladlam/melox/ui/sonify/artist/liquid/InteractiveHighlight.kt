@@ -122,7 +122,7 @@ half4 main(float2 coord) {
                 center.x.fastCoerceIn(0f, size.width),
                 center.y.fastCoerceIn(0f, size.height)
             )
-            if (shader != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
                 drawRect(
                     Color.White.copy(0.08f * progress),
                     blendMode = BlendMode.Plus

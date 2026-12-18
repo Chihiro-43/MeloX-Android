@@ -59,7 +59,7 @@ data class MeloXDownloadPlaylistRef(
 
 data class MeloXDownloadedSong(
     val song: SearchSong,
-    val quality: MusicQuality,
+    val quality: MusicQuality?,
     val fileName: String,
     val byteCount: Long,
     val bitrate: Int?,
@@ -592,7 +592,7 @@ class MeloXDownloadStore private constructor(private val context: Context) {
             }
             val record = MeloXDownloadedSong(
                 song = resolvedSong,
-                quality = source.quality ?: quality,
+                quality = source.quality,
                 fileName = finalName,
                 byteCount = received,
                 bitrate = source.bitrate,
@@ -805,7 +805,8 @@ class MeloXDownloadStore private constructor(private val context: Context) {
             }
             restored += MeloXDownloadedSong(
                 song = song,
-                quality = MusicQuality.fromApiLevel(value.optString("quality")) ?: MusicQuality.Standard,
+                quality = if (value.has("quality") && value.isNull("quality")) null
+                else MusicQuality.fromApiLevel(value.optString("quality")) ?: MusicQuality.Standard,
                 fileName = fileName,
                 byteCount = if (storageUri != null) value.optLong("byteCount", 0L) else file.length(),
                 bitrate = value.optInt("bitrate", -1).takeIf { it > 0 },
@@ -846,7 +847,7 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                     .put("album", record.song.album)
                     .put("artworkUrl", record.song.artworkUrl ?: "")
                     .put("durationMs", record.song.durationMs)
-                    .put("quality", record.quality.apiLevel)
+                    .put("quality", record.quality?.apiLevel ?: JSONObject.NULL)
                     .put("fileName", record.fileName)
                     .put("storageUri", record.storageUri ?: "")
                     .put("byteCount", record.byteCount)

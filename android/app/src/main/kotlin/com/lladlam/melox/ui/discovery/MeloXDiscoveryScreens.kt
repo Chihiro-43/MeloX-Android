@@ -2405,23 +2405,23 @@ private fun DiscoveryCollectionDetail(
 
     tracks?.let { values ->
         val ranking = (collection as DiscoveryCollection.ProviderRanking).ranking
-                MeloXUnifiedSongListDetailScreen(
-                    playlist = NeteasePlaylistSummary(
-                        id = ranking.id.hashCode().toLong(),
-                        name = collection.title,
-                        coverUrl = collection.artworkUrl,
-                        creatorName = collection.creatorName,
-                        description = collection.description,
-                        trackCount = values.size,
-                    ),
-                    songs = values.mapNotNull { (it as? DiscoveryTrack.Provider)?.track }.map(MeloXLegacyUiBridge::track),
-                    onBack = onBack,
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    artworkSharedKey = artworkSharedKey ?: discoveryCollectionArtworkSharedKey(collection),
-                    source = ranking.id.sourceId.builtIn,
-                    onRefresh = { refreshVersion++ },
-                )
+        MeloXUnifiedSongListDetailScreen(
+            playlist = NeteasePlaylistSummary(
+                id = ranking.id.hashCode().toLong(),
+                name = collection.title,
+                coverUrl = collection.artworkUrl,
+                creatorName = collection.creatorName,
+                description = collection.description,
+                trackCount = values.size,
+            ),
+            songs = values.mapNotNull { (it as? DiscoveryTrack.Provider)?.track }.map(MeloXLegacyUiBridge::track),
+            onBack = onBack,
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+            artworkSharedKey = artworkSharedKey ?: discoveryCollectionArtworkSharedKey(collection),
+            source = ranking.id.sourceId.builtIn,
+            onRefresh = { refreshVersion++ },
+        )
         return
     }
 

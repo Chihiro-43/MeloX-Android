@@ -1199,7 +1199,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
               Column(Modifier.weight(1f).padding(start = 12.dp)) {
                   Text(item.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                   Text(
-                      "${item.song.artists} · ${item.quality.title}",
+                      "${item.song.artists} · ${item.quality?.title ?: stringResource(R.string.player_quality_unknown)}",
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                       color = MaterialTheme.colorScheme.onBackground.copy(alpha = .48f),

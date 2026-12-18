@@ -127,13 +127,6 @@ class NeteasePlaybackResolver(
                     songId = songId,
                     requestedQuality = quality,
                 )
-                MusicQualityRuntime.recordActual(
-                    songId = songId,
-                    requested = quality,
-                    actual = source.quality ?: quality,
-                    bitrate = source.bitrate,
-                    format = source.format,
-                )
                 if (quality == MusicQualityRuntime.selected) {
                     CrossProviderPlaybackRuntime.clear(songId)
                 }

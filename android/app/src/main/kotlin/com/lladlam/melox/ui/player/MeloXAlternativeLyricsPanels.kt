@@ -70,6 +70,9 @@ internal fun rememberAlternativeLyrics(
             .onFailure { error = it.message ?: "歌词加载失败" }
         loading = false
     }
+    LaunchedEffect(active, mediaId, document) {
+        if (active) MeloXProviderLyricsLoader.recordShownDocument(mediaId, document)
+    }
     val rendered = remember(document, MeloXSettingsRuntime.lyricPseudoTimingEnabled) {
         if (MeloXSettingsRuntime.lyricPseudoTimingEnabled) document?.withPseudoTiming() else document
     }

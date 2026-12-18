@@ -2,7 +2,6 @@ package com.lladlam.melox.core.provider.netease
 
 import android.content.Context
 import com.lladlam.melox.core.audio.MusicQuality
-import com.lladlam.melox.core.audio.MusicQualityRuntime
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.library.NeteaseLibraryClient
@@ -152,13 +151,6 @@ class NeteaseProvider(
         val requested = quality.toNeteaseQuality()
         val songId = track.requireNeteaseId()
         val result = qualityClient.playbackSourceBlocking(songId, requested)
-        MusicQualityRuntime.recordActual(
-            songId = songId,
-            requested = requested,
-            actual = result.quality ?: requested,
-            bitrate = result.bitrate,
-            format = result.format,
-        )
         PlaybackResolution.Playable(
             url = result.url,
             requestedQuality = quality,

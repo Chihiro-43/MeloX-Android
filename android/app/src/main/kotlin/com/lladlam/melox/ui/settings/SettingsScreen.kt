@@ -4253,7 +4253,7 @@ private fun AboutSettings(context: android.content.Context) {
             checking = true
             runCatching { updateClient.latestStableRelease(forceSourceBenchmark = true) }
                 .onSuccess {
-                    if (updateClient.isNewer(it.version, BuildConfig.VERSION_NAME) &&
+                    if (updateClient.isNewerThanInstalled(it.version) &&
                         forceSecurityUpdates && it.securityCritical
                     ) {
                         release = null
@@ -4261,7 +4261,7 @@ private fun AboutSettings(context: android.content.Context) {
                         updateStatus = "发现安全更新 ${it.version}，必须安装完整 APK"
                     } else {
                         release = it
-                        updateStatus = if (updateClient.isNewer(it.version, BuildConfig.VERSION_NAME)) {
+                        updateStatus = if (updateClient.isNewerThanInstalled(it.version)) {
                             "发现新版本 ${it.version}：${it.name}"
                         } else {
                             "当前已是最新版本（${com.lladlam.melox.core.MeloXVersion.display}）"
@@ -4321,7 +4321,7 @@ private fun AboutSettings(context: android.content.Context) {
         Spacer(Modifier.height(10.dp))
         Text(message, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
     }
-    release?.takeIf { updateClient.isNewer(it.version, BuildConfig.VERSION_NAME) }?.let { available ->
+    release?.takeIf { updateClient.isNewerThanInstalled(it.version) }?.let { available ->
         Spacer(Modifier.height(10.dp))
         var deltaPatch by remember(available.version, forceSecurityUpdates) {
             mutableStateOf<com.lladlam.melox.core.remoteconfig.MeloXRemoteUpdatePatch?>(null)

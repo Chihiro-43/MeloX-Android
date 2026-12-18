@@ -81,6 +81,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.lladlam.melox.ui.glass.MeloSfTypefaceCache
+import androidx.compose.ui.res.stringResource
 import com.lladlam.melox.R
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -485,7 +486,7 @@ private fun SceneQualityChip(
         ?.takeIf { it.sourceId.builtIn == MusicSource.Netease }
         ?.value
         ?.toLongOrNull()
-    val downloadedQuality = neteaseSongId?.let(downloads::downloadedQuality)
+    val downloaded = neteaseSongId?.let(downloads::recordFor)
     var selected by remember(context, state.mediaId) {
         mutableStateOf(
             MusicQualityPreferences.read(context).also { MusicQualityRuntime.selected = it },
@@ -493,6 +494,9 @@ private fun SceneQualityChip(
     }
     var neteaseActual by remember(state.mediaId) {
         mutableStateOf(MusicQualityRuntime.actualFor(neteaseSongId))
+    }
+    var actualUnknown by remember(state.mediaId) {
+        mutableStateOf(MusicQualityRuntime.actualIsUnknown(neteaseSongId))
     }
     var providerActual by remember(state.mediaId) {
         mutableStateOf(ProviderPlaybackQualityRuntime.actualFor(identity))
@@ -506,6 +510,7 @@ private fun SceneQualityChip(
             selected = MusicQualityRuntime.selected
             if (identity?.sourceId?.builtIn == MusicSource.Netease) {
                 neteaseActual = MusicQualityRuntime.actualFor(neteaseSongId)
+                actualUnknown = MusicQualityRuntime.actualIsUnknown(neteaseSongId)
                 fallbackSource = CrossProviderPlaybackRuntime.sourceFor(neteaseSongId)
             } else {
                 providerActual = ProviderPlaybackQualityRuntime.actualFor(identity)
@@ -519,11 +524,13 @@ private fun SceneQualityChip(
 
     val haptic = meloXHaptic()
     val qualityTitle = resolveDisplayedQuality(
-        downloaded = downloadedQuality,
+        downloaded = downloaded?.quality,
         actualFor = neteaseActual,
         providerActual = providerActual,
         selected = selected,
-    ).title
+        actualUnknown = actualUnknown,
+        downloadedSource = downloaded != null,
+    )?.title ?: stringResource(R.string.player_quality_unknown)
     val displayTitle = fallbackSource?.let { "${it.displayName} · $qualityTitle" } ?: qualityTitle
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()

@@ -29,6 +29,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -47,6 +48,7 @@ import com.lladlam.melox.R
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -435,6 +437,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         active = active,
                         reason = error.errorCodeName,
                         forceDisableOffload = isAudioTrackOrOffloadError(error),
+                        discardCache = generateSequence<Throwable>(error) { it.cause }.take(8).any { it is Cache.CacheException },
                     )
                     if (recovered) return
                 }
@@ -1644,13 +1647,14 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     /**
      * 播放中途断流/过期/卡死时的自动断点续播恢复：
-     * - 第 1 次：作废该曲目的 URL 缓存、清理可能截断的媒体缓存分片并从断点无缝续播；
+     * - 第 1 次：作废该曲目的 URL 缓存并从断点续播。只有明确的缓存错误才清理磁盘缓存；
      * - 第 2 次（或显式指定）：同时临时关闭该曲目 AudioOffload 走软解兜底。
      */
     private fun attemptPlaybackRecovery(
         active: ExoPlayer,
         reason: String,
         forceDisableOffload: Boolean,
+        discardCache: Boolean = false,
     ): Boolean {
         val item = active.currentMediaItem ?: return false
         val mediaId = item.mediaId
@@ -1678,10 +1682,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             syncAudioOffloadPolicy(active)
         }
 
-        // 先作废失效直链缓存（内存操作极快）并异步清理可能半截损坏的磁盘缓存分片，再立刻断点续播。
-        val reportedUri = runCatching { uri?.let(playbackResolver::resolveReportedUri) }.getOrNull()
+        // 普通超时并不表示文件损坏。保留已下载分片，只在明确的缓存异常时清理。
+        val reportedUri = if (discardCache) runCatching { uri?.let(playbackResolver::resolveReportedUri) }.getOrNull() else null
         playbackResolver.invalidate(uri)
-        val cacheFragments = buildList {
+        val cacheFragments = if (!discardCache) emptyList() else buildList {
             uri?.lastPathSegment?.takeIf(String::isNotBlank)?.let { seg ->
                 if (seg.all(Char::isDigit)) add(":$seg:")
             }
@@ -1690,7 +1694,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val cacheKey = item.localConfiguration?.let { it.customCacheKey ?: it.uri.toString() }
         val queueEntry = item.mediaMetadata.extras?.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY)
         serviceScope.launch {
-            withContext(Dispatchers.IO) {
+            if (discardCache) withContext(Dispatchers.IO) {
                 if (cacheKey != null) MeloXMediaCache.removeKey(this@MeloXPlaybackService, cacheKey)
                 MeloXMediaCache.removeMatching(this@MeloXPlaybackService, cacheFragments)
             }
@@ -3368,11 +3372,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun handleNotificationAction(action: MeloXNotificationAction): ListenableFuture<SessionResult> = when (action) {
         MeloXNotificationAction.None -> Futures.immediateFuture(
-            SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
+            SessionResult(SessionError.ERROR_NOT_SUPPORTED),
         )
         MeloXNotificationAction.PlayMode -> {
             if (player?.currentMediaItem == null) {
-                Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
             } else {
                 switchPlayModeCycle()
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -3383,7 +3387,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             val success = player?.currentMediaItem != null && requestFloatingLyricsPip()
             Futures.immediateFuture(
                 SessionResult(
-                    if (success) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_INVALID_STATE,
+                    if (success) SessionResult.RESULT_SUCCESS else SessionError.ERROR_INVALID_STATE,
                 ),
             )
         }
@@ -3415,7 +3419,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun dispatchSystemFavorite(): ListenableFuture<SessionResult> {
         if (notificationFavoriteJob?.isActive == true) {
-            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_INFO_SKIPPED))
+            return Futures.immediateFuture(SessionResult(SessionError.INFO_CANCELLED))
         }
         val result = SettableFuture.create<SessionResult>()
         val job = serviceScope.launch {
@@ -3430,29 +3434,29 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             } catch (error: Exception) {
                 Log.w(TAG, "System favorite failed", error)
                 MeloXPlaybackNotice.show(this@MeloXPlaybackService, getString(R.string.notification_favorite_failed))
-                result.set(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
+                result.set(SessionResult(SessionError.ERROR_UNKNOWN))
             }
         }
         notificationFavoriteJob = job
         job.invokeOnCompletion {
-            if (!result.isDone) result.set(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+            if (!result.isDone) result.set(SessionResult(SessionError.ERROR_INVALID_STATE))
         }
         return result
     }
 
     private suspend fun toggleSystemFavorite(): Int {
-        val active = player ?: return SessionResult.RESULT_ERROR_INVALID_STATE
-        val item = active.currentMediaItem ?: return SessionResult.RESULT_ERROR_INVALID_STATE
+        val active = player ?: return SessionError.ERROR_INVALID_STATE
+        val item = active.currentMediaItem ?: return SessionError.ERROR_INVALID_STATE
         val index = active.currentMediaItemIndex
-        val identity = PlaybackTrackIdentity.fromMediaItem(item) ?: return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+        val identity = PlaybackTrackIdentity.fromMediaItem(item) ?: return SessionError.ERROR_NOT_SUPPORTED
         val target = when {
             MeloXUnifiedFavorites.enabled(this) -> withContext(Dispatchers.IO) {
                 MeloXUnifiedFavorites.toggle(this@MeloXPlaybackService, buildMusicTrackFromMediaItem(item, identity))
             }
             identity.sourceId.builtIn == MusicSource.Netease -> {
-                val id = identity.value.toLongOrNull() ?: return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                val id = identity.value.toLongOrNull() ?: return SessionError.ERROR_NOT_SUPPORTED
                 val session = NeteaseSessionStore.readCookie(this)
-                if (!NeteaseSessionStore.containsMusicU(session)) return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                if (!NeteaseSessionStore.containsMusicU(session)) return SessionError.ERROR_NOT_SUPPORTED
                 val cookie = { session }
                 withContext(Dispatchers.IO) {
                     val userId = NeteaseSearchClient(cookieProvider = cookie).accountProfile().userId
@@ -3466,10 +3470,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             else -> {
                 val registry = ProviderPlaybackRuntime.registryOrNull() ?: MeloXMusicProviders.create(this)
                 val provider = registry[identity.sourceId]
-                val capability = provider as? FavoriteCapability ?: return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                val capability = provider as? FavoriteCapability ?: return SessionError.ERROR_NOT_SUPPORTED
                 if (identity.sourceId.builtIn == null &&
                     provider?.supports(com.lladlam.melox.core.music.provider.MusicCapability.Favorites) != true) {
-                    return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                    return SessionError.ERROR_NOT_SUPPORTED
                 }
                 withContext(Dispatchers.IO) {
                     val track = buildMusicTrackFromMediaItem(item, identity)

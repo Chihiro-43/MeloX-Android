@@ -170,7 +170,15 @@ android {
         applicationId = "com.lladlam.melox.android"
         minSdk = 24
         targetSdk = 37
-        versionCode = 31
+        // ★ 版本号分两段：`versionName` 是正式版线（0.8.0），`meloxBuildRev` 是
+        //   同一条线上「临时加功能 / 修 bug、但还没到下个版本」的第几次重发。
+        //   界面上显示成 `0.8.0 v3`（见 core/MeloXVersion.kt）。
+        //   versionCode 必须递增才能覆盖安装，所以固定 = 起始码 + (rev - 1)：
+        //     rev=1 → 31（已发布的 0.8.0），rev=2 → 32，rev=3 → 33 …
+        //   发新版时改 -PmeloxBuildRev=N，或直接改 gradle.properties。
+        val meloxBuildRev = providers.gradleProperty("meloxBuildRev").getOrElse("1").toInt()
+        require(meloxBuildRev in 1..2_099_999_970) { "Invalid meloxBuildRev: $meloxBuildRev" }
+        versionCode = 30 + meloxBuildRev
         versionName = "0.8.0"
         testInstrumentationRunner = providers.gradleProperty("meloxTestInstrumentationRunner")
             .getOrElse("com.lladlam.melox.core.autosync.AutoSyncDeviceRunner")
@@ -194,6 +202,7 @@ android {
         //   · Manifest 的 MainActivity 不再写 portrait（改由 src/debugPerf/AndroidManifest.xml 覆盖）
         //   · MeloXApp 里那段「按播放页可见性切 SENSOR/PORTRAIT」的代码整个跳过
         // ⚠ 改这里会让 release/debug 跟着解锁 ⇒ 只允许在 buildType 里覆写，不要动这一行。
+        buildConfigField("int", "BUILD_REV", "$meloxBuildRev")
         buildConfigField("boolean", "UNLOCK_ORIENTATION", "false")
         buildConfigField("boolean", "PERF_OVERLAY", "false")
         // 性能浮层的**构建期**开关：不能只看 BuildConfig.DEBUG —— debugPerf 是

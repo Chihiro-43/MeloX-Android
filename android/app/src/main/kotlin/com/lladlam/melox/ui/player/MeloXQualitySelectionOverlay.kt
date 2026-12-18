@@ -60,7 +60,8 @@ internal fun MeloXQualitySelectionOverlay(
         ?.takeIf { it.sourceId.builtIn == MusicSource.Netease }
         ?.value
         ?.toLongOrNull()
-    val downloadedQuality = songId?.let(downloads::downloadedQuality)
+    val downloaded = songId?.let(downloads::recordFor)
+    val downloadedQuality = downloaded?.quality
     var availability by remember(state.mediaId, visible) {
         mutableStateOf(SongAudioAvailability.Unknown)
     }
@@ -69,6 +70,9 @@ internal fun MeloXQualitySelectionOverlay(
     }
     var playbackBitrate by remember(state.mediaId, visible) {
         mutableStateOf(songId?.let(MusicQualityRuntime::bitrateFor))
+    }
+    var actualUnknown by remember(state.mediaId, visible) {
+        mutableStateOf(MusicQualityRuntime.actualIsUnknown(songId))
     }
     var fallbackSource by remember(state.mediaId, visible) {
         mutableStateOf(CrossProviderPlaybackRuntime.sourceFor(songId))
@@ -82,10 +86,11 @@ internal fun MeloXQualitySelectionOverlay(
         while (visible) {
             providerActual = ProviderPlaybackQualityRuntime.actualFor(identity)
             playbackBitrate = songId?.let(MusicQualityRuntime::bitrateFor)
+            actualUnknown = MusicQualityRuntime.actualIsUnknown(songId)
             delay(180L)
         }
     }
-    LaunchedEffect(visible, source, songId, downloadedQuality) {
+    LaunchedEffect(visible, source, songId, downloaded != null) {
         if (!visible) return@LaunchedEffect
         if (source != MusicSource.Netease) {
             availability = SongAudioAvailability.Unknown
@@ -93,7 +98,7 @@ internal fun MeloXQualitySelectionOverlay(
         }
         fallbackSource = CrossProviderPlaybackRuntime.sourceFor(songId)
         if (songId == null) return@LaunchedEffect
-        if (downloadedQuality != null) {
+        if (downloaded != null) {
             availability = SongAudioAvailability.Unknown
             return@LaunchedEffect
         }
@@ -109,19 +114,21 @@ internal fun MeloXQualitySelectionOverlay(
     }
 
     val selected = downloadedQuality ?: MusicQualityPreferences.read(context)
-    val actualQuality: MusicQuality = resolveDisplayedQuality(
+    val actualQuality = resolveDisplayedQuality(
         downloaded = downloadedQuality,
         actualFor = MusicQualityRuntime.actualFor(songId),
         providerActual = providerActual,
         selected = selected,
+        actualUnknown = actualUnknown,
+        downloadedSource = downloaded != null,
     )
     val sourceLabel = when {
-        downloadedQuality != null -> stringResource(R.string.player_quality_downloaded)
+        downloaded != null -> stringResource(R.string.player_quality_downloaded)
         fallbackSource != null -> stringResource(R.string.player_quality_actual_source, fallbackSource!!.displayName)
         source != MusicSource.Netease -> stringResource(R.string.player_quality_source, sourceId.displayName)
         else -> stringResource(R.string.player_quality_current_playback)
     }
-    val details = actualQuality.let { quality ->
+    val details = actualQuality?.let { quality ->
         qualityDetails(
             context = context,
             resource = availability.resourceFor(quality)?.let { metadata ->
@@ -132,7 +139,7 @@ internal fun MeloXQualitySelectionOverlay(
             },
             quality = quality,
             source = sourceId,
-            downloaded = downloadedQuality != null,
+            downloaded = downloaded != null,
         )
     }
 
@@ -148,7 +155,7 @@ internal fun MeloXQualitySelectionOverlay(
             Text(
                 text = stringResource(
                     R.string.player_quality_current,
-                    actualQuality.title,
+                    actualQuality?.title ?: stringResource(R.string.player_quality_unknown),
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = foreground,

@@ -4,7 +4,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.lladlam.melox.playback.PlaybackTrackIdentity
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.lyrics.MeloXSharedLyrics
-import com.lladlam.melox.core.lyrics.isShareable
 import com.lladlam.melox.ui.state.rememberRetainedPageState
 
 import android.content.Context
@@ -195,20 +194,14 @@ fun MeloXSongActionsOverlay(
                     durationMs = song.durationMs,
                 )
             }.getOrNull()
-            val reason = when {
-                document == null -> R.string.player_lyrics_upload_failed
-                document.source == com.lladlam.melox.core.lyrics.LyricSource.Shared -> R.string.player_lyrics_already_shared
-                !document.isShareable() -> R.string.player_lyrics_upload_too_short
-                else -> null
-            }
-            if (reason != null) {
-                val feedback = context.getString(reason)
+            if (document == null || document.lines.isEmpty()) {
+                val feedback = context.getString(R.string.player_lyrics_upload_missing)
                 message = feedback
                 toast(context, feedback)
                 busy = false
                 return@launch
             }
-            val uploaded = MeloXSharedLyrics.upload(
+            val result = MeloXSharedLyrics.upload(
                 context = context,
                 title = song.name,
                 artist = song.artists,
@@ -216,11 +209,9 @@ fun MeloXSongActionsOverlay(
                 durationMs = song.durationMs,
                 platform = identity.sourceId.value,
                 songId = identity.value,
-                document = document!!,
+                document = document,
             )
-            val feedback = context.getString(
-                if (uploaded) R.string.player_lyrics_upload_done else R.string.player_lyrics_upload_failed,
-            )
+            val feedback = context.getString(result.feedbackRes())
             message = feedback
             toast(context, feedback)
             busy = false
