@@ -468,6 +468,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
@@ -478,13 +479,18 @@ dependencies {
     // ui/glass are adapted from the project's official LiquidButton and
     // LiquidBottomTabs examples while preserving MeloX's iOS geometry.
     implementation("io.github.kyant0:backdrop:2.0.0")
-    implementation("io.github.kyant0:shapes:1.2.0")
+    implementation("io.github.kyant0:shapes:1.2.1")
     implementation("io.github.kyant0:capsule:2.1.3")
+    implementation("sh.calvin.reorderable:reorderable:3.1.0")
 
-    // Glasmio liquid-glass menus. The AAR declares minSdk 31; the manifest
+    // Glasmio liquid-glass menus. The AARs declare minSdk 31; the manifest
     // override keeps Android 7-11 installable, where MeloX uses its own
-    // dropdown implementation instead of composing Glasmio menus.
-    implementation("io.github.neoruaa.glasmio:glasmio-ui:0.1.6")
+    // dropdown implementation instead of composing Glasmio menus. Local AARs
+    // pin the Compose version and carry the fork's bottom-bar changes.
+    implementation(files("libs/glasmio-glass-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-ui-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-core-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-icons-0.1.6-melox.aar"))
     // Sonify PageGradient / TrackBackdropGradient quantizer (material-color-utilities
     // Java port used by the upstream Sonify project). GPL-3.0-compatible dependency.
     implementation("me.tatarka.google.material:material-color-utilities:0.1.2")
@@ -531,6 +537,11 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation(platform("androidx.compose:compose-bom:2026.06.00"))
+    testImplementation("androidx.compose.runtime:runtime")
+    testImplementation("androidx.compose.ui:ui-geometry")
+    testImplementation("androidx.compose.ui:ui-unit")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

@@ -74,6 +74,8 @@ class MeloXPlayerInitializationTest {
         assertTrue(sharedHost.contains(".precision(Precision.INEXACT)"))
         assertTrue(sharedHost.contains("model = fullArtworkModel"))
         assertTrue(playerUi.contains("model: Any? = url"))
-        assertTrue(playerUi.contains("model = model"))
+        assertTrue(playerUi.contains("if (model is coil3.request.ImageRequest)"))
+        assertTrue(playerUi.contains("coil3.request.ImageRequest.Builder(context).data(model)"))
+        assertTrue(playerUi.contains("model = request"))
     }
 }

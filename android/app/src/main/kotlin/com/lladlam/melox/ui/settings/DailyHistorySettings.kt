@@ -200,6 +200,8 @@ private fun DailyHistoryPage(
         title = title,
         onNavigateBack = onBack,
         bottomPadding = MeloXBottomContentClearance,
+        // 设置页返回键 = glasmio 材质（2026-12-13 用户要求）。
+        glasmioBackButton = true,
     ) {
         item(key = "history-month-header") {
             MonthHeader(

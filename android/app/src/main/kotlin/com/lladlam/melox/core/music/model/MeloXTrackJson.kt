@@ -142,7 +142,7 @@ internal object MeloXTrackJson {
         "kugou" -> setOf("hash", "albumAudioId", "albumId")
         "kuwo" -> setOf("mid")
         "apple" -> setOf("catalogId", "storefront", "previewUrl")
-        "bilibili" -> setOf("bvid", "cid", "aid", "page")
+        "bilibili" -> setOf("bvid", "cid", "aid", "page", "tag")
         "spotify" -> setOf("trackId", "isrc")
         "youtube" -> setOf("videoId", "setVideoId")
         "local" -> setOf("contentUri", "fileKey")
@@ -198,6 +198,7 @@ internal object MeloXTrackJson {
                 put("cid", metadata.cid)
                 metadata.aid?.let { put("aid", it) }
                 put("page", metadata.page)
+                metadata.tag.takeIf { it.isNotBlank() }?.let { put("tag", it) }
             }
             is ProviderTrackMetadata.Spotify -> {
                 put("type", "spotify")
@@ -254,6 +255,7 @@ internal object MeloXTrackJson {
                         cid = cid,
                         aid = value.optLong("aid", 0L).takeIf { it > 0L },
                         page = value.optInt("page", 1).coerceAtLeast(1),
+                        tag = value.optString("tag"),
                     )
                 }
             }

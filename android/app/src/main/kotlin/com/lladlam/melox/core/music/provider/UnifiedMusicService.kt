@@ -82,7 +82,11 @@ class UnifiedMusicService(
         val tracks = pages.values.flatMap { it.items }
         SearchResult(
             tracks = tracks,
-            failures = requests.mapNotNull { (source, result) -> result.exceptionOrNull()?.let { SearchFailure(source, it.message ?: "搜索失败") } },
+            // 失败文案在这里就收敛成**可上屏**的中文（`SearchErrorText`）：不再把
+            // `Throwable.message` 原样塞进模型 —— 那样英文技术串会一路漂到搜索页的红字里。
+            failures = requests.mapNotNull { (source, result) ->
+                result.exceptionOrNull()?.let { SearchFailure(source, SearchErrorText.of(it, "搜索失败")) }
+            },
             aggregated = TrackAggregation.aggregate(tracks),
             pages = pages,
         )
@@ -110,7 +114,7 @@ class UnifiedMusicService(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    ProviderResult(emptyList(), SearchFailure(source, error.message ?: "${source.displayName} 聚合数据读取失败"))
+                    ProviderResult(emptyList(), SearchFailure(source, SearchErrorText.of(error, "${source.displayName} 聚合数据读取失败")))
                 }
             }
         }.awaitAll()

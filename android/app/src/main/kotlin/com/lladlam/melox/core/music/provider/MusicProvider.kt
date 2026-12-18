@@ -32,6 +32,8 @@ enum class MusicCapability {
     PlaylistDelete,
     PlaylistRemoveMember,
     PlaylistReorder,
+    /** 收藏/订阅第三方歌单（订阅或取消订阅）。区别于 [Favorites]（单曲收藏）。 */
+    PlaylistSubscribe,
     Albums,
     Artists,
     Favorites,
@@ -192,6 +194,23 @@ interface PlaylistDeleteCapability {
     suspend fun deletePlaylist(playlist: MusicPlaylistSummary)
 }
 
+/**
+ * Optional subscribe/unsubscribe for a third-party playlist ("收藏歌单").
+ *
+ * Providers only implement this when the platform exposes a real authenticated
+ * write API with unambiguous semantics (e.g. Spotify followers, Apple Music
+ * library playlists, YouTube Music "save to library"). The UI shows the save
+ * toggle on the playlist detail page only when this capability is present and
+ * the saved state has actually been resolved ([isPlaylistSubscribed] returned).
+ */
+interface PlaylistSubscribeCapability {
+    /** Whether the current account has saved/subscribed this playlist. */
+    suspend fun isPlaylistSubscribed(playlist: MusicPlaylistSummary): Boolean
+
+    /** Save (true) or unsave (false) this playlist for the current account. */
+    suspend fun setPlaylistSubscribed(playlist: MusicPlaylistSummary, subscribed: Boolean)
+}
+
 /** Full playlist mutation surface for providers with native sync APIs. */
 interface PlaylistSyncCapability : PlaylistCreateCapability, PlaylistRenameCapability {
     suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary)
@@ -223,6 +242,35 @@ interface UserLibraryCapability {
         page: Int = 1,
         pageSize: Int = 30,
     ): MusicPage<MusicPlaylistSummary>
+}
+
+/**
+ * Extended profile-card data for the provider-aware account center.
+ *
+ * Every field except [id]/[nickname] is optional on purpose: providers expose
+ * different amounts of public data (Bilibili has level/followers, QQ Music only
+ * nickname/avatar, Apple Music nothing). The UI hides empty rows instead of
+ * inventing zeros.
+ */
+data class ProviderAccountProfile(
+    val id: String,
+    val nickname: String,
+    val avatarUrl: String? = null,
+    val signature: String? = null,
+    val backgroundUrl: String? = null,
+    val level: Int? = null,
+    val listenSongs: Int? = null,
+    val follows: Int? = null,
+    val followers: Int? = null,
+    val playlistCount: Int? = null,
+)
+
+/**
+ * Optional richer account surface. Kept separate from [UserLibraryCapability]
+ * so a provider can list playlists without a profile card.
+ */
+interface AccountProfileCapability {
+    suspend fun accountProfile(): ProviderAccountProfile?
 }
 
 /**

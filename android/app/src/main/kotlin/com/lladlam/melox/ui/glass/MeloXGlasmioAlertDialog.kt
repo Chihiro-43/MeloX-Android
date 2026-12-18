@@ -30,8 +30,6 @@ import com.lladlam.melox.ui.theme.isMeloXDarkTheme
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
-import io.github.neoruaa.glasmio.glass.render.ProvideGlassMaterialContext
-import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
@@ -76,9 +74,18 @@ internal fun MeloXGlasmioAlertDialogImpl(
     val fallbackBackdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
     // ⚠ 弹窗是**独立窗口**：普通 LayerBackdrop 的局部坐标无法映射过去，
     //   必须经 rememberCrossWindowBackdrop 换算成屏幕坐标，否则玻璃采不到像素。
-    val backdrop = rememberCrossWindowBackdrop(
-        LocalPlayerGlasmioBackdrop.current ?: fallbackBackdrop,
-    )
+    val rawBackdrop = LocalPlayerGlasmioBackdrop.current ?: fallbackBackdrop
+    val crossWindowBackdrop = rememberCrossWindowBackdrop(rawBackdrop)
+    // 🔴 2026-12-18（照抄 MeloXPlaybackTitleMenu:174-184 已验证口径）：
+    //   录制层跨窗口重放只带出矢量内容，封面图/背景模糊层全丢 ⇒ 玻璃没东西可采只能吐中性灰。
+    //   ⇒ 优先用源窗口 PixelCopy 拍平的整窗快照（封面、模糊、文字全在里面）当背板；
+    //     快照还没到位（首帧）先退回跨窗口层，到位后下一帧自动切到快照。
+    val snapshotState = LocalPlayerGlassSnapshot.current
+    val windowOrigin = rememberGlassWindowOrigin()
+    val snapshotBackdrop = remember(snapshotState, windowOrigin) {
+        MeloXSnapshotBackdrop({ snapshotState.value }, windowOrigin)
+    }
+    val backdrop = if (snapshotState.value != null) snapshotBackdrop else crossWindowBackdrop
 
     var closeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val currentDismiss by rememberUpdatedState(onDismiss)
@@ -103,10 +110,11 @@ internal fun MeloXGlasmioAlertDialogImpl(
         }
     }
 
-    val materialContext = rememberGlassMaterialContext(inheritLuminance = false)
+    // ⚠ 这里**不要**再套一层 rememberGlassMaterialContext / ProvideGlassMaterialContext：
+    //   GlasmioAlertDialog → AlertSurface 内部已经自己创建并 Provide 了一份材质上下文，
+    //   外层再套一层只是多录一份 luminance 采样，没有收益（2026-12-17 清理）。
     CompositionLocalProvider(LocalGlassColors provides colors) {
         GlasmioBackdropProvider(backdrop) {
-            ProvideGlassMaterialContext(materialContext) {
             GlasmioAlertDialog(
                 visible = shown,
                 onDismissRequest = {
@@ -133,13 +141,19 @@ internal fun MeloXGlasmioAlertDialogImpl(
                         enabled = button.enabled,
                     )
                 },
+                // 🔴 2026-12-18 裁切修复：**不再加外层固定 clip**。之前 `.clip(34dp)` 是
+                //   固定矩形，而弹窗可拖动（库内 InteractiveHighlight 拖动手势，offset 作用在
+                //   navigationGlassBackground 的 layerBlock / 最内层）——拖动时玻璃内容位移，
+                //   被外层固定 clip 硬裁，表现为「被固定在一个范围内、移动被裁切而不是真的动」。
+                //   去掉外层 clip 后：材质完成后玻璃是 34dp 圆角 SDF（自带圆角，无需外部裁剪）；
+                //   材质未完成瞬间（首帧，opacity≈0 淡入）矩形 SDF 溢出被透明掩盖，且快照
+                //   backdrop 让材质很快完成。缩放（exitScale）用 graphicsLayer，静止时 scale=1 等价。
                 modifier = modifier.graphicsLayer {
                     scaleX = exitScale.value
                     scaleY = exitScale.value
                 },
                 content = { content(close) },
             )
-            }
         }
     }
 }

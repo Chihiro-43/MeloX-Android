@@ -1060,6 +1060,16 @@ object YouTube {
                 ?.avatarViewModel?.image?.sources?.firstOrNull()
                 ?.url
 
+            // 歌单「保存到资料库 / 移除」的 feedback token（YouTube Music 页头菜单）。
+            val headerMenuItems = header?.buttons?.firstOrNull()?.menuRenderer?.items
+                ?: response.header?.musicHeaderRenderer?.buttons?.firstOrNull()?.menuRenderer?.items
+            val libraryTokens = PageHelper.extractLibraryTokensFromMenuItems(headerMenuItems)
+            // 「已保存」以 header 图标当前状态为准（BOOKMARK/LIBRARY_SAVED），
+            // 不能用 token 推断：未收藏时 removeToken 同样非空（它是 toggle 后的 token）。
+            val isSavedToLibrary = headerMenuItems?.any { item ->
+                PageHelper.isSavedLibraryIcon(item.toggleMenuServiceItemRenderer?.defaultIcon?.iconType)
+            } == true
+
             PlaylistPage(
                 playlist =
                     PlaylistItem(
@@ -1114,6 +1124,9 @@ object YouTube {
                         isEditable = editable,
                         description = description,
                         authorAvatarUrl = authorAvatarUrl,
+                        libraryAddToken = libraryTokens.addToken,
+                        libraryRemoveToken = libraryTokens.removeToken,
+                        isSavedToLibrary = isSavedToLibrary,
                     ),
                 songs = run {
                     val twoColShelf =
@@ -3521,6 +3534,31 @@ object YouTube {
             } else {
                 removeSongFromLibrary(videoId).getOrThrow()
             }
+        }
+
+    /**
+     * Save (true) / unsave (false) a playlist to the YouTube Music library.
+     * Uses fresh feedback tokens from the playlist page for reliability.
+     */
+    suspend fun savePlaylist(playlistId: String, save: Boolean): Result<Boolean> =
+        runCatching {
+            val page = playlist(playlistId).getOrThrow()
+            val token =
+                if (save) {
+                    page.playlist.libraryAddToken
+                        ?: throw Exception("Add playlist to library token not available")
+                } else {
+                    page.playlist.libraryRemoveToken
+                        ?: throw Exception("Remove playlist from library token not available")
+                }
+            feedback(listOf(token)).getOrThrow()
+        }
+
+    /** Whether the current account has saved this playlist to the library. */
+    suspend fun isPlaylistSaved(playlistId: String): Result<Boolean> =
+        runCatching {
+            val page = playlist(playlistId).getOrThrow()
+            page.playlist.isSavedToLibrary
         }
 
     suspend fun getMediaInfo(videoId: String): Result<MediaInfo> =
