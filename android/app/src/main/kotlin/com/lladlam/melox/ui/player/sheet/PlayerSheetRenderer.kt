@@ -1,7 +1,6 @@
 package com.lladlam.melox.ui.player.sheet
 
 
-import com.lladlam.melox.ui.player.playerSizeProbe
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -853,32 +852,16 @@ internal fun Modifier.recordPlayerContent(
     warmWhileVisible: Boolean = false,
     warmWhileHidden: Boolean = false,
     freezeDuringTransition: Boolean = false,
-    // 临时诊断开关（默认 false）：转场进行中（progress∈(0.01,0.99)）不重录，只复用上一帧纹理。
-    // 只为量化「每帧 record fullContent」这笔成本；开启后动画期内容会停止更新，**不可作为发布行为**。
-    skipRecordInFlight: Boolean = false,
     drawInPlace: () -> Boolean,
 ): Modifier = drawWithContent {
     val visible = drawInPlace()
-    // 实验六（2026-11-30）：转场期「提前画好缓存」。
-    //   fullContent 的 shouldCapture 恒 true（live=true），转场期每帧都重建整页
-    //   display list。开关开启后：转场第一帧录一次，之后 `frozenSkip` 跳过重录，
-    //   只靠外层 `drawLayer(fullContent)` 复用纹理。转场结束复位，下次重新录。
-    //   ⚠ 若观感穿帮（封面/文字不跟手），把调用处的 freezeDuringTransition 传 false 即可回退。
+    // 转场期「提前画好缓存」：fullContent 的 shouldCapture 恒 true（live=true），
+    //   转场期每帧都重建整页 display list。开启后：转场第一帧录一次，之后 `frozenSkip`
+    //   跳过重录，只靠外层 `drawLayer(fullContent)` 复用纹理。转场结束复位，下次重新录。
     val isFull = layer === layers.fullContent
-    // 用 progress 判据（`state.isTransitioning` 在开页动画期间大部分为 false：
-    // 实测前 256ms 每帧都 record，只有最后一帧才是 isTrans=true）。
-    val sheetProgress = layers.state.progress
-    // ⚠ 2026-12-01：`state.progress` 与绘制用的 `motionProgress` 不是同一来源。
-    //   实测（freeze 开关下前段 GPU 仍全程 30±6、没有"首帧贵之后便宜"的模式）说明
-    //   仅凭 `state.progress` 判 inFlight 会让冻结永不生效 —— 打开动画期间它可能一直
-    //   落在 (0.01, 0.99) 之外。取两者较大值：任一来源显示"正在动"就按 in-flight 处理。
-    val drawnProgress = maxOf(sheetProgress, layers.motionProgress)
-    val inFlight = drawnProgress > 0.01f && drawnProgress < 0.99f
-    val atRest = sheetProgress >= 0.99f
-    // 🔬 2026-12-03（修 inFlight 判据）：上面那个区间判据实测不成立（22 次 record 只有
-    //   5 次 inFlight=true），所以 `freeze_full` / `no_record_inflight` 一直是空转。
-    //   改为**几何是否逐帧变化**：容器矩形或 morphProgress 与上一帧不同 ⇒ 真正在动。
-    //   这两个值本来就每帧都读（绘制期），比较成本可忽略。
+    // 🔬 2026-12-03（修 inFlight 判据）：用 progress 区间判据实测不成立（22 次 record 只有
+    //   5 次 inFlight=true），改为**几何是否逐帧变化**：容器矩形或 morphProgress
+    //   与上一帧不同 ⇒ 真正在动。这两个值本来就每帧都读（绘制期），比较成本可忽略。
     val geoBounds = layers.containerBounds
     val geoProgress = layers.motionProgress
     val geometryMoved = layers.motionAnchorProgress.isNaN() ||
@@ -892,11 +875,7 @@ internal fun Modifier.recordPlayerContent(
     }
     val frozenSkip = freezeDuringTransition && isFull && moving &&
         layers.fullContentFrozen && layer.size.width > 0
-    // 诊断：转场进行中完全不重录（见形参注释）。稳态不受影响，打开前的那次预热仍会执行。
-    val inflightSkip = skipRecordInFlight && (moving || inFlight) && !frozenSkip
-    if (isFull) {
-    }
-    if (!inflightSkip && !frozenSkip && ((warmWhileVisible && visible) ||
+    if (!frozenSkip && ((warmWhileVisible && visible) ||
             (warmWhileHidden && !visible && !layers.isTransitioning) || layers.shouldCapture(layer))) {
         // 🔬 临时探针（MeloXRecAudit）：谁在什么时候以多大尺寸重新录制。
         layer.record { this@drawWithContent.drawContent() }
@@ -1378,21 +1357,11 @@ fun BottomSheet(
             //   迷你栏那一侧不再自绘玻璃（见 `MeiloxMiniPlayer` 的 `unifiedGlassOwner` 分支）。
             //   依据（真机 60fps 三组消融，见 `PlayerTransitionGlass` 的 `unifiedGlassOwner` kdoc）：
             //     整块变化只在"转场层停画"那一帧出现，关掉转场层 ⇒ 0 帧整块变化。
-            //   ⚠ 性能：稳态每帧多画一次迷你栏大小的玻璃（1014×121），换来零换手。
-            //   ⛔ 回退：`settings put global melox_perf_unified_glass 0` + 重启 App。
-            val unifiedGlassCtx = LocalContext.current
-            // ✅ 2026-12-07 R72：`unifiedGlassOwner`（R64 的"统一玻璃来源"开关）已删除 ——
+            // ✅ 2026-12-07 R72：`unifiedGlassOwner` 已删除 ——
             //   实测（K20 跑 meilox 本身）证明本层在稳态绘制既非必要也无法与迷你栏材质对齐
             //   （转场层比底栏亮 13 级，且在其 Canvas 内叠色压不暗）。
             //   现在与 meilox 同构：稳态不画（只 `prepare`/`warmUpOnce` 预热），
             //   稳态玻璃由 `collapsedContent` 里迷你栏自己的 `GlassSurface` 负责。
-            val noTransitionGlassLocal = remember(unifiedGlassCtx) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        unifiedGlassCtx.contentResolver, "melox_perf_no_transition_glass", 0,
-                    ) == 1
-                }.getOrDefault(false)
-            }
             Box(
                 Modifier.align(Alignment.TopCenter)
                     .height(if (collapsedDragHeight > 0.dp) collapsedDragHeight else state.collapsedBound)
@@ -1416,7 +1385,7 @@ fun BottomSheet(
             //   已被用户撤销：它虽然消掉了交接跳变，但让上拉/下拉时玻璃进度与文字不同步、
             //   且用力下拉的额外下沉只有文字与控件跟随、玻璃不跟随。
             //   ⇒ 回到 meilox 同构：本层只在 `active` 期绘制，稳态玻璃由迷你栏 `GlassSurface` 负责。
-            if ((active || collapsed) && transitionGeometryReady && !noTransitionGlassLocal) {
+            if ((active || collapsed) && transitionGeometryReady) {
                 PlayerTransitionGlass(
                     layers = layers,
                     renderer = transitionGlassRenderer,
@@ -1495,37 +1464,6 @@ fun BottomSheet(
         //   只为 `MeloXGlassGate` 日志服务。它是一层常驻全屏绘制，meilox 没有这一层，
         //   属于纯开销 ⇒ 已删除。以后要逐帧取证请用 `SideEffect`/快照或在 `active`
         //   分支内临时加，不要再挂常驻 Canvas。
-        // ⚠ 仅供 GPU 归因的临时诊断开关（默认 0 = 行为与原来完全一致）：
-        //   `melox_perf_no_transition_glass=1` ⇒ 转场期不画玻璃层；
-        //   `melox_perf_no_content_replay=1`  ⇒ 转场期不画内容重放 Canvas。
-        //   两者都只用于「减法测成本」，不得作为发布配置。
-        val perfDiagCtx = LocalContext.current
-        val noTransitionGlass = remember(perfDiagCtx) {
-            runCatching {
-                android.provider.Settings.Global.getInt(
-                    perfDiagCtx.contentResolver, "melox_perf_no_transition_glass", 0,
-                ) == 1
-            }.getOrDefault(false)
-        }
-        val noContentReplay = remember(perfDiagCtx) {
-            runCatching {
-                android.provider.Settings.Global.getInt(
-                    perfDiagCtx.contentResolver, "melox_perf_no_content_replay", 0,
-                ) == 1
-            }.getOrDefault(false)
-        }
-        // 减法用：`melox_perf_no_full_replay=1` ⇒ 转场期不画整页内容的重放图层，
-        // 只保留玻璃/背景/迷你栏。用于单独量化 `drawLayer(fullContent)`（全屏离屏栅格化
-        // + 缩放着色）这一笔成本。⛔ 仅供诊断。
-        val noFullReplay = remember(perfDiagCtx) {
-            runCatching {
-                android.provider.Settings.Global.getInt(
-                    perfDiagCtx.contentResolver, "melox_perf_no_full_replay", 0,
-                ) == 1
-            }.getOrDefault(false)
-        }
-        // 🔴 2026-12-07 R64：转场玻璃层已上移到 `collapsedContent` **之前**（玻璃在内容之下，
-        //   收缩稳态常驻绘制）—— 见本函数上方 `unifiedGlassOwner` 的说明。此处不再重复挂载。
         // Place both endpoints before takeover so the first drag does not own their
         // initial layout and display-list preparation. Hidden mesh frames stay stopped.
         // 🔴🔴 2026-12-07 R73（用户：收起时「玻璃透的背景往中间缩」，发生在**落定后的瞬间**）：
@@ -1538,15 +1476,6 @@ fun BottomSheet(
         //   与 alpha 由 1 翻 0 的那一帧完全重合。
         //   修法：**只在收起方向的最后 13%**（p 0.15→0，smoothstep）让背景随进度渐隐，
         //   与下层玻璃的显现连续；p≥0.15 与**展开方向逐像素不变**（仍恒 1，与 meilox 一致）。
-        //   ⛔ 回退：`settings put global melox_perf_bg_tail_fade 0` + 重启 App。
-        val bgFadeCtx = LocalContext.current
-        val bgTailFadeEnabled = remember(bgFadeCtx) {
-            runCatching {
-                android.provider.Settings.Global.getInt(
-                    bgFadeCtx.contentResolver, "melox_perf_bg_tail_fade", 1,
-                )
-            }.getOrDefault(1) == 1
-        }
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer {
@@ -1555,7 +1484,7 @@ fun BottomSheet(
                     val bgVisible = active || expanded || layers.sinkRunning ||
                         layers.pageOvershootRunning
                     val tailFade =
-                        if (bgTailFadeEnabled && active && !expanded && layers.closingDirection) {
+                        if (active && !expanded && layers.closingDirection) {
                             val t = ((layers.motionProgress - 0.02f) / (0.15f - 0.02f)).coerceIn(0f, 1f)
                             t * t * (3f - 2f * t)
                         } else 1f
@@ -1567,9 +1496,6 @@ fun BottomSheet(
             backgroundContent()
         }
         run {
-            // 实验六开关：melox_perf_freeze_full 控制「转场期 fullContent 只录首帧并复用纹理」。
-            val freezeCtx = LocalContext.current
-            //
             // 🔴🔴🔴 2026-12-16（用户：「meilox 怎么降低成本的，看看她的再给答案」）：
             //   **默认改为开启**。这正是 meilox 的原生机制：
             //     · meilox `recordPlayerContent(…, warmWhileHidden = true)` 在**收起时**就把
@@ -1581,22 +1507,14 @@ fun BottomSheet(
             //
             //   真机 A/B（K20 Pro 1080x2340 / release .fork / 同一入口连测）：
             //     基线（每帧重录 + 转场期内容层 blur）：94.1% janky / p50 40ms / p90 61 / p99 101
-            //     只开本开关（冻结 fullContent）    ：14.7% janky / **p50 12ms** / p90 40 / p99 48
-            //     只关转场期内容层 blur            ：21.3% janky / p50 25ms / p90 42 / p99 89
+            //     冻结 fullContent                   ：14.7% janky / **p50 12ms** / p90 40 / p99 48
+            //     关转场期内容层 blur                ：21.3% janky / p50 25ms / p90 42 / p99 89
             //     两个都开                        ：16.6% janky / p50 23ms / p90 34 / p99 53
             //   ⇒ 冻结是最大收益（p50 40→12ms）。
             //
-            //   ⚠ 观感风险与回退：冻结后转场期内容层是「一张纹理 + 外部 withTransform(缩放/位移)」，
+            //   冻结后转场期内容层是「一张纹理 + 外部 withTransform(缩放/位移)」，
             //     与 meilox 完全同构；封面走共享元素单独 morph（`playerArtwork` 不画进
-            //     fullContent），不受影响。若哪天出现「文字/图标不跟手」，把本开关置 0：
-            //       adb shell settings put global melox_perf_freeze_full 0
-            val freezeFull = remember(freezeCtx) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        freezeCtx.contentResolver, "melox_perf_freeze_full", 1,
-                    ) != 0
-                }.getOrDefault(true)
-            }
+            //     fullContent），不受影响。
             val visible = active || expanded
             // 🔴🔴 2026-12-06 R27 毛玻璃档（与 `PlayerTransitionGlass` 同源判定）：
             //   转场期给**内容层**加模糊，配合玻璃层的雾面 tint 合成毛玻璃。
@@ -1607,34 +1525,8 @@ fun BottomSheet(
             //   全部回滚到 R39 基线 —— 液态档恢复原内容 blur，毛玻璃档转场逻辑回到 R39。
             val frostedTransitionContent = run {
                 val m = com.lladlam.melox.ui.settings.MeloXSettingsRuntime.bottomBarMaterial
-                (m == com.lladlam.melox.ui.settings.MeloXBottomBarMaterial.Frosted ||
-                    m == com.lladlam.melox.ui.settings.MeloXBottomBarMaterial.Liquid) &&
-                    !runCatching {
-                        // 临时诊断开关（默认 0）：关掉转场期内容层 blur，量化它的成本。
-                        android.provider.Settings.Global.getInt(
-                            freezeCtx.contentResolver, "melox_perf_no_content_blur", 0,
-                        ) == 1
-                    }.getOrDefault(false)
-            }
-            // 临时诊断开关（默认 0）：转场进行中不重录 fullContent。
-            val skipRecordInFlight = remember(freezeCtx) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        freezeCtx.contentResolver, "melox_perf_no_record_inflight", 0,
-                    ) == 1
-                }.getOrDefault(false)
-            }
-            //   Box。用来区分「播放页内容贵」还是「sheet 外壳贵」。
-            //   ⚠ 必须给 fillMaxSize，否则 measure 为 0 ⇒ sheet 打不开、实验无效。
-            val plainPlayer = remember(freezeCtx) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        freezeCtx.contentResolver, "melox_perf_plain_player", 0,
-                    ) == 1
-                }.getOrDefault(false)
-            }
-            val plainContent: @Composable BoxScope.() -> Unit = {
-                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF303030)))
+                m == com.lladlam.melox.ui.settings.MeloXBottomBarMaterial.Frosted ||
+                    m == com.lladlam.melox.ui.settings.MeloXBottomBarMaterial.Liquid
             }
             Box(
                 Modifier.fillMaxSize()
@@ -1672,17 +1564,15 @@ fun BottomSheet(
                 //   但其 constraints 恒定故无此问题；fork 因外层布局差异逐帧变。
                 Box(
                     Modifier.fillMaxSize()
-                        .playerSizeProbe("sheet-content")
                         .clipPlayerRecordingHost(layers, expandedCornerRadius)
                         .sheetGestures(state, layers, onHorizontalSwipe)
                         .then(if (!expanded) Modifier.clearAndSetSemantics { } else Modifier)
                         .recordPlayerContent(
                             layers, layers.fullContent,
                             warmWhileHidden = true,
-                            freezeDuringTransition = freezeFull,
-                            skipRecordInFlight = skipRecordInFlight,
+                            freezeDuringTransition = true,
                         ) { expanded },
-                    content = if (plainPlayer) plainContent else content,
+                    content = content,
                 )
             }
         }
@@ -1708,7 +1598,7 @@ fun BottomSheet(
         //       而迷你栏自己的 `Row` 已经用 `recordPlayerContent(…, warmWhileVisible=true)`
         //       每帧 `drawLayer(miniContent)` 画过一次 ⇒ **同一内容画两遍 = 双影**。
         //   ⇒ 恢复 meilox 的 `active` 条件（真机实测双影消失）。
-        if (active && transitionGeometryReady && !noContentReplay) {
+        if (active && transitionGeometryReady) {
             Canvas(
                 Modifier.fillMaxSize().then(
                     if (landscape) Modifier.clipPlayerBackground(layers, expandedCornerRadius, translateContent = false)
@@ -1782,10 +1672,9 @@ fun BottomSheet(
                     }
 
                     val fullAlpha = playerContentAlpha(p)
-                    if (!noFullReplay && fullAlpha > 0f && layers.fullContent.size.width > 0) {
+                    if (fullAlpha > 0f && layers.fullContent.size.width > 0) {
                         layers.fullContent.compositingStrategy = CompositingStrategy.ModulateAlpha
                         layers.fullContent.alpha = fullAlpha
-                        // 🔬 临时探针：这一帧真的把全屏内容层画出去了吗
                         withTransform({
                             translate(bounds.left, bounds.top)
                             val contentBounds = playerFullContentRect(globalBounds, layers.hostBounds)

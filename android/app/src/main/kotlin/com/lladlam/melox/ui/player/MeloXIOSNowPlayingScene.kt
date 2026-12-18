@@ -757,7 +757,7 @@ internal fun MeloXIOSNowPlayingScene(
                     //   可视区大幅缩小，且小白条那一段变成没有歌词的空白。
                     MeloXIOSLyricsPanel(
                         state = state,
-                        modifier = Modifier.fillMaxSize().playerSizeProbe("lyrics-panel"),
+                        modifier = Modifier.fillMaxSize(),
                         isInterfaceHidden = !showsLyricsControls,
                         onInterfaceInteraction = { setLyricsControlsVisible(true) },
                         onInterfaceVisibilityChange = { setLyricsControlsVisible(it) },
@@ -865,7 +865,7 @@ internal fun MeloXIOSNowPlayingScene(
                 ) {
                     MeloXQueuePanel(
                         state = state,
-                        modifier = Modifier.fillMaxSize().playerSizeProbe("queue-panel"),
+                        modifier = Modifier.fillMaxSize(),
                         showSongHeader = false,
                         interactive = queueVisible,
                         // 队列页的交互（点按钮 / 点行 / 拖动 / 点空白）⇒ 唤出底部控件条

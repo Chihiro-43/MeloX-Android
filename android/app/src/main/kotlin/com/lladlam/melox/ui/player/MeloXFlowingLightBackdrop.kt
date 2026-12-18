@@ -379,20 +379,6 @@ internal fun MeloXFlowingLightBackdrop(
     mixProgress: () -> Float = { 0f },
 ) {
     val context = LocalContext.current
-    // ⚠⚠ 2026-11-10 临时性能归因开关（默认关，零观感影响，可随时删掉这一段）：
-    //    `adb shell settings put global melox_perf_no_backdrop 1` 后重启 App ⇒ 本背景完全不绘制。
-    //    用途：真机对比「有/无背景」的 GPU 分位与 janky，一次性定位背景在 8.3ms 预算里占多少，
-    //    避免盲改。归因结束后把这段删掉即可（不影响任何功能）。
-    val perfSkipBackdrop = remember(context) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                context.contentResolver,
-                "melox_perf_no_backdrop",
-                0,
-            ) == 1
-        }.getOrDefault(false)
-    }
-    if (perfSkipBackdrop) return
     val appInForeground = MeloXAppVisibility.isForeground
     var targetPalette by remember { mutableStateOf(ArtworkDynamicPalette.Fallback) }
     // AutoMix transition: both covers are on screen, so the background can be
@@ -427,21 +413,11 @@ internal fun MeloXFlowingLightBackdrop(
         MeloXLyricsRenderingQuality.High -> 48
     }
     val meshHeight = meshWidth * 23 / 10
-    // ⚠ 2026-12-01 诊断开关（默认 0）：`melox_perf_cpu_flowmesh=1` ⇒ 强制走 CPU 位图网格路径
-    //   （48×110 位图 + `drawImage(FilterQuality.Medium)` 全屏放大），不用 AGSL 全屏 per-pixel。
-    //   用途：对照椒盐的做法（`drawBitmapMesh(5,5)` + 45px 位图）。仅用于 A/B 归因。
-    val forceCpuMesh = remember(context) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                context.contentResolver, "melox_perf_cpu_flowmesh", 0,
-            ) == 1
-        }.getOrDefault(false)
-    }
-    val gpuShader: MeloXFlowingLightShader? = remember(forceCpuMesh) {
+    val gpuShader: MeloXFlowingLightShader? = remember {
         // 「打开就闪退且无日志」的 ColorOS 系机型走 CPU 网格：AGSL 编译失败在部分
         // GPU 驱动上是原生 abort，Kotlin try/catch 拦不住。判定见 MeloXDeviceQuirks
         // （内部已含 API 33 检查）。
-        if (!forceCpuMesh && com.lladlam.melox.core.diagnostics.MeloXDeviceQuirks.agslFlowLightAllowed()) {
+        if (com.lladlam.melox.core.diagnostics.MeloXDeviceQuirks.agslFlowLightAllowed()) {
             // Keep this class out of the API < 33 verifier path. The AGSL class
             // directly references android.graphics.RuntimeShader (API 33), and
             // R8 inlining it here used to crash Android 10 during draw.
@@ -1036,29 +1012,10 @@ internal fun MeloXFlowingLightBackdrop(
     //   位图真的换帧时重录，滚动时只是把已有纹理合成上去，不再逐帧重采样。
     //   （2026-11-18 合并上游 0.7.5：GPU AGSL shader 路径也在同一独立图层内绘制。）
     // ===== TEMP DIAG 2026-11-29（第四棒）：画布内容 + 「跳过重绘」分支是否真被执行，用完删 =====
-    // A/B 开关（重启 App 生效）：melox_perf_no_skip_bg=1 时禁用「跳过重绘」⇒ 回到旧行为。
-    val skipBgEnabled = remember {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                context.contentResolver,
-                "melox_perf_no_skip_bg",
-                0,
-            ) == 0
-        }.getOrDefault(true)
-    }
-    val bgDiag = remember { IntArray(5) } // [0]lastAny [1]lastGpu [2]skipCount [3]lastAvg [4]canvasCount
     // 🔬 2026-12-04 背景层对齐 meilox `MeshGradientRenderer.draw` 的
     //   `recordedRevision != revision` 门控：内容签名不变就不重录 display list，
     //   只 drawLayer 复用上一帧纹理。op 级实测（同机 K20 / 8 窗） Texture 上传耗时
     //   2007→1059ms（减半）、p90 35→30.8ms、掉帧 11.2%→7.4%，故默认开。
-    //   保留运行时开关仅为回退验证：`melox_perf_mesh_record=0` 回原行为（每帧 drawRect）。
-    val meshRecordEnabled = remember(context) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                context.contentResolver, "melox_perf_mesh_record", 1,
-            ) == 1
-        }.getOrDefault(true)
-    }
     val meshLayer = rememberGraphicsLayer()
     meshLayer.compositingStrategy =
         androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
@@ -1066,17 +1023,6 @@ internal fun MeloXFlowingLightBackdrop(
     val bgDensity = LocalDensity.current
     val bgLayoutDirection = LocalLayoutDirection.current
     Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
-        val dAny = if (MeloXUiMotionRuntime.anySurfaceMotion) 1 else 0
-        val dGpu = if (gpuShader == null) 0 else 1
-        val dAvg = ((targetPalette.average.red * 255f).toInt() shl 16) or
-            ((targetPalette.average.green * 255f).toInt() shl 8) or
-            (targetPalette.average.blue * 255f).toInt()
-        bgDiag[4]++
-        if (bgDiag[0] != dAny || bgDiag[1] != dGpu || bgDiag[3] != dAvg) {
-            bgDiag[0] = dAny
-            bgDiag[1] = dGpu
-            bgDiag[3] = dAvg
-        }
         // 🔴🔴 2026-11-29（120Hz 实测，参照 meilox `MeshGradientRenderer.draw` 的
         //   `recordedRevision != revision` 才重录 的口径）：
         //
@@ -1097,11 +1043,10 @@ internal fun MeloXFlowingLightBackdrop(
         //     意味着此刻 `meshImage` 可能是刚被换掉的空位图。
         //     若这里无条件跳过，画布就停在**上一首的旧纹理或空纹理**上（实测 s0.png
         //     顶部背景带 RGB=(1,1,1) 纯黑）。⇒ 只有「本轮确实出过真实帧」才允许跳过。
-        if (backdropAnimated && skipBgEnabled && MeloXUiMotionRuntime.anySurfaceMotion && hasRenderedOnce) {
+        if (backdropAnimated && MeloXUiMotionRuntime.anySurfaceMotion && hasRenderedOnce) {
             // 跳过重绘 = 复用 `graphicsLayer` 里的上一帧纹理。
             // ⚠ 但**不 return**，仍先铺那一层平均色兜底：若上一帧纹理万一失效/被回收，
             //   这一层保证画布不是空白也不是透明黑（见下方长注释）。
-            bgDiag[2]++
             drawRect(color = targetPalette.average)
             return@Canvas
         }
@@ -1158,35 +1103,27 @@ internal fun MeloXFlowingLightBackdrop(
             //   `recordedRevision != revision` 门控：内容签名不变就不重录 display list，
             //   只 drawLayer 复用上一帧纹理。op 级实测（同机 K20 / 8 窗） Texture 上传耗时
             //   2007→1059ms（减半）、p90 35→30.8ms、掉帧 11.2%→7.4%，故默认开。
-            //   保留运行时开关仅为回退验证：`melox_perf_mesh_record=0` 回原行为（每帧 drawRect）。
-            if (meshRecordEnabled) {
-                // meilox 口径：内容签名变才重录 display list，其余帧 drawLayer 复用纹理。
-                // shader.update() 每帧更新 uniform（便宜），UV/color 经 shader 对象读取。
-                // ⚠ AGSL uniform 在 display list 回放时是否取最新值需实测验证；若画面冻结，
-                //   说明回放取的是 record 时刻快照 ⇒ 此路不通，回退开关即可。
-                val signature = meshRecordCache.signature(
-                    w = size.width, h = size.height,
-                    phase = phase[0], energy = energy.value, beat = beatPulse.value,
-                    colors = currentColors, average = currentAverage[0],
-                    saturation = saturationFor(mixBoostAt(mixProgress())),
-                    brightness = MeloXSettingsRuntime.flowingLightBrightness.coerceIn(.4f, 1.6f),
-                    shaderIdentity = System.identityHashCode(shader),
-                )
-                if (signature != meshRecordCache.lastSignature) {
-                    meshLayer.record(
-                        density = bgDensity,
-                        layoutDirection = bgLayoutDirection,
-                        size = IntSize(
-                            size.width.toInt().coerceAtLeast(1),
-                            size.height.toInt().coerceAtLeast(1),
-                        ),
-                    ) { drawRect(brush = brush) }
-                    meshRecordCache.lastSignature = signature
-                }
-                drawLayer(meshLayer)
-            } else {
-                drawRect(brush = brush)
+            // meilox 口径：内容签名变才重录 display list，其余帧 drawLayer 复用纹理。
+            val signature = meshRecordCache.signature(
+                w = size.width, h = size.height,
+                phase = phase[0], energy = energy.value, beat = beatPulse.value,
+                colors = currentColors, average = currentAverage[0],
+                saturation = saturationFor(mixBoostAt(mixProgress())),
+                brightness = MeloXSettingsRuntime.flowingLightBrightness.coerceIn(.4f, 1.6f),
+                shaderIdentity = System.identityHashCode(shader),
+            )
+            if (signature != meshRecordCache.lastSignature) {
+                meshLayer.record(
+                    density = bgDensity,
+                    layoutDirection = bgLayoutDirection,
+                    size = IntSize(
+                        size.width.toInt().coerceAtLeast(1),
+                        size.height.toInt().coerceAtLeast(1),
+                    ),
+                ) { drawRect(brush = brush) }
+                meshRecordCache.lastSignature = signature
             }
+            drawLayer(meshLayer)
         }
 
         // MeloX keeps the lower control region darker for white text/controls.
@@ -1201,10 +1138,6 @@ internal fun MeloXFlowingLightBackdrop(
         )
     }
 }
-
-// ===== TEMP DIAG 2026-11-29（第四棒）：打印颜色，用完删 =====
-private fun bgDiagColor(color: Color): String =
-    "(${(color.red * 255f).toInt()},${(color.green * 255f).toInt()},${(color.blue * 255f).toInt()})"
 
 /** 换色过渡时长（时间驱动，见渲染循环里的 `paletteFadeStartNanos`）。 */
 private const val PaletteFadeNanos = 600_000_000L

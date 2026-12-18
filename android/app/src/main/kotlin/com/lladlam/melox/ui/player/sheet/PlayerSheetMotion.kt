@@ -40,14 +40,6 @@ internal fun CoroutineScope.launchIfActive(
 ): Job? = if (isActive) launch(start = start, block = block) else null
 
 internal const val PlayerSheetStiffness = 300f
-/**
- * ⚠ 2026-12-01 诊断用（默认 0 = 不覆盖）：`settings put global melox_perf_sheet_stiffness 500`
- * 重启 App 后生效，只覆盖**主开合**（`playerSheetSpring()`），不动
- * `PlayerSheetRelease`（下拉关闭那套「基线不许动」的重力回弹）。
- * 用途：量化「转场时长」对掉帧窗口的贡献（椒盐是 tween 300ms + FastOutSlowIn，
- * 我们 spring(300, ζ=1) ≈ 650ms）。仅用于 A/B，**不是发布配置**。
- */
-@Volatile internal var playerSheetStiffnessOverride = 0f
 internal const val PlayerBackgroundHandoffEnd = 0.99f
 internal const val PlayerMiniContentFadeEnd = 0.8f
 internal const val PlayerPressHighlightFadeEnd = PlayerBackgroundHandoffEnd
@@ -105,7 +97,7 @@ internal const val PlayerPageOvershootWatchdogMillis = 1_200L
 
 internal fun playerSheetSpring() = spring<Dp>(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = playerSheetStiffnessOverride.takeIf { it > 1f } ?: PlayerSheetStiffness,
+    stiffness = PlayerSheetStiffness,
 )
 
 internal fun GlasmioBottomSheetState.syncPlaybackVisibility(hasCurrentMediaItem: Boolean) {
@@ -131,7 +123,7 @@ internal fun playerBackgroundAlpha(progress: Float) = easeInCubic(progress / Pla
  *   ⇒ 整条尾部（p 0.114→0，弹簧实测 460ms）是「两层投影叠加」，
  *     转场层一停画，这份满强度投影**在一帧内消失** = 端点跳变。
  *   实测（红米 K20 Pro，收起末段逐帧亮度）：右端点单帧跃升 **+75.07**；
- *   `melox_perf_no_glass_shadow=1` 关掉后降到 **+32.00**（-57%）。
+ *   关掉投影后降到 **+32.00**（-57%）。
  *   投影 blur 15dp、横向外扩 ~41px，在迷你栏**左右两个圆端**外扩最宽
  *   ⇒ 正是用户描述的「左右两个端点范围变化最明显」。
  *

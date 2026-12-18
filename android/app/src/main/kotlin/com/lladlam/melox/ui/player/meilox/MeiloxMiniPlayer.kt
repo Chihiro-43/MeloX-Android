@@ -178,21 +178,10 @@ private fun Modifier.compactMiniPlayerHorizontalPadding(
     }
 }
 
-/**
- * 🔬 2026-12-07 R74 诊断（默认 0 = 逐像素不变）：`melox_perf_mini_height_dp=<dp>`
- * 覆盖迷你栏基础高度（原 `MiniPlayerHeight = 44.dp`），用于 A/B「高度是不是落定缩的来源」。
- * 依据：`materialReferenceSize = 迷你栏尺寸`，实测 fork 121px(44dp) vs meilox ~140px(51dp)
- * ⇒ 折射的光学尺度（`materialExtent = minDimension/density`）不同。
- * ⚠ 只用于验证，不是发布配置。
- */
-@Volatile internal var meloxMiniBaseHeightOverrideDp = 0f
-
 private fun Modifier.compactMiniPlayerHeight(compactProgress: State<Float>): Modifier =
     layout { measurable, constraints ->
         val progress = compactProgress.value
-        val base = if (meloxMiniBaseHeightOverrideDp > 0f) {
-            meloxMiniBaseHeightOverrideDp.dp
-        } else MiniPlayerHeight
+        val base = MiniPlayerHeight
         val want = (base + (MiniPlayerInlineHeight - base) * progress).roundToPx()
         val height = constraints.constrainHeight(want)
         val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
@@ -472,70 +461,8 @@ private fun MeiloxMiniPlayerContent(
     //   ⛔ 不引 kyant0。液态档（Ios27）传 null 走原默认，逐像素不变。两分支共用同一份内容。
     val frostedMini = meloXChromeFrosted()
 
-    // 🔬 2026-12-06 诊断开关（临时，默认值=0/-1 不改变正式行为）：
-    //   毛玻璃档 blur / tint 浓度可在设备上直接扫，免反复出包：
-    //     adb shell settings put global melox_perf_mini_frost_blur 120   // dp，-1=默认 40
-    //     adb shell settings put global melox_perf_mini_frost_tint 30    // %，-1=默认 52
-    //   改完 force-stop + 重启 App 生效。验证完删除本段。
-    val perfCtx = androidx.compose.ui.platform.LocalContext.current
-    // 🔬 R74 诊断：迷你栏基础高度覆盖（见 `meloxMiniBaseHeightOverrideDp` 的说明）。
-    val miniHeightOverrideDp = remember(perfCtx) {
-        runCatching {
-            android.provider.Settings.Global.getFloat(
-                perfCtx.contentResolver, "melox_perf_mini_height_dp", 0f,
-            )
-        }.getOrDefault(0f)
-    }
-    SideEffect { meloxMiniBaseHeightOverrideDp = miniHeightOverrideDp }
-    val dbgBlurDp = remember(perfCtx) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                perfCtx.contentResolver, "melox_perf_mini_frost_blur", -1,
-            )
-        }.getOrDefault(-1)
-    }
-    val dbgTintPct = remember(perfCtx) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                perfCtx.contentResolver, "melox_perf_mini_frost_tint", -1,
-            )
-        }.getOrDefault(-1)
-    }
-    val frostBlur = if (dbgBlurDp >= 0) dbgBlurDp.dp else 16.dp
-    val frostTint = if (dbgTintPct >= 0) (dbgTintPct / 100f) else BOTTOM_GLASS_SURFACE_ALPHA
-
-    // 🔴🔴 2026-12-07 R61（用户真机物证 + 选定 A 方案）：**迷你栏不再加入「底部控制接触组」**。
-    //   物证：关掉转场玻璃层后录 60fps 收起 ⇒ 迷你栏区域全程**没有任何玻璃**（只有封面+文字
-    //   浮在原始首页上），落地后一帧玻璃才出现（f138/142/144 → f145）。
-    //   机制（glasmio `GlassSurface.kt`）：`sharesContactSurface` 为真时成员**故意不画自己的
-    //   玻璃**（只 graphicsLayer+clip），交给联合层；组解散后成员才自己画 ⇒ 所有权一帧切换。
-    //   转场层一停画，露出的正是这个空档；用户看到的「交接跳 / 背景往中间缩」就是这个换手。
-    //   ⇒ 迷你栏永久自己画玻璃（`shareContact = false`），所有权不再切换。
-    //   代价（用户已知并选择）：迷你栏与底栏不再连成一块玻璃，视觉上是两块。
-    //   ⚠ 诊断开关 `melox_perf_mini_share_contact=1` ⇒ 恢复旧行为（重新加入接触组），同包 A/B。
-    //     force-stop + 重启 App 生效。
-    //   🔴🔴 2026-12-07 R62（用户：「还是会跳变，你是不是没有按你的思路走」）——
-    //     原接线写成 `provides !restoreMiniContact`，**极性反了**：
-    //       默认 restore=false ⇒ provides **true** ⇒ 迷你栏仍登记进接触组 = 旧行为；
-    //       只有把开关设成 1 才 provides false = 本方案。
-    //     ⇒ 方案 A 在默认（用户装的包）路径上**从未生效**，R61 的验证全部是在开关=1 下做的。
-    //     这里改成 `provides restoreMiniContact`：默认 false = 不参与接触组（方案 A），
-    //     开关=1 = 恢复旧行为（A/B 对照）。语义与上面注释一致。
-    //   🔴 2026-12-07 R63 实测更正：该开关 **对渲染没有任何影响** ——
-    //     同机收缩稳态截图 A/B（share=0 vs share=1）底部区域
-    //     `mean=0.00 / max=0 / pixels>12=0`，逐像素完全相同。
-    //     ⇒ 迷你栏在这个布局（unified trailingPanel / 收缩态三件套）里
-    //       **本来就不产生 `contactMember`**（`LocalBottomControlContact` 作用域或
-    //       `toolbarMember` 条件不满足），它一直自己画玻璃。
-    //     即「所有权一帧切换」这个模型是错的；真正的跳变见下方 `melox_perf_mini_glass_chain`
-    //     的 A/B（形变链 → 正常链 的一次切换）。开关保留仅作记录，不再作为解法。
-    val restoreMiniContact = remember(perfCtx) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                perfCtx.contentResolver, "melox_perf_mini_share_contact", 0,
-            )
-        }.getOrDefault(0) == 1
-    }
+    val frostBlur = 16.dp
+    val frostTint = BOTTOM_GLASS_SURFACE_ALPHA
 
     // ✅ 2026-12-07 R81：`unifiedGlassOwner` 已撤销（用户：「退回之前跳变但是完整的版本」）。
     //   R77 曾让它为 true 时不画 `GlassSurface`、由转场层代画玻璃；代价是上拉/下拉进度不同步、
@@ -757,10 +684,10 @@ private fun MeiloxMiniPlayerContent(
                 .meloXLiquidBottomBar(
                     shape = Capsule(),
                     tint = bottomLiquidGlassTint(),
-                    // 与底栏同一浓度源（0.52）；可用诊断开关 `melox_perf_mini_frost_tint` 覆盖。
+                    // 与底栏同一浓度源（0.52）。
                     surfaceColor = bottomGlassSurfaceColor().copy(alpha = frostTint),
                     backdropOverride = kyantBackdrop,
-                    // 与底栏同引擎的 blur（默认 8dp，可用 `melox_perf_mini_frost_blur` 覆盖）。
+                    // 与底栏同引擎的 blur（8dp）。
                     blurRadius = frostBlur,
                 )
                 .clickable {
@@ -837,7 +764,6 @@ private fun MeiloxMiniPlayerContent(
         //   11-29 的「收缩稳态强制走形变链」映射是否仍是必需（旧 bug 是否仍成立）。
         //   ⚠ 诊断用；验证完按结果精确撤回或保留。备份 .workbuddy/tmp/MeiloxMiniPlayer.R53-morphmap.bak。
         //   上方 683-712 的原注释保留未动，便于一行反向撤回。
-        // 🔬 R63：`melox_perf_mini_glass_chain` 定「收缩段用哪条玻璃链」（见上方说明）。
         morphProgress = contentProgress,
         morphVerticalTravel = MiniPlayerInlineVerticalTravel,
         style = GlassSurfaceStyle.Navigation,
@@ -1084,7 +1010,7 @@ private fun MiniDancingBars(
      * 为什么需要它：`active` 只表达"没在转场"，播放页**完全展开**后它仍是 true ⇒
      * 音浪柱在不可见的迷你栏里继续以 60fps 申请帧、每帧把整个窗口重录一遍。
      * 实测（静音包 / 90Hz）：播放页静止 10s 产出 **625 帧 / 100% janky / p50 34ms**；
-     * 暂停后同一页 **0 帧**；`melox_perf_no_backdrop=1` 也只降到 620 帧 ⇒ 与背景无关。
+     * 暂停后同一页 **0 帧** ⇒ 与背景无关。
      *
      * 用 lambda 而不是 Boolean 是为了**不在组合期读 `contentProgress`**（那会让整块
      * 媒体信息在收缩动画里逐帧重组，见本文件 438 行附近的约定）。

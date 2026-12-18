@@ -348,15 +348,7 @@ private val OcclusionUnitCircle: FloatArray = FloatArray(32).also { table ->
  *   两者必须一起停：只冻结录制而玻璃还在采样，会看到**陈旧内容**；只停玻璃而录制
  *   还在重录，则白付一次整屏 `recordLayer`。
  */
-internal class MeloXChromeOcclusionGate(
-    /**
-     * 🔬 2026-12-07 诊断（默认 false = 行为完全不变）：
-     * `melox_perf_no_chrome_occlusion=1` ⇒ 闸门恒定 reset()，底栏玻璃全程可用。
-     * 用来验证「交接帧 白底 fallback → 玻璃」是不是浅色跳变的主因。
-     * 只在诊断包里用，⛔ 不是发布配置。
-     */
-    private val disabled: Boolean = false,
-) {
+internal class MeloXChromeOcclusionGate {
 
     // ── 输入：全部普通字段（只在布局/组合变化时写，绘制期读）─────────────────
 
@@ -411,11 +403,6 @@ internal class MeloXChromeOcclusionGate(
      *   任何绘制/组合节点变成新的订阅者。
      */
     fun evaluate() {
-        if (disabled) {
-            lastShellHeight = -1f
-            reset()
-            return
-        }
         val shell = MeloXShellGeom.bounds
         val span = MeloXShellGeom.span
         val nav = navRect

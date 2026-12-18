@@ -44,24 +44,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * 🔬 R104 实验开关（默认关）：转场期把 sheet 状态提交节流到 **30fps**。
- *
- * 依据（K20 同轮交替实测，2026-12-08）：
- *   · meilox 转场中后段连续 14 帧间隔恒 33ms = **锁 30fps 的指纹**（927→1358ms）；
- *   · fork 是 17ms 满帧 + 偶发 50ms 突变 ⇒ 帧间隔忽快忽慢，主观「不连续」。
- * 机制：Compose 的 `Animatable` 仍按 60Hz 推进，但**每 2 帧才写一次 `value`**，
- *   于是所有读 `progress`/`motionProgress` 的绘制（内容层、转场玻璃、背景）
- *   都以 30fps 提交 ⇒ 每帧 33ms 预算，折射材质 4–8ms 绰绰有余，不再掉成 50ms。
- *   折射本身**完整保留**（不改材质、不改采样、不降分辨率）。
- * 由 `MeloXApp` 在组合期从 `melox_perf_sheet_30fps` 读入。
- */
-internal object PlayerSheetFrameRate {
-    /** 转场期锁 30fps（true = 每 2 帧提交一次）。 */
-    @Volatile
-    var lock30fps: Boolean = false
-}
-
 object PlayerSheetDefaults {
     const val Stiffness = 300f
     fun spring() = composeSpring<Dp>(
@@ -361,15 +343,9 @@ class GlasmioBottomSheetState(
         }
         motionJob = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             animation.snapTo(start)
-            // 🔬 R104：30fps 节流（见 `PlayerSheetFrameRate`）。奇数次帧提交、偶数次跳过
-            //   ⇒ 60Hz 屏上稳定 30fps。最后一帧不依赖这里：下面 `value = target` 强制归位。
-            val throttle = PlayerSheetFrameRate.lock30fps
-            var frameIndex = 0
             animation.animateTo(target, spec, initialVelocity = releaseVelocity) {
-                if (!throttle || (++frameIndex and 1) != 0) {
-                    this@GlasmioBottomSheetState.value =
-                        this.value.coerceIn(lowerBound, expandedBound)
-                }
+                this@GlasmioBottomSheetState.value =
+                    this.value.coerceIn(lowerBound, expandedBound)
             }
             // 🔴 2026-11-27 关键：动画结束后强制归位（此前被诊断日志覆盖，
             //   导致过冲后 value 永远停在非锚点）。

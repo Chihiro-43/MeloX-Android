@@ -241,7 +241,6 @@ import com.lladlam.melox.ui.player.sheet.syncPlaybackVisibility
 
 import com.lladlam.melox.ui.player.MeloXProviderLyricsLoader
 import com.lladlam.melox.ui.player.MeloXIOSNowPlayingSharedHost
-import com.lladlam.melox.ui.player.playerSizeProbe
 import com.lladlam.melox.ui.player.MeloXFlowingLightBackdropPrewarm
 import com.lladlam.melox.ui.settings.MeloXPageAppearance
 import com.lladlam.melox.ui.settings.MeloXPlayerBackgroundMode
@@ -348,31 +347,6 @@ fun MeloXApp(
         }
     }
     val context = hostContext.applicationContext
-    // ⚠⚠ 2026-12-01 性能 A/B 开关（**临时取证用，勿提交**）：
-    //   `adb shell settings put global melox_perf_ab <bits>` + 重启 App
-    //     bit0=1 ⇒ 不 provide `LocalMeloXBackdrop`
-    //     bit1=2 ⇒ 不 provide `LocalGlasmioBackdrop`
-    //     bit2=4 ⇒ 根内容 Box 不做 `.layerBackdrop()` 录制（全屏离屏层）
-    val perfAb = remember(hostContext) {
-        runCatching {
-            android.provider.Settings.Global.getInt(hostContext.contentResolver, "melox_perf_ab", 0)
-        }.getOrDefault(0)
-    }
-    // 🔬 R104 实验（默认关）：转场期把 sheet 状态提交节流到 30fps。
-    //   动机：K20 同轮交替实测 meilox 转场中后段连续 14 帧恒 33ms（锁 30fps 指纹），
-    //   而 fork 是 17ms 满帧 + 偶发 50ms 突变。节流后每帧 33ms 预算，折射（4–8ms）
-    //   绰绰有余，不再掉成 50ms。**折射材质完整保留**，只改提交频率。
-    //   `settings put global melox_perf_sheet_30fps 1` + 重启 App 生效。
-    val sheet30fps = remember(hostContext) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                hostContext.contentResolver, "melox_perf_sheet_30fps", 0,
-            )
-        }.getOrDefault(0) == 1
-    }
-    androidx.compose.runtime.SideEffect {
-        com.lladlam.melox.ui.player.sheet.PlayerSheetFrameRate.lock30fps = sheet30fps
-    }
     val detailPaneState = (hostContext as? MeloXDetailPageOwner)?.detailPaneState
         ?: remember { MeloXDetailPaneState() }
     // ★ 2026-10-27：判据从 `LocalWindowInfo.current.containerSize` 改为 `LocalConfiguration`
@@ -495,24 +469,15 @@ fun MeloXApp(
     }
     var libraryModalVisible by remember { mutableStateOf(false) }
     var onboardingLoginRequested by rememberSaveable { mutableStateOf(false) }
-    // 🔬 TEMP DIAG 2026-12-09：诊断用「跳过所有引导」开关（settings global）。
-    //   清数据后 onboarding_completed=false 会弹引导页 + 隐藏迷你栏，干扰首开卡顿复现。
-    //   开关开时：引导页 / 外观选择器 / 云控制选择弹窗全部跳过，直奔首页。
-    //   ⚠ 仅诊断包用；正式包无此 global 值默认 0，行为逐字不变。
-    val skipAllOnboarding = runCatching {
-        android.provider.Settings.Global.getInt(context.contentResolver, "melox_perf_skip_onboarding", 0) == 1
-    }.getOrDefault(false)
     var onboardingPage by rememberSaveable {
         mutableStateOf(
-            if (skipAllOnboarding ||
-                MeloXSettingsPreferences.boolean(context, "onboarding_completed", false)
+            if (MeloXSettingsPreferences.boolean(context, "onboarding_completed", false)
             ) -1 else 0,
         )
     }
     var appearancePickerVisible by rememberSaveable {
         mutableStateOf(
-            !skipAllOnboarding &&
-                MeloXSettingsPreferences.boolean(context, "onboarding_completed", false) &&
+            MeloXSettingsPreferences.boolean(context, "onboarding_completed", false) &&
                 !MeloXSettingsPreferences.boolean(context, "appearance_picker_completed", false),
         )
     }
@@ -523,8 +488,7 @@ fun MeloXApp(
         remoteConfigStatus.config.securityUpdate.enabled
     var pendingRemoteNotice by remember { mutableStateOf<MeloXRemoteNotice?>(null) }
     var cloudControlChoicePending by remember {
-        // 🔬 TEMP DIAG：跳过引导开关开时，云控制选择弹窗也跳过。
-        mutableStateOf(!skipAllOnboarding && !MeloXRemoteConfigConsent.choiceMade(context))
+        mutableStateOf(!MeloXRemoteConfigConsent.choiceMade(context))
     }
     LaunchedEffect(remoteConfigStatus, cloudControlChoicePending) {
         pendingRemoteNotice = remoteConfigStatus.config.notice?.takeIf {
@@ -843,18 +807,8 @@ fun MeloXApp(
     //   ⚠ 判据是**几何**的（外壳真实 bounds vs chrome 玻璃面），不是进度阈值：
     //     外壳起点随底栏设置变（竖屏 / 横屏 / 双栏 / 侧栏 / 内联迷你栏），写死阈值必然在
     //     某种配置下早判 ⇒ 玻璃先关掉、外壳还没盖上去 ⇒ 露馅。
-    // 🔬 2026-12-07 诊断开关（默认 0 = 行为完全不变）：关掉遮挡闸门，验证白底 fallback 是否为
-    //   浅色交接跳变主因。只在 debug 诊断时用。
-    val chromeOcclusionContext = LocalContext.current
-    val chromeOcclusionDiagDisabled = remember(chromeOcclusionContext) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                chromeOcclusionContext.contentResolver, "melox_perf_no_chrome_occlusion", 0,
-            ) == 1
-        }.getOrDefault(false)
-    }
-    val chromeOcclusion = remember(chromeOcclusionDiagDisabled) {
-        MeloXChromeOcclusionGate(disabled = chromeOcclusionDiagDisabled)
+    val chromeOcclusion = remember {
+        MeloXChromeOcclusionGate()
     }
     // ★★ 2026-10-26 第二次实测修正：**判据的驱动点必须是 bounds 每帧求值处**。
     //   原来挂在「画黑底那个 Box」的 `drawBehind` 上（靠它每帧读 `recedeFraction()` 失效），
@@ -1373,15 +1327,14 @@ fun MeloXApp(
           modifier = Modifier
               .fillMaxSize()
               .background(MaterialTheme.colorScheme.background)
-              // bit2：跳过全屏离屏录制（取证用）
-              .then(if (perfAb and 4 != 0) Modifier else Modifier.layerBackdrop(pageBackdrop)),
+              .layerBackdrop(pageBackdrop),
       )
       CompositionLocalProvider(
         *buildList {
-          if (perfAb and 1 == 0) add(LocalMeloXBackdrop provides pageBackdrop)
+          add(LocalMeloXBackdrop provides pageBackdrop)
           // port/glasmio：整棵 App 内容树（页面内容 + 底部 chrome）共用同一份 Glasmio
           //   录制背板 ⇒ 资料库分段条这类「页面内控件」也能直接拿到，不必各自重建录制节点。
-          if (perfAb and 2 == 0) add(LocalGlasmioBackdrop provides glasmioChromeBackdrop)
+          add(LocalGlasmioBackdrop provides glasmioChromeBackdrop)
           // 上游 b6ecc874：播放状态下发给整棵页面树（迷你栏 / 卡片高亮读它）。
           add(com.lladlam.melox.ui.player.LocalMeloXPlaybackState provides playbackState)
         }.toTypedArray(),
@@ -1470,22 +1423,6 @@ fun MeloXApp(
                 sheet = playerSheetState,
                 centerTravel = 63.dp,
             )
-            // 🔬 2026-12-10 诊断开关（临时，对齐标定用）：迷你栏收缩态**下沉量**可运行时覆盖。
-            //   背景：`collapsedDragOffset` 用的 63dp 是个**历史遗留的偏高值**（见该处注释：
-            //   63dp ⇒ 迷你栏中心比圆钮高 ~17dp；当年目标 71dp 被 8dp chrome 补偿抵消又落回 63），
-            //   对齐从来没真正标定过，一直靠手工微调兜。本开关让人在真机上扫出真正对齐的值。
-            //   用法（照本文件 `melox_perf_*` 成熟模式，改完 **force-stop + 重启** 生效）：
-            //     adb shell settings put global melox_perf_mini_sink_dp 71
-            //     adb shell am force-stop com.lladlam.melox.android.fork
-            //   默认 0 ⇒ 用公式值（`MiniPlayerInlineVerticalTravel`=63dp），行为不变。
-            //   ⚠ 组合期读一次缓存（`remember`）⇒ 布局期 lambda 里不查 SharedPreferences。
-            val miniSinkOverrideDp = remember(hostContext) {
-                runCatching {
-                    android.provider.Settings.Global.getFloat(
-                        hostContext.contentResolver, "melox_perf_mini_sink_dp", 0f,
-                    )
-                }.getOrDefault(0f)
-            }
             // 🔴🔴🔴 2026-11-27（移植 meilox 动画细节：**5% 跟手缩放提示**）
             //   meilox `MainActivity.kt:874-887` 给迷你栏提供 `MiniPlayerChromeHint`，
             //   而 `MiniPlayer.kt:128-134` 把它接到 `glasmioNavigationScrollHint`：
@@ -1581,16 +1518,7 @@ fun MeloXApp(
             //     ③ 背板录制节点的 `playerOpenProgressState` 读取（每帧整屏重录，18.25MB/帧）——不读；
             //     ④ 下沉压暗 scrim（每帧整屏混合）——不挂；
             //     ⑤ 外层黑色舞台（每帧整屏填充）——改为只铺一次主题背景色。
-            //   ⚠ `melox_perf_no_recede=1` 保留为**诊断强制关闭**（A/B 用），与设置取或。
-            val recedeEnabledByUser = MeloXSettingsRuntime.recedeEnabled
-            val recedeDisabled = remember(hostContext, recedeEnabledByUser) {
-                val forcedOff = runCatching {
-                    android.provider.Settings.Global.getInt(
-                        hostContext.contentResolver, "melox_perf_no_recede", 0,
-                    )
-                }.getOrDefault(0) == 1
-                !recedeEnabledByUser || forcedOff
-            }
+            val recedeDisabled = !MeloXSettingsRuntime.recedeEnabled
             val recedeFraction: () -> Float = {
                 // ⚠ 与 rebuild 逐字一致：reduceMotion ? 0 : recedeMasterFraction()
                 if (recedeDisabled || MeloXSettingsRuntime.reduceMotion) {
@@ -1607,37 +1535,6 @@ fun MeloXApp(
                     recedeMasterFraction()
                 }
             }
-            // 🔬 R117 诊断（默认 0 ⇒ 行为与现状逐像素一致）：下沉 4 条链**逐条消融**。
-            //   背景（R115）：开下沉 lost≈11.1 / 关下沉 lost≈8.0 ⇒ 下沉整体值 ~3 帧；
-            //   R116 已排除「背板逐帧重录」⇒ 剩下的成本只能在这 4 条里。
-            //   `melox_perf_recede_no_stage`       黑舞台：不读进度（只铺一次主题色）
-            //   `melox_perf_recede_no_page_layer`  页面 graphicsLayer：整块不挂
-            //   `melox_perf_recede_no_scrim`       下沉压暗：整层不挂
-            //   `melox_perf_recede_no_chrome_layer`底栏 recede 层：整块不挂
-            //   ⚠ 只用于定位「哪条链最贵」，不是交付档 —— 逐条关掉都会改变转场观感。
-            fun recedeDiagOn(name: String): Boolean = runCatching {
-                android.provider.Settings.Global.getInt(
-                    hostContext.contentResolver, name, 0,
-                )
-            }.getOrDefault(0) == 1
-            val recedeNoStage = remember(hostContext) { recedeDiagOn("melox_perf_recede_no_stage") }
-            val recedeNoPageLayer = remember(hostContext) { recedeDiagOn("melox_perf_recede_no_page_layer") }
-            val recedeNoScrim = remember(hostContext) { recedeDiagOn("melox_perf_recede_no_scrim") }
-            val recedeNoChromeLayer = remember(hostContext) { recedeDiagOn("melox_perf_recede_no_chrome_layer") }
-            // 🔴 R119（2026-12-08 用户真机判定）：scrim 的「页面矩形」方案**回退为默认关**。
-            //   R118 曾以为「外圈是纯黑 ⇒ 半透明黑叠在纯黑上不可见」，但漏了一点：
-            //   底栏玻璃采样的是**这块背板**，矩形 scrim 的边界会在玻璃里显示成
-            //   **一圈直角矩形暗影**（用户原话「背景页还有直角矩形阴影」）。
-            //   ⇒ 默认 0 = 全屏矩形（旧行为，无边界）；
-            //     `melox_perf_recede_scrim_rect=1` 才启用页面矩形（仅作实验，已知有暗影）。
-            val meloxRecedeScrimFullScreen = remember(hostContext) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        hostContext.contentResolver, "melox_perf_recede_scrim_rect", 0,
-                    )
-                }.getOrDefault(0) == 0
-            }
-
             // ⚠ 退让层的圆角**必须走实例缓存**，不能每帧 `MeloSmoothCornerShape(...)`：
             //   `graphicsLayer` 的 lambda **每帧执行**，而该 Shape 没实现 `equals`
             //   ⇒ 每帧喂进去的都是"新"形状 ⇒ `RenderNode.setOutline` 按引用判等必然标脏
@@ -1645,30 +1542,6 @@ fun MeloXApp(
             //   `MeloXSlideShapeCache` 的注释给的是同一套论证，这里只是把它补到
             //   当时没覆盖到的调用点上）。本处是 **sx ≠ sy** 的分轴缩放 ⇒ 用 `ofXY`。
             val recedeShapeCache = remember { MeloXSlideShapeCache() }
-            // 🔬 2026-12-05 实验开关（默认关 ⇒ 行为与逐像素输出完全不变）：
-            //   `melox_perf_recede_split_layer=1` ⇒ 在 recede `graphicsLayer` **内侧**再插一层
-            //   固定尺寸离屏层（`CompositingStrategy.Offscreen`）。
-            //   目的：实测 trace 显示 morph 期整页是按**当前缩放后的尺寸**逐帧重光栅
-            //   （1080x2340 → 898x2037 阶梯，每次 ~7.3MB 纹理上传，单转场 ~30 次）。
-            //   拆成「内层固定尺寸光栅一次 + 外层只改变换」后，理论上缩放变化不再引发重光栅。
-            //   ⚠ 未由用户在真机判定前默认 0；实测无收益则删除本段。
-            // ⚠ 2026-12-06 R26 **实测无效，保持默认 0**（不要改成默认开启）：
-            //   同一包内严格 A/B（m3 流程：确保展开 → 返回收起 → tap 展开，取 tap 后 44 帧）：
-            //     split=1  drawUI=12.81 sync=9.20 issue=15.74 gpu=11.58 drop=10/43
-            //     split=0  drawUI=11.71 sync=8.34 issue=16.22 gpu=11.56 drop=12/43
-            //   ⇒ 差异在噪声内。此前一次测到的 drawUI=0.30 是**测量假象**（那次 tap 未触发
-            //     展开动画，窗口里全是稳态帧），已用原始 gap 序列核对并推翻。
-            //   ⚠ 真正决定掉帧的是转场玻璃：`melox_perf_no_transition_glass=1` 时
-            //     drop=0/43（两次复现），drawUI 11.82→7.03、sync 8.17→3.27。
-            //     而玻璃采样倍率 0.35/0.25/0.15 全部无效 ⇒ 成本是固定开销
-            //     （backdrop 捕获 / render effect 链），不是像素数。
-            val recedeFixedRaster = remember(context) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        context.contentResolver, "melox_perf_recede_split_layer", 0,
-                    ) == 1
-                }.getOrDefault(false)
-            }
 
             // 横屏播放器默认沉浸：隐藏状态栏 + 底部导航小白条（systemBars）；
             // 竖屏只藏顶栏（statusBars），且仍走「沉浸式播放」设置开关，底栏保持可见。
@@ -1700,7 +1573,7 @@ fun MeloXApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        if (recedeDisabled || recedeNoStage) {
+                        if (recedeDisabled) {
                             // 无下沉 ⇒ 页面恒满屏、外圈永远不可见。只铺一次主题背景色
                             // （防切 tab 的淡入淡出透黑），不读任何进度 ⇒ 转场期本节点不失效。
                             drawRect(recedeBackdropColor)
@@ -1729,39 +1602,6 @@ fun MeloXApp(
                         //   `chromeOcclusion` 上方 `DisposableEffect` 的说明。
                     },
             )
-            // 🔬 R116：背板录制**阈值触发**（用户 2026-12-08 选定方案 2）。
-            //   现状：下面的 `drawBehind` 每帧读 `playerOpenProgressState.value` ⇒ f 每变一次
-            //   就失效一次 ⇒ 每帧整屏重录（18.25MB/帧）。但 f 每帧只变 ~2.5%，而
-            //   `PageScaleX = 0.83` ⇒ **1% 的 f 只对应 1.8px 缩放差**，这些重录在玻璃里
-            //   根本看不出来。
-            //   `melox_perf_backdrop_throttle=1` ⇒ 只在 f 跨过 **1/32 档**（3.1% f ≈ 5.7px）
-            //   时才让录制失效；重录次数约降到 1/3，玻璃内最多滞后 1 档。
-            //   `melox_perf_no_backdrop_record=1` ⇒ 完全不重录，只用于量化这笔成本的**上限**
-            //   （诊断档，不是交付配置）。
-            //   ⚠ 只动「录制节点的刷新时机」，**不动** `meloXChromeRecedeLayer` 的每帧
-            //   State 订阅 —— R95 的「f 归零必须写回」不变式与这里无关，别混。
-            val backdropPerfCtx = androidx.compose.ui.platform.LocalContext.current
-            val backdropThrottle = remember(backdropPerfCtx) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        backdropPerfCtx.contentResolver, "melox_perf_backdrop_throttle", 0,
-                    )
-                }.getOrDefault(0)
-            }
-            val noBackdropRecord = remember(backdropPerfCtx) {
-                runCatching {
-                    android.provider.Settings.Global.getInt(
-                        backdropPerfCtx.contentResolver, "melox_perf_no_backdrop_record", 0,
-                    )
-                }.getOrDefault(0) == 1
-            }
-            // 量化到 1/32 档：只有整数档变化才通知下游（derivedStateOf 不做无效通知）。
-            val backdropTick = remember(backdropThrottle) {
-                androidx.compose.runtime.derivedStateOf {
-                    if (backdropThrottle == 0) 0
-                    else (meloXRecedeFractionOf(playerOpenProgressState.value) * 32f).toInt()
-                }
-            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1843,7 +1683,7 @@ fun MeloXApp(
                     //       由上面兄弟 Box 的 `drawBehind` 里每帧驱动的 `evaluate()` 保证
                     //       —— 那里读 `recedeFraction()`，转场期每帧都跑。
                     .drawBehind {
-                        if (recedeDisabled || noBackdropRecord) {
+                        if (recedeDisabled) {
                             // 无下沉 ⇒ 背板内容在转场期恒定，**不再逐帧重录**（原 18.25MB/帧）。
                             // 只留 `occluded` 这个离散 State 作为「盖住 / 揭开」的失效源。
                             @Suppress("UNUSED_EXPRESSION")
@@ -1858,14 +1698,7 @@ fun MeloXApp(
                         @Suppress("UNUSED_EXPRESSION")
                         MeloXShellGeom.settleTick
                         if (!chromeOcclusion.occluded.value) {
-                            if (backdropThrottle != 0) {
-                                // R116：只在 f 跨过 1/32 档时失效（≈3.1% f、≈5.7px 缩放差）；
-                                // 落定仍由上面的 `settleTick` 兜底重录一帧。
-                                @Suppress("UNUSED_EXPRESSION")
-                                backdropTick.value
-                            } else {
-                                meloXRecedeFractionOf(playerOpenProgressState.value)
-                            }
+                            meloXRecedeFractionOf(playerOpenProgressState.value)
                         }
                     }
                     // ══ glasmio 路径的亮度采样录制（2026-11-15 恢复变色）══════════════
@@ -1914,7 +1747,7 @@ fun MeloXApp(
                     .then(
                         // 🔬 2026-12-08 R107：关掉下沉时整块不挂载 —— 不留 RenderNode、
                         //   不留每帧 lambda、不留 shape/clip 的逐帧重算。
-                        if (recedeDisabled || recedeNoPageLayer) {
+                        if (recedeDisabled) {
                             Modifier
                         } else {
                             Modifier.graphicsLayer {
@@ -2005,17 +1838,6 @@ fun MeloXApp(
                     )
                     // ✅ 2026-12-08 R88：R87 在这里重复挂过一次 glasmio 背板（想让它录「未缩放」
                     //   的内容），实测无效 ⇒ 已删除，恢复原数量（每个 backdrop 只有一个录制点）。
-                    .then(
-                        // 🔬 实验：固定尺寸离屏层（见 `recedeFixedRaster`）。默认关 ⇒ 恒为 Modifier，
-                        //   修饰符链、绘制结果、逐像素输出与改动前完全一致。
-                        if (recedeFixedRaster && !recedeDisabled) {
-                            Modifier.graphicsLayer {
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
             ) {
             // ⚠⚠ 2026-09-29：**不再消费 status bar inset**，让每屏内容真正铺到 y=0
             //   （状态栏下直接透出页面内容，而不是那 46dp 的纯背景「白条」）。
@@ -2237,38 +2059,15 @@ fun MeloXApp(
                 // 下沉时的压暗层：只罩住被缩小的页面本身，底部 chrome 与播放器不受影响。
                 // 与缩放窗口同源（同一条 recedeFraction），保证「缩多少 = 暗多少」。
                 // 🔬 2026-12-08 R107：关掉下沉时整层不挂载 —— 否则仍是每帧一次整屏混合。
-                if (!recedeDisabled && !recedeNoScrim) {
+                if (!recedeDisabled) {
                     Box(
                         Modifier
                             .matchParentSize()
                             .drawBehind {
                                 val t = recedeFraction()
                                 if (t <= 0.001f) return@drawBehind
-                                // 🔬 R118：压暗只画「缩小后的页面矩形」，不再全屏混合。
-                                //   依据（R117 消融）：关掉 scrim ⇒ lost 12.0→8.0、max 稳定 33.2。
-                                //   为什么等价：t>0 时外圈（页面之外）已被下沉舞台铺成**纯黑**
-                                //   （见上面 `drawRect(... Color.Black)`），在半透明黑上再叠一层
-                                //   半透明黑，像素值与纯黑完全相同 ⇒ 外圈这一圈混合**白付**。
-                                //   面积：0.83×0.87 ≈ 72% ⇒ 混合像素少约 28%。
-                                //   `melox_perf_recede_scrim_rect=0` 可回退到旧的全屏矩形。
-                                val scrimFullScreen = meloxRecedeScrimFullScreen
                                 val alpha = MeloXPlayerRecede.PageScrimAlpha * t
-                                if (scrimFullScreen) {
-                                    drawRect(Color.Black.copy(alpha = alpha))
-                                } else {
-                                    val sy = meloXRecedeScaleY(t, size.width, size.height)
-                                    val sx = meloXRecedeScaleX(t)
-                                    val w = size.width * sx
-                                    val h = size.height * sy
-                                    drawRect(
-                                        color = Color.Black.copy(alpha = alpha),
-                                        topLeft = androidx.compose.ui.geometry.Offset(
-                                            (size.width - w) / 2f,
-                                            (size.height - h) / 2f + meloXRecedeSinkPx(t, size.height, sy),
-                                        ),
-                                        size = androidx.compose.ui.geometry.Size(w, h),
-                                    )
-                                }
+                                drawRect(Color.Black.copy(alpha = alpha))
                             },
                     )
                 }
@@ -2319,7 +2118,7 @@ fun MeloXApp(
                     .then(
                         // 🔬 2026-12-08 R107：关掉下沉时不给 chrome 挂变换层 ——
                         //   否则它每帧读进度、让整棵 chrome 子树重绘（底栏玻璃也在里面）。
-                        if (recedeDisabled || recedeNoChromeLayer) Modifier else Modifier.meloXChromeRecedeLayer(playerOpenProgressState),
+                        if (recedeDisabled) Modifier else Modifier.meloXChromeRecedeLayer(playerOpenProgressState),
                     ),
             ) {
                 val chromeSplit = meloXUsesListDetail(constraints, MeloXSettingsRuntime.splitScreenEnabled)
@@ -2837,12 +2636,7 @@ fun MeloXApp(
                         //     代入库值与 63dp **完全相等**，但改圆钮/展开高时下沉量
                         //     **自动联动重算**，垂直中心对齐换机不破。slot 期望 Dp ⇒ 直接
                         //     `travel * progress`（Dp × Float，此顺序无重载歧义）。
-                        //   🔬 2026-12-10 诊断覆盖：`melox_perf_mini_sink_dp` > 0 时用它替换公式值，
-                        //     供真机扫出真正对齐的下沉量（63dp 已知偏高，见上方标定历史）。
-                        //     扫到真值后应回填 `MiniPlayerInlineVerticalTravel` 的标定项并撤本开关。
-                        val sinkTravel =
-                            if (miniSinkOverrideDp > 0f) miniSinkOverrideDp.dp
-                            else MiniPlayerInlineVerticalTravel
+                        val sinkTravel = MiniPlayerInlineVerticalTravel
                         // 🔴🔴 2026-12-12（用户：「当一左一右时，迷你栏要跟底栏对齐」）：
                         //   底栏与迷你栏**各占半屏**时（横屏 dock 档 + 两者不同边），迷你栏不再
                         //   叠在底栏上方 ⇒ 它的「抬高 63dp 悬空」就变成了孤零零飘在半空、
@@ -2940,7 +2734,6 @@ fun MeloXApp(
                             androidx.compose.foundation.layout.Box(
                                 androidx.compose.ui.Modifier
                                     .fillMaxSize()
-                                    .playerSizeProbe("app-bg")
                                     .graphicsLayer {
                                         // 绘制期读，零重组（meilox `FluidBackground.kt:78` 同款）。
                                         alpha = com.lladlam.melox.ui.player.sheet.playerBackgroundAlpha(
@@ -2957,7 +2750,6 @@ fun MeloXApp(
                                         //   实测逐帧 atrace + 本层自报确认）。meilox 转场同类离屏层是 0 张。
                                         //   ⇒ 改成 meilox 的写法，既去掉那 7 张/帧，也与它的观感逐帧对齐
                                         //     （半开态两边都能看到首页内容透出，见 tmp/mlx_half.png vs hs_mod1.png）。
-                                        //   ⚠ 置 `melox_perf_bg_modulate 0` 可退回旧写法（离屏版）。
                                             compositingStrategy =
                                                 androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                     },

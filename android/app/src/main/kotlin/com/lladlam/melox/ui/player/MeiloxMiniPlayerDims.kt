@@ -118,7 +118,7 @@ internal val MiniPlayerInlineHorizontalPadding =
  *   59 ≠ meilox 的 63 ⇒ 收缩态迷你栏比两圆**高 4dp（偏上）**，正是用户反复报的「收缩态又偏上」。
  *   根因：meilox 公式里的 `NavigationBarSurfaceHeight`（=70dp）与我们 `MeloXNavExpandedHeight`（=62dp）
  *   **不是同一个量**，直接代入不成立。
- *   ⇒ 按用户真机用 `melox_perf_mini_sink_dp` 扫值定案：**63dp 严格对齐**，与本值直接写死一致。
+ *   ⇒ 真机标定：**63dp 严格对齐**，与本值直接写死一致。
  *   ⚠ 本常量同时作 `GlassSurface` 的 `morphVerticalTravel`，两处消费同一 63dp。
  */
 internal val MiniPlayerInlineVerticalTravel = 63.dp

@@ -1301,7 +1301,6 @@ fun MeloXIOSNowPlayingSharedHost(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .playerSizeProbe("host-root")
                 .then(
                     // 🔴 2026-12-15：glasmio 菜单展开期间不再叠 kyant 的 layerBackdrop。
                     //   本仓正常出玻璃的 MeloXGlasmioPageBackdropHost 一个节点上只挂一层；
@@ -3273,19 +3272,6 @@ private fun BoxScope.meloXArtworkShadowLayer(
     val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     if ((alpha <= 0.004f && !preload) || !supported) return
 
-    // 临时诊断开关（默认关）：整层跳过，用于量化「第二张全尺寸封面 + RenderEffect 模糊」
-    // 在转场 record 路径上的 GPU 成本（meilox 用原生 `shadowElevation`，没有这一层）。
-    val shadowDisabled = LocalContext.current.let { ctx ->
-        remember(ctx) {
-            runCatching {
-                android.provider.Settings.Global.getInt(
-                    ctx.contentResolver, "melox_perf_no_artwork_shadow", 0,
-                ) == 1
-            }.getOrDefault(false)
-        }
-    }
-    if (shadowDisabled) return
-
     // ★ 裁剪：固定 `cornerRadius`，缩放由外层统一驱动 ⇒ 本体与阴影的视觉圆角恒同源同值。
     val clipModifier = Modifier.clip(RoundedCornerShape(cornerRadius))
 
@@ -3883,7 +3869,6 @@ internal fun MeloXPlayerBackgroundLayer(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .playerSizeProbe("bg-layer")
             .drawBehind {
                 // 兜底不透明黑：正常态被背景完全盖住；转场期提供不透明底层。
                 drawRect(Color.Black, alpha = 1f)

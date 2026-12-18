@@ -223,9 +223,6 @@ android {
         // 上游 0.8.0 的 MeloXVersion.rev 读 BuildConfig.BUILD_REV，但上游 build.gradle
         // 漏了定义；这里补上（发布 tag 用 0.8.0-vN，可用 -PmeloxBuildRev 覆盖）。
         buildConfigField("int", "BUILD_REV", (providers.gradleProperty("meloxBuildRev").orNull ?: "31"))
-        // 帧级取证探针（`MeloXFrameTrace`）。默认关闭；只有 debugPerf 打开。
-        // ⚠ 提 PR 前与 `core/diag/MeloXFrameTrace.kt` 一起删除。
-        buildConfigField("boolean", "FRAME_TRACE", "false")
         buildConfigField("boolean", "PERF_OVERLAY", "false")
         // 🔇 测试专用静音变体（2026-11-30）：`-PmeloxForceMute=true` 时，
         //   `MeloXCastAudioProcessor` 在 PCM 层把样本抹零 ⇒ 无论音量条/ducking/误触怎么变，
@@ -358,11 +355,6 @@ android {
             //            ② MeloXApp.kt 跳过运行时 SENSOR/PORTRAIT 强制切换
             // ⛔ 不要把这一行挪到 debug / release —— 只这一版解锁。
             buildConfigField("boolean", "UNLOCK_ORIENTATION", "true")
-            // ★ 2026-11-09：帧级取证常开（`MeloXFrameTrace`）。
-            //   动机：真机不在手边时无法用 gfxinfo / atrace，且注入点击 ≠ 真手指。
-            //   打开后每次「播放页开/合」落盘一份 CSV 到 Downloads/MeloXTrace/。
-            //   ⚠ 这是本地取证专用，⛔ 不进 PR；release/debug 保持 false。
-            buildConfigField("boolean", "FRAME_TRACE", "true")
             buildConfigField("boolean", "PERF_OVERLAY", "true")
             // ⚠ 核心开关：ART 恢复优化 + 手写 Baseline Profile 才会被真正用于 AOT。
             // ★ 2026-10-24：正式恢复本变体的设计用途 ——「性能同 release，且仍能抓日志」。

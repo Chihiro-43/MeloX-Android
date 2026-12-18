@@ -98,12 +98,6 @@ object MeloXBackdropMotion {
     private var windowIndex = 0
     private var samplesSinceWarmup = 0
 
-    /**
-     * 调试开关（重启 App 生效）：`settings put global melox_perf_force_animate 1`
-     * ⇒ 忽略自动判定，强制流光（A/B 用，与 `melox_perf_no_backdrop` 同风格）。
-     */
-    private var forceAnimate = false
-
     private var attachedWindow: Window? = null
     private var frameListener: Window.OnFrameMetricsAvailableListener? = null
     private var handlerThread: HandlerThread? = null
@@ -124,9 +118,6 @@ object MeloXBackdropMotion {
         userEnabled = com.lladlam.melox.ui.settings.MeloXSettingsPreferences
             .boolean(app, "player_flowing_animate", true)
         degrading = false
-        forceAnimate = runCatching {
-            Settings.Global.getInt(app.contentResolver, "melox_perf_force_animate", 0) == 1
-        }.getOrDefault(false)
         resetSampling()
     }
 
@@ -187,7 +178,7 @@ object MeloXBackdropMotion {
 
     /** 由帧指标回调线程调用。 */
     private fun onFrame(totalMs: Float) {
-        if (!animated || forceAnimate) {
+        if (!animated) {
             resetSampling()
             return
         }
@@ -228,5 +219,5 @@ object MeloXBackdropMotion {
 
     /** 供诊断/测试读当前判定结果。 */
     internal fun debugSnapshot(): String =
-        "user=$userEnabled auto=$autoStatic force=$forceAnimate animated=$animated"
+        "user=$userEnabled auto=$autoStatic animated=$animated"
 }

@@ -330,9 +330,8 @@ internal class PlayerSheetGlassMorphRenderer(
 
     /**
      * 🔬 2026-12-08 R98（实验）：**只做「背景采样 + 模糊」**，不跑折射 / 高光 / 投影链。
-     * 目的：验证「转场期轻材质」能不能既保住玻璃的模糊质感、又把 101ms 的液态折射成本砍掉
-     * （对应开关 `melox_perf_morph_glass_mode=3`）。
-     * ⚠ 观感必须真机判定；不做发布默认。
+     * 目的：验证「转场期轻材质」能不能既保住玻璃的模糊质感、又把 101ms 的液态折射成本砍掉。
+     * ⚠ 观感必须真机判定。
      */
     fun drawBlurredBackdrop(
         scope: DrawScope,
@@ -485,7 +484,7 @@ internal class PlayerSheetGlassMorphRenderer(
         val sourceOffset = origin - viewport.topLeft
         val effectScale = Offset(sampleScale.x * renderScale, sampleScale.y * renderScale)
         val effectOffset = sourceOffset * renderScale
-        // ★ 2026-12-04 修 `melox_perf_morph_sample` 降采样「透错」：
+        // ★ 2026-12-04 修降采样「透错」：
         //   `source` 层的录制尺寸是 `bufferSize = viewport * renderScale`（见上方
         //   `source.record(... size = bufferSize)`）——**不含 sampleScale**。所以 source
         //   纹理空间里，`bounds` 左上角的像素坐标就是 `(sourceOffset + bounds.topLeft) *

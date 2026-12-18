@@ -245,8 +245,7 @@ object MeloXSettingsRuntime {
     //   关掉时那 5 条逐帧链路整块不挂载：① 页面 `graphicsLayer`（缩放/位移/圆角/clip）
     //   ② 底部 chrome 的 recede 变换层 ③ 背板录制节点的逐帧整屏重录（18.25MB/帧）
     //   ④ 下沉压暗 scrim ⑤ 外层黑色舞台改为只铺一次主题色。
-    //   ⚠ 这是**用户可调偏好**，不是诊断开关；诊断强制关闭仍可用
-    //     `settings put global melox_perf_no_recede 1`。
+    //   ⚠ 这是**用户可调偏好**。
     var recedeEnabled by mutableStateOf(false)
         internal set
     // ⚠⚠⚠ 2026-10-29：默认值 **360 → 460**（用户拍板「以最新版的 460ms 为中间标准值」，

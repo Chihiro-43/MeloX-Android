@@ -199,8 +199,8 @@ internal fun frostedGlassBlurRadius(diffusion: Float): Dp =
 /**
  * 毛玻璃档涂层 alpha **倍率**：d=0 → 0.62×（更透明）… d=.5 → 1.0×（原样）… d=1 → 1.39×（更实）。
  *
- * 用倍率而不是绝对 alpha：各调用点底色浓度不一样（迷你栏还有 `melox_perf_mini_frost_tint`
- * 诊断覆盖），倍率能保留它们各自的基准，只按档位整体加浓/减淡。
+ * 用倍率而不是绝对 alpha：各调用点底色浓度不一样，倍率能保留它们各自的基准，
+ * 只按档位整体加浓/减淡。
  */
 internal fun frostedGlassAlphaScale(diffusion: Float): Float =
     1f + (diffusion.coerceIn(0f, 1f) - .5f) * .77f
@@ -850,8 +850,7 @@ fun Modifier.meloXLiquidBottomBar(
      *   ### 档位 → 两个量（缺一不可，Apple 的 Clear/Tinted 就是同时动这两样）
      *   · blur 半径：`8dp + (d - .5) × 12` ⇒ d=0 → 2dp（更清透）、.5 → 8dp（原常量）、1 → 14dp；
      *   · 涂层 alpha **倍率**：`1 + (d - .5) × .77` ⇒ d=0 → 0.62×、.5 → 1.0×、1 → 1.39×。
-     *     用**倍率**而不是绝对 alpha，是为了尊重各调用点自己的底色
-     *     （迷你栏有 `melox_perf_mini_frost_tint` 诊断覆盖）。
+     *     用**倍率**而不是绝对 alpha，是为了尊重各调用点自己的底色。
      *   ⚠ 两个映射在 **d = 0.5 时都精确等于旧行为**（8dp / 1.0×）⇒ 老用户没动过滑杆时
      *     逐像素不变，只有主动调过才看得出差别。
      *   ⛔ 别在设置页里另写一份 `drawBackdrop + blur`：底栏的涂层 / 无 highlight /

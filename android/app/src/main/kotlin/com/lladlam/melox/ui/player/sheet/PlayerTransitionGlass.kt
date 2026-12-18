@@ -63,7 +63,6 @@ import kotlin.math.ceil
  *   ⇒ 先回到与 meilox 相同的 0.5，再在真机上重新判定。
  *   ⚠ 只影响**转场期**（`active`）的玻璃折射纹理分辨率；形状/圆角/高光轮廓是几何量，
  *     不受影响；展开落定后的播放页与迷你栏玻璃也完全不走这个渲染器 ⇒ 静止观感逐像素不变。
- *   ⛔ 可用 `settings put global melox_perf_glass_scale 0.35` 临时覆盖（0.15~1 可调）。
  */
 private const val TransitionSampleScale = 0.5f
 
@@ -73,22 +72,12 @@ internal fun rememberPlayerTransitionGlassRenderer(
     active: Boolean,
     isDark: Boolean,
 ): PlayerTransitionGlassRenderer {
-    // ⚠ 临时诊断：`melox_perf_glass_scale`（float）可覆盖采样倍率，默认 0.5 = 原行为。
-    //   只用于测「玻璃离屏采样的像素数 → GPU 耗时」曲线，不是发布配置。
-    val diagCtx = androidx.compose.ui.platform.LocalContext.current
-    val sampleScale = androidx.compose.runtime.remember(diagCtx) {
-        runCatching {
-            android.provider.Settings.Global.getFloat(
-                diagCtx.contentResolver, "melox_perf_glass_scale", TransitionSampleScale,
-            )
-        }.getOrDefault(TransitionSampleScale).coerceIn(0.15f, 1f)
-    }
     val material = rememberPlayerSheetGlassMorphRenderer(
         backdrop = backdrop,
         active = active,
         // Use the native control graph, including its main and fill frost passes.
         blurRadius = 5.dp,
-        renderScale = sampleScale,
+        renderScale = TransitionSampleScale,
         isDark = isDark,
     )
     val pressSource = rememberGraphicsLayer()
@@ -396,33 +385,11 @@ internal fun PlayerTransitionGlass(
     val recording = remember(renderer) { SheetGlassCoordinates() }
     // R98 轻量材质档（mode=3）的离屏目标；默认 0 时完全不参与绘制。
     val blurOnlyLayer = rememberGraphicsLayer()
-    val perfSwitchCtx = androidx.compose.ui.platform.LocalContext.current
-    // 🔬 2026-12-13 实验：**背景页缩小下沉**期间「停画玻璃、改铺同源纯色」（Sonify 机制移植）。
-    //   颜色与浓度**逐字复用静态迷你栏的同一套算式**，这样交接处没有色阶：
-    //     · 静态：`surfaceColor = bottomGlassSurfaceColor().copy(alpha = frostTint)`
-    //       （`MeiloxMiniPlayer.kt:754`，`frostTint` 默认 = `BOTTOM_GLASS_SURFACE_ALPHA`）
-    //       ⇒ 实绘 alpha = `surfaceColor.alpha × frostedGlassAlphaScale(d)`（`MeloXBackdropComponents.kt:895`）
-    //     · 本层：同函数 + 同算式 ⇒ 下沉起手 / 落定两帧与静态迷你栏**完全相等**。
-    //   ⛔ 回退：`settings put global melox_perf_recede_flat 0` + 重启 App。
-    val recedeFlatEnabled = remember(perfSwitchCtx) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                perfSwitchCtx.contentResolver, "melox_perf_recede_flat", 1,
-            )
-        }.getOrDefault(1) == 1
-    }
     // 「开下沉」= 设置页「转场时背景缩小下沉」（`MeloXSettingsRuntime.recedeEnabled`，默认关）。
-    //   ⚠ 与 `MeloXApp.recedeFraction` 的三个条件**逐条对齐**：用户开关 + 减少动态 + 诊断强制关。
+    //   ⚠ 与 `MeloXApp.recedeFraction` 的三个条件**逐条对齐**：用户开关 + 减少动态。
     //     少任何一条，就会出现「设置里没开下沉，这里却已经停画」。
-    val recedeForcedOff = remember(perfSwitchCtx) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                perfSwitchCtx.contentResolver, "melox_perf_no_recede", 0,
-            )
-        }.getOrDefault(0) == 1
-    }
     val recedeActive = MeloXSettingsRuntime.recedeEnabled &&
-        !MeloXSettingsRuntime.reduceMotion && !recedeForcedOff
+        !MeloXSettingsRuntime.reduceMotion
     val sinkScrimSurface = bottomGlassSurfaceColor()
     val sinkScrimAlpha = (sinkScrimSurface.alpha *
         frostedGlassAlphaScale(MeloXSettingsRuntime.glassDiffusion)).coerceIn(0f, 1f)
@@ -442,113 +409,18 @@ internal fun PlayerTransitionGlass(
     //   ⚠ `blurOnlyLayer` 保留：mode3 轻量路径仍在用。
     // ✅ 2026-12-07 R81：R76 的 `outerDim`（Canvas 外层 Multiply 压暗）已删除 ——
     //   它只为「统一玻璃来源」的稳态亮度服务；统一来源撤销后不再需要。
-    // ⚠ 2026-12-01 诊断开关（默认 0 = 行为完全不变）：
-    //   `melox_perf_no_press_light=1` ⇒ 转场玻璃跳过「按压光晕」后处理链。
-    //   依据：`drawWithPressLight` 在 API < 36 上要把材质**再录一遍到离屏层**、
-    //   经 RuntimeShader 处理后再 drawLayer 两次（`PlayerTransitionGlass.kt` L270-278）
-    //   ⇒ 按压高光存活的窗口里，玻璃材质的全屏成本是稳态的 3 倍。
-    //   而 `playerPressHighlightAlpha` 只在 p<0.5 才有可辨强度 —— 正好压在前 300ms，
-    //   与实测「前 300ms gpu 30.5ms / 300ms+ 10.2ms」的分段差吻合。
-    //   仅用于量化这一笔，不是发布配置。
-    // ★★ 2026-12-03（**B 路：转场期玻璃的轻量替代**，默认 0 = 行为完全不变）
+    // ★★ 2026-12-03（**B 路：转场期玻璃的轻量替代**）
     //   实测依据（K20，同机同操作，见 memory/2026-12-03）：
     //     · 完整玻璃（现状）：flush p90 8.43ms / 尖峰 1 帧 / max 30-36ms
-    //     · `no_transition_glass=1`（整层不画）：p90 2.78ms / 尖峰 0 帧
+    //     · 整层不画：p90 2.78ms / 尖峰 0 帧
     //   ⇒ **转场期这条玻璃管线就是那 1-4 帧尖峰的主因**，而且它只在 ~350ms 里存在
     //     （t≥440ms 后每帧恒定 1.5-2.5ms 满 60fps）。
-    //   本开关提供两种「转场期不算玻璃」的折中，用来换那 350ms 的顺滑：
-    //     1 = 只用同色 tint 填出当前轮廓（无折射/无模糊/无投影）—— 观感接近，成本 ≈ 一次
-    //         圆角路径填充；落定后立刻换回真玻璃（稳态本来就便宜）。
-    //     2 = 转场期完全不画（= `no_transition_glass` 的行为，用于量化上限）。
-    //   R102（2026-12-08）：曾把默认改为 1（转场期同色填充）。
-    //   🔴 R104（2026-12-08 用户明令）：**恢复默认 0 = 完整折射**。用户口径：
+    //   🔴 R104（2026-12-08 用户明令）：**默认 0 = 完整折射**。用户口径：
     //   「不画玻璃先放着，我要的是像 meilox 一样保留玻璃折射下，从其他地方优化打开流畅度」。
-    //   ⇒ 1/3 仅作消融上限保留，不再作为交付默认。
-    val morphGlassMode = remember(perfSwitchCtx) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                perfSwitchCtx.contentResolver, "melox_perf_morph_glass_mode", 0,
-            )
-        }.getOrDefault(0)
-    }
-    val noPressLight = remember(perfSwitchCtx) {
-        val cr = perfSwitchCtx.contentResolver
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                cr, "melox_perf_no_press_light", 0,
-            ) == 1
-        }.getOrDefault(false)
-    }
-    // ★★ 2026-12-03 转场流畅度优化（**已默认关闭，见下**）：转场期玻璃输出按 sampleScale 采样，
-    //   落定后恢复 1.0。`sampleScale` 决定 `outputSize`/consumer 的像素量（默认 1.0 ⇒
-    //   1086×2324 全屏）。
-    //   K20 实测（各 6 次，同一脚本）：
-    //     · 1.0：>16.7ms 共 9 帧、>25ms 共 7 帧，max 中位 30.63ms
-    //     · 0.5：>16.7ms 共 2 帧、>25ms 共 1 帧，max 中位 13.36ms（逼近 meilox 9.76ms）
-    //   🔴🔴 2026-12-03 13:0x 用户真机判定：**0.5 不是「略软」，是「透错」** ——
-    //   半开停留截图对照（`tmp/hs_ss0.png` = 1.0 / `tmp/hs_ss5.png` = 0.5）：
-    //     · 1.0：面板里能看到背后首页卡片被模糊后的连续内容；
-    //     · 0.5：面板变成深色 + 右下角一坨无关亮斑，背后内容整块错位。
-    //   ⇒ 降采样后的采样坐标系没有全程按 sampleScale 归一（source/coordinateScale 一侧对不上），
-    //     等于把**别的区域**的内容折射进来。**性能收益作废，默认关（0f）。**
-    //   要重新启用必须先修坐标映射并用半开态截图逐像素验收，⛔ 不能再只看 flush 数字。
-    val morphSampleScale = remember(perfSwitchCtx) {
-        runCatching {
-            android.provider.Settings.Global.getFloat(
-                perfSwitchCtx.contentResolver, "melox_perf_morph_sample", 0f,
-            )
-        }.getOrDefault(0f).coerceIn(0f, 1f)
-    }
-    val morphSampleEnabled = morphSampleScale > 0f
     // 🔬 R105（2026-12-08 用户构想，默认开）：折射强度随展开进度**连续**衰减。
-    //   `settings put global melox_perf_refraction_ramp 0` + 重启可回退到恒定满折射。
-    val refractionRampEnabled = remember(perfSwitchCtx) {
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                perfSwitchCtx.contentResolver, "melox_perf_refraction_ramp", 1,
-            )
-        }.getOrDefault(1) == 1
-    }
-    // 🔬 R105b/R108：折射归零的进度点（越小 = 消失越早）。
-    //   默认 0.95 = 折射几乎保留到展开末尾（0.6 会在背景铺满前就掉材质、露馅，用户已否）。
-    //   可运行时调：`settings put global melox_perf_refraction_ramp_end 0.85` + 重启 App。
-    val refractionRampEnd = remember(perfSwitchCtx) {
-        runCatching {
-            android.provider.Settings.Global.getFloat(
-                perfSwitchCtx.contentResolver, "melox_perf_refraction_ramp_end", 0.95f,
-            )
-        }.getOrDefault(0.95f).coerceIn(0.2f, 1f)
-    }
-    // ⚠ 2026-12-01 诊断开关（默认 0）：`melox_perf_no_glass_shadow=1` ⇒ 转场玻璃不画投影。
-    //   投影是逐帧 `NavigationDropShadowRenderer.draw`（全屏 blur + 合成），而外壳的
-    //   mesh 背景 alpha 正在同步接管（`dropShadowAlpha = 1 - playerBackgroundAlpha(p)`）
-    //   ⇒ 用来量化「阴影 → GPU」这一笔到底多少。
-    val noGlassShadow = remember(perfSwitchCtx) {
-        val cr = perfSwitchCtx.contentResolver
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                cr, "melox_perf_no_glass_shadow", 0,
-            ) == 1
-        }.getOrDefault(false)
-    }
-    // 🔴🔴 2026-12-01（K20，**两轮不同口径，结论相反 —— 以后者为准**）：
-    //   第一轮用「前 300ms GPU p50」量：native 34.1 → 非 native 27.1，看着是 -7ms。
-    //   第二轮换成「掉帧窗口 / 超预算帧数」口径（这才是用户感知的东西）：
-    //     · native ：掉帧窗口 414 / 381 / 400 / 381（中位 390），超预算 13 帧
-    //     · 非 native：掉帧窗口 397 / 348 / 332 / 398（中位 372），超预算 12.5 帧
-    //   ⇒ **-18ms / -0.5 帧，落在噪声内**（同配置重测的方差就有 ±90ms）。
-    //   结论：这条**不值得**用来换观感，默认恢复 native。p50 变低只是「贵帧变便宜、
-    //   便宜帧变贵」的重新分布，总掉帧窗口没变。
-    //   开关保留（默认 0）用于以后换机器/换版本再验：
-    //     `adb shell settings put global melox_perf_glass_legacy 1` + 重启 App。
-    val legacyGlassMaterial = remember(perfSwitchCtx) {
-        val cr = perfSwitchCtx.contentResolver
-        runCatching {
-            android.provider.Settings.Global.getInt(
-                cr, "melox_perf_glass_legacy", 0,
-            ) == 1
-        }.getOrDefault(false)
-    }
+    //   p = 0（完全收起）→ 1f；p → 0.95 → 0f；反向拖动时自动回升。
+    //   ⛔ 绝不能改成 `if (p > x) 关折射` 的硬切。
+    val refractionRampEnd = 0.95f
     // 🔴🔴 2026-12-07 R72（用户：「怎么才能跟 meilox 一样完美」→「做」）：
     //   **删除 R64–R71 期间为「统一玻璃来源 / 稳态亮度标定」自创的全部开关。**
     //   真机取证（K20 跑 meilox 2.0.0 本身，同脚本同手势，`mxreal`）：
@@ -580,47 +452,9 @@ internal fun PlayerTransitionGlass(
         val m = MeloXSettingsRuntime.bottomBarMaterial
         m == MeloXBottomBarMaterial.Frosted || m == MeloXBottomBarMaterial.Liquid
     }
-    // 🔬→✅ 2026-12-06 R28（已设为**默认开启**）：液态档转场期跳过逐帧 AGSL 折射管线。
-    //   依据：液态档关转场玻璃 drop 10-11/43 → 1-2/43（两次复现），drawUI 13.25→9.10ms、
-    //   sync 9.72→5.45ms ⇒ 转场玻璃的逐帧折射 + backdrop 重采样 = 掉帧主因。
-    //   液态档轻量路径 = 半透明 tint + outline 高光（无逐帧折射 / 无 backdrop 重采样），
-    //   落定后（active=false）恢复完整液态，稳态逐像素不变。
-    //   视觉代价：转场期玻璃的折射流动感消失（边缘高光保留）。
-    //   ⛔ 仍可用全局开关关回完整折射：`settings put global melox_perf_liquid_transition_full 1`
-    //     + 重启 App（默认 0 = 轻量转场）。
     // 🔴 2026-12-07 R43（用户：「先恢复转场的液态玻璃，现在还是普通透明，跟 glasmio 明显不是一个材质」）：
-    //   lite 分支是 R27 新增（committed 基线没有），默认拦住 Ios27 转场、跳过逐帧 AGSL 折射只画
-    //   tint+边缘高光 ⇒ 液态档上拉退化成「普通透明」，丢了 glasmio 液态材质。
-    //   修法：**液态档（Ios27）不走 lite**，走回基线的完整折射管线（`if (active) draw()`）。
-    //   lite 的降采样/跳折射是为转场那几帧尖峰做的性能取舍，代价是丢材质 —— 用户明令优先恢复材质，
-    //   流畅度另作长期目标（参考 meilox 的连续平滑转场）。毛玻璃档仍被更前面的 `frostedTransition`
-    //   分支拦截，不受本改动影响。
-    val liquidTransitionLite = run {
-        val isIos27 = MeloXSettingsRuntime.bottomBarMaterial == MeloXBottomBarMaterial.Ios27
-        if (isIos27) return@run false
-        val fullRefraction = runCatching {
-            android.provider.Settings.Global.getInt(
-                perfSwitchCtx.contentResolver, "melox_perf_liquid_transition_full", 0,
-            ) == 1
-        }.getOrDefault(false)
-        !fullRefraction
-    }
-    // 🔬 2026-12-07 R59 诊断开关（默认关 = 行为逐像素不变）：
-    //   `melox_perf_transition_ref_lerp=1` 时，转场玻璃的**光学参考尺寸**在最后 6% 进度内
-    //   （p 0.06→0，约 200ms）从 `sourceSize` 连续插值到 `miniBounds.size`。
-    //   依据：`PlayerSheetGlassMorphRenderer` 用
-    //     `materialExtent = materialReferenceSize.minDimension / density`
-    //     `navigationGlassGeometryProfile(materialExtent, …)` ⇒ 折射带宽度/角度
-    //   而静态迷你栏的 `GlassSurface` 用自己的尺寸（1014×121）算 profile。
-    //   若转场层整段收敛期都用 `frozenContainer`（按下瞬间、略大）当参考，
-    //   收尾一帧切到迷你栏口径 ⇒ 折射范围/角度跳变 = 用户说的「背景往中间缩」。
-    //   ⛔ 与 R57 的区别：R57 是**最后一帧二元切换**（自己制造了一次跳变）；
-    //      这里是**随 p 连续插值**，尾段每帧只变一点点，不产生新的不连续。
-    val transitionRefLerp = runCatching {
-        android.provider.Settings.Global.getInt(
-            perfSwitchCtx.contentResolver, "melox_perf_transition_ref_lerp", 0,
-        ) == 1
-    }.getOrDefault(false)
+    //   液态档（Ios27）不走 lite，走完整折射管线；非液态档保留轻量转场。
+    val liquidTransitionLite = MeloXSettingsRuntime.bottomBarMaterial != MeloXBottomBarMaterial.Ios27
     // ⛔⛔ 2026-12-07 R60 **淡出方案已撤销**（用户真机判定：「交接时有一瞬玻璃直接消失」）。
     //   R60 曾在最后 0.6% 进度把本层 alpha 1→0；稳态对比显示两层几乎同像素（mean=0.39），
     //   但真机可见的是**玻璃本身消失一瞬**——因为下层迷你栏玻璃在那一瞬还没完成换手，
@@ -732,8 +566,8 @@ internal fun PlayerTransitionGlass(
         //     后果正是用户报的两条：设置里没开下沉时也停画（弹簧照跑）；
         //     而真正下沉的**打开动画**反而拿不到。
         //   ✅ 现在接背景页下沉本身：
-        //     `recedeActive`（= 设置开关 `MeloXSettingsRuntime.recedeEnabled` + 非减少动态
-        //       + 非 `melox_perf_no_recede`，与 `MeloXApp.recedeFraction` 逐条对齐）
+        //     `recedeActive`（= 设置开关 `MeloXSettingsRuntime.recedeEnabled` + 非减少动态，
+        //       与 `MeloXApp.recedeFraction` 逐条对齐）
         //     ＋ `bgSinkProgress > 0`（背景真的离开了原位）。
         //     进度取 `MeloXShellGeom.visualFraction`（= `recedeMasterFraction` 的同一个数据源；
         //     NaN = 无宿主 ⇒ 退回本层的 `p`）。
@@ -760,7 +594,7 @@ internal fun PlayerTransitionGlass(
         //     少了这一条会在落定后继续往迷你栏矩形里铺一块纯色（错位色块）。
         val bgSinkRaw = MeloXShellGeom.visualFraction
         val bgSinkProgress = if (bgSinkRaw.isNaN()) p else bgSinkRaw
-        if (frostedTransition && recedeFlatEnabled && recedeActive && active &&
+        if (frostedTransition && recedeActive && active &&
             bgSinkProgress > 0.001f
         ) {
             drawPath(outline, sinkScrimSurface.copy(alpha = sinkScrimAlpha))
@@ -846,7 +680,7 @@ internal fun PlayerTransitionGlass(
             }
             return@Canvas
         }
-        // 🔬 2026-12-06 R28 液态档轻量转场（诊断开关 `melox_perf_liquid_transition_lite`）：
+        // 🔬 2026-12-06 R28 液态档轻量转场：
         //   转场期跳过逐帧 AGSL 折射 + backdrop 重采样，只画 tint + outline 高光。
         //   落定后（active=false）恢复完整液态管线，稳态逐像素不变。
         if (active && liquidTransitionLite) {
@@ -857,26 +691,6 @@ internal fun PlayerTransitionGlass(
                 color = colors.container.copy(alpha = 0.9f),
                 style = Stroke(width = 1.dp.toPx()),
             )
-            return@Canvas
-        }
-        // B 路：转场期绕开整条玻璃管线（见 `melox_perf_morph_glass_mode` 的说明）。
-        //   落定后（active=false）照旧走 `prepare`/`warmUpOnce`，稳态一个像素都不变。
-        if (active && morphGlassMode == 3) {
-            // 🔬 2026-12-08 R98 实验：只采样背景 + 模糊（无折射/高光/投影）。
-            renderer.material.drawBlurredBackdrop(
-                scope = this,
-                coordinates = coordinates,
-                viewport = Rect(coordinates.positionInRoot(), size),
-                hostOrigin = layers.hostBounds.topLeft,
-                path = outline,
-                tint = colors.container,
-                blurPx = 5.dp.toPx(),
-                target = blurOnlyLayer,
-            )
-            return@Canvas
-        }
-        if (active && morphGlassMode >= 1) {
-            if (morphGlassMode == 1) drawPath(outline, colors.container)
             return@Canvas
         }
         val viewport = Rect(coordinates.positionInRoot(), size)
@@ -911,57 +725,9 @@ internal fun PlayerTransitionGlass(
         //   ⇒ 参考尺寸在最后几帧突然从 `sourceSize` 切到 `miniBounds.size`，
         //     光学范围与缩放同时跳变 ⇒ 玻璃里透出的内容整体「缩一下」。
         //   这正是用户描述的「两边内容往中间缩」，且只在 R57 之后出现 ⇒ 判定 R57 有害，撤回。
-        //   （R57 之前那次「还是跳」是另一种表现，不能被这次的新症状掩盖。）
-        // 🔬 R59：可选连续收敛（默认关）。t: p≥0.06 → 0（保持 sourceSize）；p→0 → 1（= 迷你栏尺寸）。
-        val refLerpT = if (transitionRefLerp && layers.miniBounds.isUsable()) {
-            (1f - p / 0.06f).coerceIn(0f, 1f)
-        } else 0f
-        val materialRefSize = if (refLerpT > 0f) {
-            androidx.compose.ui.geometry.Size(
-                sourceSize.width + (layers.miniBounds.width - sourceSize.width) * refLerpT,
-                sourceSize.height + (layers.miniBounds.height - sourceSize.height) * refLerpT,
-            )
-        } else sourceSize
-        // 🔬 2026-12-07 临时诊断（debug 包 FRAME_TRACE 才生效）：
-        //   收起末段逐帧打印「玻璃矩形 / 参考尺寸 / 光学缩放」，用来核对
-        //   转场层与静态迷你栏的光学基准到底差多少。
-        // 🔬 R73 诊断（只放宽日志窗口，不改任何绘制）：p<0.12 → 全段，
-        //   用来核对 `opticalScale` / `srcSize` 在**整个收起过程**是否连续。
-        if (com.lladlam.melox.BuildConfig.FRAME_TRACE && active) {
-            android.util.Log.i(
-                "MeloXHandoff",
-                "p=" + "%.4f".format(p) +
-                    " bounds=[" + bounds.left.toInt() + "," + bounds.top.toInt() +
-                    "," + bounds.right.toInt() + "," + bounds.bottom.toInt() + "]" +
-                    " miniSize=" + layers.miniBounds.width.toInt() + "x" + layers.miniBounds.height.toInt() +
-                    " srcSize=" + sourceSize.width.toInt() + "x" + sourceSize.height.toInt() +
-                    " refSize=" + materialRefSize.width.toInt() + "x" + materialRefSize.height.toInt() +
-                    " opticalScale=" + "%.2f".format(
-                        layers.sourceContainer.size.minDimension /
-                            materialRefSize.minDimension.coerceAtLeast(1f),
-                    ) +
-                    " refLerp=" + "%.2f".format(refLerpT) +
-                    " radius=" + radius.toInt() +
-                    // 🔬 R74：重放内容的缩放源（落定瞬间"内容缩小"的直接嫌疑）。
-                    " miniScale=" + "%.3f".format(layers.miniScaleX) + "x" +
-                    "%.3f".format(layers.miniScaleY) +
-                    " contentSize=" + layers.miniContent.size.width + "x" + layers.miniContent.size.height +
-                    " contentBounds=" + layers.miniContentBounds.width.toInt() +
-                    "x" + layers.miniContentBounds.height.toInt() +
-                    " miniSize=" + layers.miniBounds.width.toInt() + "x" + layers.miniBounds.height.toInt(),
-            )
-        }
         val source = if (active)
             layers.transitionPressHighlightBounds.translate(-layers.hostBounds.topLeft) else bounds
-        // 🔬 R105（用户构想）：折射强度随 progress **连续**衰减。
-        //   · p = 0（完全收起）→ 1f：满折射，与底栏迷你栏的静态玻璃完全一致 ⇒ 交接不跳；
-        //   · p → 0.85 → 0f：位移归零，但 tint / 高光 / 边缘 / 阴影全部保留
-        //     ⇒ 仍是真材质，不是纯色块，**不会出现用户否掉的材质跳变**；
-        //   · 反向拖动时 p 减小 ⇒ 强度自动回升，不需要任何额外状态。
-        //   ⛔ 绝不能改成 `if (p > x) 关折射` 的硬切 —— 那正是被否掉的形式。
-        val refractionRamp = if (refractionRampEnabled) {
-            (1f - p / refractionRampEnd).coerceIn(0f, 1f)
-        } else 1f
+    val refractionRamp = (1f - p / refractionRampEnd).coerceIn(0f, 1f)
         val materialOnly: DrawScope.() -> Unit = {
             renderer.material.draw(
                 scope = this,
@@ -973,7 +739,7 @@ internal fun PlayerTransitionGlass(
                 shape = shape,
                 outlinePath = outline,
                 tint = colors.container,
-                navigationMaterial = !legacyGlassMaterial,
+                navigationMaterial = true,
                 // 🔴 2026-12-07 R48：投影尾部收零（见 `playerTransitionShadowAlpha` 的推导）。
                 //   旧口径 `1f - playerBackgroundAlpha(p)` 在 p→0 时回到满强度，
                 //   与落定后迷你栏自己的投影**叠加**，转场层一停画就整份消失 = 端点跳变。
@@ -982,30 +748,19 @@ internal fun PlayerTransitionGlass(
                 //   否掉的亮度量化。meilox 在 p→0 时投影是**满强度 1.0**，而底栏迷你栏自己也有
                 //   投影 ⇒ meilox 是「1.0 → 1.0」连续交接；fork 是「0.1 → 1.0」突增
                 //   （p=0.0455 时 fork 投影仅 0.10，差 0.9 强度）⇒ 端点跳变。
-                dropShadowAlpha = if (noGlassShadow) 0f else 1f - playerBackgroundAlpha(p),
+                dropShadowAlpha = 1f - playerBackgroundAlpha(p),
                 isDark = colors.isDark,
                 highlightAlpha = 1f,
-                materialReferenceSize = materialRefSize,
+                materialReferenceSize = sourceSize,
                 materialScale = layers.sourceContainer.size.minDimension /
-                    materialRefSize.minDimension.coerceAtLeast(1f),
+                    sourceSize.minDimension.coerceAtLeast(1f),
                 refractionStrength = refractionRamp,
-                // 性能实验（melox_perf_morph_sample=1）：转场期按 0.5 采样玻璃输出。
-                //   `sampleScale` 决定 `outputSize`/consumer 的像素数（默认 1.0 ⇒ 1086×2324 全屏）。
-                //   绘制侧所有坐标都除以 sampleScale，映射自动保持一致；落定后恢复 1.0。
-                sampleScale = if (morphSampleEnabled && active) {
-                    Offset(morphSampleScale, morphSampleScale)
-                } else {
-                    Offset(1f, 1f)
-                },
+                sampleScale = Offset(1f, 1f),
             )
         }
         // 🔬 R106（用户「做吧」）：折射归零后**整条切到轻量路径**（采样+模糊+tint），
         //   跳过 native 折射链（filter 配置 / mip atlas / optical stage / RenderEffect 合成）。
-        //   三档同轮实测（K20）：完整折射 longestRun 8 → 只采样+模糊 2、lost 14 → 10
-        //   ⇒ 连续卡顿串全部来自折射链；只削位移量（R105c）拿不到收益。
-        //   ⚠ 待真机验证：切换点（ramp≤0.02）高光/投影随路径切换消失，可能产生可见跳变；
-        //     若明显，把切换点推到 `refractionRampEnd` 之后或给轻量路径补描边高光。
-        val lightweightRamp = active && refractionRampEnabled && refractionRamp <= 0.02f
+        val lightweightRamp = active && refractionRamp <= 0.02f
         val draw: DrawScope.() -> Unit = when {
             lightweightRamp -> {
                 {
@@ -1021,7 +776,6 @@ internal fun PlayerTransitionGlass(
                     )
                 }
             }
-            noPressLight -> materialOnly
             else -> {
                 {
                     renderer.drawWithPressLight(
