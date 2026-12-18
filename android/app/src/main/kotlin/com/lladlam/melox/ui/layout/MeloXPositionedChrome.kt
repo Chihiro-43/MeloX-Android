@@ -115,8 +115,11 @@ internal fun meloXChromeOffsets(
     //   ⇒ 两者都停在底部时改为**垂直中心重合**：以胶囊中心为基准摆放迷你栏，
     //     胶囊较高 ⇒ 它向下多探出的那点由下沿留白吸收（`SplitChromeBottomMargin`）。
     //   ⚠ 只处理「都在底部」这一档；侧栏(vertical=0)/顶部(-1)各有自己的对齐语义，不掺进来。
+    //   ⚠ 同一底角（`navigationPosition == miniPlayerPosition`）时迷你栏已被上方重叠逻辑
+    //     叠放到导航栏上方/下方，不能再拉回中心线，否则会与导航栏重新重叠。
     if (miniPlayer.height > 0 &&
-        navigationPosition.vertical == 1 && miniPlayerPosition.vertical == 1
+        navigationPosition.vertical == 1 && miniPlayerPosition.vertical == 1 &&
+        navigationPosition != miniPlayerPosition
     ) {
         val navCenter = nav.y + navigation.height / 2
         mini = IntOffset(
