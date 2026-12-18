@@ -1118,10 +1118,6 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     }
 
     fun changeVolume(value: Float) {
-        // 🔇 静音变体（`-PmeloxForceMute=true`）：音量条**彻底失效** ——
-        //   不改系统音量、不改播放器音量、也不碰 USB/投屏/DLNA 的增益。
-        //   放在函数第一行，任何入口（播放页滑条 / 输出面板 / 点按跳档）都被挡住。
-        if (com.lladlam.melox.BuildConfig.FORCE_MUTE) return
         if (MeloXUsbAudioSession.active) { MeloXUsbAudioSession.changeVolume(value); return }
         if (MiPlaySession.active) { MiPlaySession.changeVolume(value); return }
         if (DlnaSession.active) { DlnaSession.changeVolume(value); return }

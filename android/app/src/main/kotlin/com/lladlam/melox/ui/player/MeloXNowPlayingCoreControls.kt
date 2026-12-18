@@ -1863,10 +1863,7 @@ private fun SceneVolumeControl(
         Slider(
             value = shownVolume,
             // ⚠ 过渡期禁用（用户报障「缩小播放器里的音量还能点/拖」）。
-            // 🔇 静音变体（`-PmeloxForceMute=true`）：整条灰掉、不可交互 ——
-            //   这一版就是要"点到也调不了声音"。
-            enabled = LocalMeloXPlayerControlsEnabled.current &&
-                !com.lladlam.melox.BuildConfig.FORCE_MUTE,
+            enabled = LocalMeloXPlayerControlsEnabled.current,
             onValueChange = { raw ->
                 // 首次按下只锚定、返回 null ⇒ 音量绝不跳到手指位置。
                 sliderGesture.onAbsoluteValue(raw, shownVolume)?.let { v ->

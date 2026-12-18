@@ -902,9 +902,7 @@ private fun MeloXVolumeControlV3(state: MeloXPlaybackUiState) {
         Slider(
             value = localVolume,
             // ⚠ 过渡期禁用（收起动画中/收尾瞬间音量仍可被点到，用户报障）。
-            // 🔇 静音变体：整条灰掉、不可交互。
-            enabled = LocalMeloXPlayerControlsEnabled.current &&
-                !com.lladlam.melox.BuildConfig.FORCE_MUTE,
+            enabled = LocalMeloXPlayerControlsEnabled.current,
             onValueChange = { raw ->
                 // 首次按下只锚定、返回 null ⇒ 音量绝不跳到手指位置。
                 sliderGesture.onAbsoluteValue(raw, localVolume)?.let { v ->
