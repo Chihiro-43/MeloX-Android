@@ -50,8 +50,9 @@ class MeloXApplication : Application() {
                 )
                 .build()
             coil3.ImageLoader.Builder(context).components {
-                add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Guard(context))
                 add(com.lladlam.melox.core.provider.kuwo.KuwoArtworkInterceptor)
+                add(com.lladlam.melox.core.network.MeloXArtworkThumbnailInterceptor)
+                add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Guard(context))
                 add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Factory(context))
                 add(
                     coil3.network.okhttp.OkHttpNetworkFetcherFactory(

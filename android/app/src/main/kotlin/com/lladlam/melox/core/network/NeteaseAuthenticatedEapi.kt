@@ -46,8 +46,10 @@ internal class NeteaseAuthenticatedEapi(
         val now = System.currentTimeMillis()
         val cookies = NeteaseSessionStore.parseCookie(cookie)
         val header = if (authenticated) authenticatedHeader(cookies, now, cookieOs) else JSONObject()
-            .put("os", cookieOs ?: "ios").put("appver", "9.0.90").put("osver", "18.0")
-            .put("buildver", (now / 1_000L).toString()).put("channel", "distribution")
+            .put("os", if (cookieOs == "osx") "osx" else NeteaseDeviceIdentity.OS)
+            .put("appver", if (cookieOs == "osx") "3.0.18" else NeteaseDeviceIdentity.APP_VERSION)
+            .put("osver", if (cookieOs == "osx") "14.5" else NeteaseDeviceIdentity.OS_VERSION)
+            .put("buildver", NeteaseDeviceIdentity.BUILD_VERSION).put("channel", NeteaseDeviceIdentity.CHANNEL)
             .put("requestId", "${now}_0000").put("__csrf", "")
         val payload = JSONObject(data.toString()).put("header", header).put("e_r", false)
         val json = payload.toString()
@@ -58,7 +60,7 @@ internal class NeteaseAuthenticatedEapi(
             .url("${domain.trimEnd('/')}${uri.replace("/api/", "/eapi/")}")
             .header("Accept", "*/*")
             .apply { if (isNonIdempotentNeteaseApi(uri)) header(RetryInterceptor.NO_RETRY_HEADER, "true") }
-            .header("User-Agent", if (cookieOs == "osx") "NeteaseMusic 3.0.18 (Macintosh; Intel Mac OS X 14_5)" else if (authenticated) "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)" else "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148")
+            .header("User-Agent", if (cookieOs == "osx") "NeteaseMusic 3.0.18 (Macintosh; Intel Mac OS X 14_5)" else NeteaseDeviceIdentity.USER_AGENT)
         if (authenticated) {
             requestBuilder.header("Cookie", encodedCookie(header))
         } else if (cookie.isNotBlank()) {

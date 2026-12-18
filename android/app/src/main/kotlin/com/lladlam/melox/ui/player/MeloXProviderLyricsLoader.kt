@@ -129,9 +129,12 @@ internal object MeloXProviderLyricsLoader {
     private const val AmllUpgradeMinLineRatio = 0.5
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val generation = LyricCacheGeneration()
+    val cacheGeneration = generation.updates
     private val inFlight = mutableMapOf<String, Deferred<LyricsDocument>>()
+    /** Recent documents accepted by the visible player, never by background loads. */
     private val shownDocuments = object : LinkedHashMap<String, LyricsDocument>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsDocument>?): Boolean = size > 8
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsDocument>?) = size > 8
     }
     private var preloadJob: Job? = null
     private val recognitionInFlight = mutableSetOf<String>()
@@ -144,6 +147,7 @@ internal object MeloXProviderLyricsLoader {
     /** 投稿被撤回 / 版本被下架后，本机内存缓存必须失效，否则会继续显示旧歌词。 */
     fun invalidateSharedCache() {
         synchronized(lock) {
+            generation.advance()
             cache.clear()
             inFlight.clear()
             shownDocuments.clear()
@@ -153,19 +157,17 @@ internal object MeloXProviderLyricsLoader {
     /** 屏幕上的那份歌词（可能来自 AMLL/QQ 逐字升级）；没有记录返回 null。 */
     fun shownDocument(mediaId: String): LyricsDocument? = synchronized(lock) { shownDocuments[mediaId] }
 
-    internal fun recordShownDocument(mediaId: String?, document: LyricsDocument?) {
-        val key = mediaId?.let(com.lladlam.melox.playback.PlaybackTrackIdentity::decode)
-            ?.let(com.lladlam.melox.playback.PlaybackTrackIdentity::encode) ?: return
+    fun recordShownDocument(mediaId: String?, document: LyricsDocument?, observedGeneration: Long) {
+        if (mediaId.isNullOrBlank() || document == null) return
         synchronized(lock) {
-            if (document == null || document.lines.isEmpty()) shownDocuments.remove(key)
-            else shownDocuments[key] = document
+            if (generation.isCurrent(observedGeneration)) shownDocuments[mediaId] = document
         }
     }
 
     private fun cached(key: String): LyricsDocument? = synchronized(lock) { cache[key] }
 
     private fun remember(key: String, document: LyricsDocument): LyricsDocument = synchronized(lock) {
-        cache[key] = document
+        if (generation.accepts(key)) cache[key] = document
         document
     }
 
@@ -225,6 +227,7 @@ internal object MeloXProviderLyricsLoader {
         forDownload: Boolean = false,
     ): LyricsDocument {
         val appContext = context.applicationContext
+        val observedGeneration = cacheGeneration.value
         // Every source — built-in or plugin — now flows through the same cached
         // pipeline below, so translation policy, script conversion and AutoSync
         // scheduling apply uniformly.
@@ -267,13 +270,15 @@ internal object MeloXProviderLyricsLoader {
             binding = binding,
             preference = preference,
             legacyScope = legacyScope,
+            generation = observedGeneration,
         )
-        return loadSnapshot(appContext, cacheKey, snapshot, onUpgrade, forDownload)
+        return loadSnapshot(appContext, LyricCacheGeneration.key(observedGeneration, cacheKey), snapshot, onUpgrade, forDownload)
     }
 
     fun preloadQueue(context: Context, state: MeloXPlaybackUiState, count: Int = 2) {
         val appContext = context.applicationContext
         val automaticSelectionEnabled = MeloXSettingsRuntime.automaticLyricSelectionEnabled
+        val observedGeneration = cacheGeneration.value
         val bilibiliAlignment = MeloXSettingsPreferences.boolean(appContext, "bilibili_lyric_audio_alignment", false)
         val snapshots = state.queue
             .drop((state.currentIndex + 1).coerceAtLeast(0))
@@ -298,6 +303,7 @@ internal object MeloXProviderLyricsLoader {
                     bilibiliAlignment = isBilibiliSource(resourceId.sourceId) && bilibiliAlignment,
                     binding = binding,
                     legacyScope = legacyLyricsCacheSuffix(appContext, resourceId, binding),
+                    generation = observedGeneration,
                 )
             }
             .distinctBy { "${it.resourceId.sourceId.value}:${it.resourceId.value}" }
@@ -320,23 +326,27 @@ internal object MeloXProviderLyricsLoader {
         onUpgrade: ((LyricsDocument) -> Unit)? = null,
         forDownload: Boolean = false,
     ): LyricsDocument {
+        val publishUpgrade: ((LyricsDocument) -> Unit)? = onUpgrade?.let { callback ->
+            { document -> if (generation.isCurrent(snapshot.generation)) callback(document) }
+        }
         if (!forDownload && !com.lladlam.melox.core.network.MeloXNetworkAvailability.isOnline(appContext)) {
             val local = withContext(Dispatchers.IO) { downloadedLyrics(appContext, snapshot.resourceId) }
             if (local != null) return scripted(local)
         }
         fun display(document: LyricsDocument) = if (forDownload) document else scripted(document)
         cached(cacheKey)?.let { hit ->
-            if (onUpgrade != null) {
-                scheduleCachedUpgrade(appContext, cacheKey, snapshot, hit, onUpgrade)
+            if (publishUpgrade != null) {
+                scheduleCachedUpgrade(appContext, cacheKey, snapshot, hit, publishUpgrade)
             }
             return display(hit)
         }
         val deferred = synchronized(lock) {
-            cache[cacheKey]?.let {
-                return display(it)
+            if (!generation.isCurrent(snapshot.generation)) {
+                throw java.io.IOException("歌词来源已刷新，请重试")
             }
+            cache[cacheKey]?.let { return display(it) }
             inFlight[cacheKey] ?: workerScope.async {
-                LyricTimelineProcessor.process(loadDocument(appContext, snapshot, onUpgrade).withoutPlaceholderLyrics()).also { document ->
+                LyricTimelineProcessor.process(loadDocument(appContext, snapshot, publishUpgrade).withoutPlaceholderLyrics()).also { document ->
                     if (document.lines.isNotEmpty() && snapshot.legacyScope ==
                         legacyLyricsCacheSuffix(appContext, snapshot.resourceId, snapshot.binding)) {
                         remember(cacheKey, document)
@@ -359,29 +369,32 @@ internal object MeloXProviderLyricsLoader {
             Log.w("MeloXLyricsAuto", "Lyrics load timed out for $cacheKey")
             throw java.io.IOException("歌词加载超时")
         }
-        if (document.lines.isEmpty() && onUpgrade != null &&
+        if (!generation.isCurrent(snapshot.generation)) {
+            throw java.io.IOException("歌词来源已刷新，请重试")
+        }
+        if (document.lines.isEmpty() && publishUpgrade != null &&
             MeloXSettingsPreferences.boolean(appContext, "lyrics_recognition_fallback", false)
         ) {
-            scheduleRecognitionFallback(appContext, cacheKey, snapshot, onUpgrade)
+            scheduleRecognitionFallback(appContext, cacheKey, snapshot, publishUpgrade)
         }
-        if (onUpgrade != null) {
+        if (publishUpgrade != null) {
             val trackKey = "${snapshot.resourceId.sourceId.value}:${snapshot.resourceId.value}"
             // A timeline generated on an earlier visit is reused with no model
             // work at all; generation only starts when nothing is stored.
             val stored = runCatching {
                 AutoSyncCoordinator.applyStored(appContext, document, trackKey)
             }.getOrNull()
-            val amllJob = scheduleWordTimingUpgrade(appContext, cacheKey, snapshot, stored ?: document, onUpgrade)
+            val amllJob = scheduleWordTimingUpgrade(appContext, cacheKey, snapshot, stored ?: document, publishUpgrade)
             if (stored != null) {
                 remember(cacheKey, stored)
             } else {
-                scheduleAutoSyncUpgrade(appContext, cacheKey, trackKey, document, amllJob, onUpgrade)
+                scheduleAutoSyncUpgrade(appContext, cacheKey, trackKey, document, amllJob, publishUpgrade)
             }
             val upgraded = scripted(stored ?: document)
             if (!forDownload) {
                 // 共享库走「异步升级」：provider 的结果先显示，云端命中后再原地替换，
                 // 任何一次查询失败/超时都不会拖慢首屏。
-                scheduleSharedUpgrade(appContext, cacheKey, snapshot, stored ?: document, onUpgrade)
+                scheduleSharedUpgrade(appContext, cacheKey, snapshot, stored ?: document, publishUpgrade)
                 uploadSharedLyrics(appContext, snapshot, upgraded)
             }
             return upgraded
@@ -396,6 +409,7 @@ internal object MeloXProviderLyricsLoader {
         if (document.lines.isEmpty()) return
         if (document.source == LyricSource.Shared) return
         workerScope.launch {
+            if (!generation.isCurrent(snapshot.generation)) return@launch
             runCatching {
                 MeloXSharedLyrics.upload(
                     context = appContext,
@@ -1709,8 +1723,9 @@ internal object MeloXProviderLyricsLoader {
         val binding: LyricBinding?,
         val preference: MeloXLyricPreference = requestedLyricPreference(),
         val legacyScope: String = "",
+        val generation: Long,
     ) {
-        fun cacheKey(): String = lyricCacheKey(
+        fun cacheKey(): String = LyricCacheGeneration.key(generation, lyricCacheKey(
             resourceId = resourceId,
             title = title,
             artist = artist,
@@ -1719,7 +1734,7 @@ internal object MeloXProviderLyricsLoader {
             bilibiliAlignment = bilibiliAlignment,
             binding = binding,
             preference = preference,
-        ) + legacyScope
+        ) + legacyScope)
     }
 
     private data class ResolvedLyrics(val document: LyricsDocument, val binding: LyricBinding?) {

@@ -56,6 +56,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -649,7 +651,8 @@ private fun MeloXAppleMusicLyricsPanel(
     val mediaId = state.mediaId
 
     val automaticLyricSelectionEnabled = MeloXSettingsRuntime.automaticLyricSelectionEnabled
-    var lyrics by remember(mediaId, automaticLyricSelectionEnabled) { mutableStateOf<LyricsDocument?>(null) }
+    val lyricGeneration by MeloXProviderLyricsLoader.cacheGeneration.collectAsState()
+    var lyrics by remember(mediaId, automaticLyricSelectionEnabled, lyricGeneration) { mutableStateOf<LyricsDocument?>(null) }
     var isLoading by remember(mediaId) { mutableStateOf(false) }
     var errorMessage by remember(mediaId) { mutableStateOf<String?>(null) }
     var shareInitialIndex by remember(mediaId) { mutableStateOf<Int?>(null) }
@@ -691,7 +694,7 @@ private fun MeloXAppleMusicLyricsPanel(
         if (!holdTrackAtStart) renderedPositionState.longValue = state.positionMs
     }
 
-    val lyricRequestKey = lyricUiRequestKey(state, automaticLyricSelectionEnabled)
+    val lyricRequestKey = lyricUiRequestKey(state, automaticLyricSelectionEnabled) + ":$lyricGeneration"
     val currentLyricRequestKey = rememberUpdatedState(lyricRequestKey)
     LaunchedEffect(lyricRequestKey) {
         if (mediaId.isNullOrBlank()) return@LaunchedEffect
@@ -719,6 +722,7 @@ private fun MeloXAppleMusicLyricsPanel(
             }
         }
             .onSuccess { loaded ->
+                if (MeloXProviderLyricsLoader.cacheGeneration.value != lyricGeneration) return@onSuccess
                 lyrics = loaded
                 // 诊断（2026-10-24 红尘客栈回归）：歌词时间轴跨度 vs 音频时长。选源选到带
                 // 片头垫层的剪辑（MV = 母带 + 1.9s 数字静音垫）时，同一份逐字歌词会整体
@@ -746,7 +750,7 @@ private fun MeloXAppleMusicLyricsPanel(
     }
 
     val document = lyrics
-    LaunchedEffect(mediaId, document) { MeloXProviderLyricsLoader.recordShownDocument(mediaId, document) }
+    SideEffect { if (active) MeloXProviderLyricsLoader.recordShownDocument(mediaId, document, lyricGeneration) }
     val pseudoTimingEnabled = MeloXSettingsRuntime.lyricPseudoTimingEnabled
     val qqBracketBackingEnabled = MeloXSettingsRuntime.qqBracketBackingVocals
     // Downloaded lyrics are re-parsed as LyricSource.Local and online QQ
@@ -955,9 +959,11 @@ private fun MeloXAppleMusicLyricsPanel(
     }
     var isTransitioning by remember(document) { mutableStateOf(false) }
     var previousFocusForDetection by remember(document) { mutableIntStateOf(-1) }
+    val playerLyricFont = rememberPlayerLyricFont()
     val rowHeightsPx = remember(
         document,
         MeloXSettingsRuntime.lyricFontScale,
+        playerLyricFont,
         fontScaleMultiplier,
         MeloXSettingsRuntime.lyricSpacingScale,
         MeloXSettingsRuntime.showLyricTranslation,
@@ -1078,12 +1084,12 @@ private fun MeloXAppleMusicLyricsPanel(
 
     // ★ 横屏系数只乘在这一处：下面所有字号 / 行高 / 注释尺寸都以这个局部变量为基准，
     //   所以一处即可整体等比缩小（竖屏 multiplier = 1f ⇒ 行为完全不变）。
-    val lyricFontScale = MeloXSettingsRuntime.lyricFontScale * fontScaleMultiplier
+    val lyricFontScale = MeloXSettingsRuntime.lyricFontScale * fontScaleMultiplier * playerLyricFont.scale
     val lyricSpacingScale = MeloXSettingsRuntime.lyricSpacingScale * lineSpacingScale
     val lineSpacingPx = with(density) { (UpstreamLyrics.LINE_SPACING_DP * lyricSpacingScale).dp.toPx() }
     val primaryHeightPx = with(density) { (UpstreamLyrics.LINE_HEIGHT_SP * lyricFontScale).sp.toPx() }
     val annotationFontPx = with(density) {
-        max(UpstreamLyrics.FONT_SIZE_SP * lyricFontScale * MeloXSettingsRuntime.lyricRomanizationFontScale, 13f).sp.toPx()
+        max(UpstreamLyrics.FONT_SIZE_SP * lyricFontScale * MeloXSettingsRuntime.lyricRomanizationFontScale, 13f * playerLyricFont.scale).sp.toPx()
     }
     val annotationSpacingPx = with(density) { UpstreamLyrics.ANNOTATION_SPACING_DP.dp.toPx() }
 
@@ -2087,7 +2093,10 @@ private fun MeloXUpstreamLyricLine(
             MeloXTimedAccompaniment(vocal, playbackTimeProvider, fontScale, reduceMotion, renderingQuality, quantizedBlur)
         }
 
-        val translationSize = max(UpstreamLyrics.FONT_SIZE_SP * fontScale * MeloXSettingsRuntime.lyricTranslationFontScale, 13f)
+        val translationSize = max(
+            UpstreamLyrics.FONT_SIZE_SP * fontScale * MeloXSettingsRuntime.lyricTranslationFontScale,
+            13f * rememberPlayerLyricFont().scale,
+        )
         if (showTranslation) {
             MeloXLyricTranslationText(line.translation.orEmpty(), lineTextAlign, translationSize, quantizedBlur, modifier = leadOpacity)
         } else if (reserveTranslation) {
@@ -2106,6 +2115,7 @@ private fun MeloXLyricTranslationText(
     spacing: Dp = UpstreamLyrics.ANNOTATION_SPACING_DP.dp,
     modifier: Modifier = Modifier,
 ) {
+    val lyricFont = rememberPlayerLyricFont()
     Text(
         text = text,
         modifier = modifier.fillMaxWidth()
@@ -2115,7 +2125,8 @@ private fun MeloXLyricTranslationText(
         textAlign = textAlign,
         fontSize = size.sp,
         lineHeight = size.sp * 1.2f,
-        fontWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight,
+        fontFamily = lyricFont.family,
+        fontWeight = lyricFont.weight(MeloXSettingsRuntime.lyricFontWeight.composeWeight),
         style = TextStyle(
             shadow = if (blurDp > .05f) {
                 Shadow(
@@ -2187,7 +2198,10 @@ private fun MeloXTimedAccompaniment(
             val translation = vocal.translation
             if (MeloXSettingsRuntime.showLyricTranslation && !translation.isNullOrBlank()) {
                 val textAlign = if (vocal.agent?.alignment == com.lladlam.melox.core.lyrics.LyricAgentAlignment.Flipped) TextAlign.End else TextAlign.Start
-                val size = max(UpstreamLyrics.FONT_SIZE_SP * fontScale * .68f * MeloXSettingsRuntime.lyricTranslationFontScale, 13f)
+                val size = max(
+                    UpstreamLyrics.FONT_SIZE_SP * fontScale * .68f * MeloXSettingsRuntime.lyricTranslationFontScale,
+                    13f * rememberPlayerLyricFont().scale,
+                )
                 MeloXLyricTranslationText(translation, textAlign, size, vocalBlur, spacing = 0.dp)
             }
         }
@@ -2208,16 +2222,11 @@ private fun MeloXRubyLyricText(
     showRuby: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val density = LocalDensity.current
-    val useSystemFont = MeloXSettingsRuntime.lyricSystemFontEnabled
-    val lyricWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight
-    val fontTypeface = remember(useSystemFont, lyricWeight, MeloXPingFangFont.revision) {
-        if (useSystemFont) Typeface.DEFAULT
-        else MeloXPingFangFont.typeface(context, lyricWeight) ?: Typeface.DEFAULT
-    }
+    val lyricFont = rememberPlayerLyricFont()
+    val lyricWeight = lyricFont.weight(MeloXSettingsRuntime.lyricFontWeight.composeWeight)
     val measureStyle = TextStyle(
-        fontFamily = if (useSystemFont) FontFamily.Default else MeloXPingFangFont.fontFamily(context) ?: FontFamily.Default,
+        fontFamily = lyricFont.family ?: FontFamily.Default,
         fontSize = (UpstreamLyrics.FONT_SIZE_SP * fontScale).sp,
         fontWeight = lyricWeight,
         textAlign = if (line.agent?.alignment == com.lladlam.melox.core.lyrics.LyricAgentAlignment.Flipped) {
@@ -2229,7 +2238,7 @@ private fun MeloXRubyLyricText(
     val textMeasurer = rememberTextMeasurer(cacheSize = 16)
     val romanSize = max(
         UpstreamLyrics.FONT_SIZE_SP * fontScale * MeloXSettingsRuntime.lyricRomanizationFontScale,
-        13f,
+        13f * lyricFont.scale,
     )
     BoxWithConstraints(modifier = modifier) {
         val widthPx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
@@ -2298,14 +2307,14 @@ private fun MeloXRomanizationRow(
     if (units.isEmpty() || text.isEmpty()) return
     val context = LocalContext.current
     val density = LocalDensity.current
-    val useSystemFont = MeloXSettingsRuntime.lyricSystemFontEnabled
-    val weight = MeloXSettingsRuntime.lyricFontWeight.composeWeight
-    val typeface = remember(useSystemFont, weight, MeloXPingFangFont.revision) {
-        if (useSystemFont) Typeface.DEFAULT
+    val lyricFont = rememberPlayerLyricFont()
+    val weight = lyricFont.weight(MeloXSettingsRuntime.lyricFontWeight.composeWeight)
+    val typeface = remember(lyricFont.family, weight, MeloXPingFangFont.revision) {
+        if (lyricFont.family == null) Typeface.DEFAULT
         else MeloXPingFangFont.typeface(context, weight) ?: Typeface.DEFAULT
     }
     val measureStyle = TextStyle(
-        fontFamily = if (useSystemFont) FontFamily.Default else MeloXPingFangFont.fontFamily(context) ?: FontFamily.Default,
+        fontFamily = lyricFont.family ?: FontFamily.Default,
         fontSize = (UpstreamLyrics.FONT_SIZE_SP * fontScale).sp,
         fontWeight = weight,
         textAlign = if (flipped) TextAlign.End else TextAlign.Start,
@@ -2313,7 +2322,7 @@ private fun MeloXRomanizationRow(
     val textMeasurer = rememberTextMeasurer(cacheSize = 16)
     val romanSize = max(
         UpstreamLyrics.FONT_SIZE_SP * fontScale * MeloXSettingsRuntime.lyricRomanizationFontScale,
-        13f,
+        13f * lyricFont.scale,
     )
     val spacingPx = with(density) { UpstreamLyrics.ANNOTATION_SPACING_DP.dp.toPx() }
     val romanHeightPx = with(density) { (romanSize * 1.2f).sp.toPx() }
@@ -2669,10 +2678,10 @@ private fun MeloXGlyphLyricText(
     val flipped = line.agent?.alignment == com.lladlam.melox.core.lyrics.LyricAgentAlignment.Flipped
     val context = LocalContext.current
     val density = LocalDensity.current
-    val lyricWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight
-    val useSystemFont = MeloXSettingsRuntime.lyricSystemFontEnabled
-    val fontTypeface = remember(useSystemFont, lyricWeight, MeloXPingFangFont.revision) {
-        if (useSystemFont) Typeface.DEFAULT
+    val lyricFont = rememberPlayerLyricFont()
+    val lyricWeight = lyricFont.weight(MeloXSettingsRuntime.lyricFontWeight.composeWeight)
+    val fontTypeface = remember(lyricFont.family, lyricWeight, MeloXPingFangFont.revision) {
+        if (lyricFont.family == null) Typeface.DEFAULT
         else MeloXPingFangFont.typeface(context, lyricWeight) ?: Typeface.DEFAULT
     }
     val textMeasurer = rememberTextMeasurer(cacheSize = 64)
@@ -2680,7 +2689,7 @@ private fun MeloXGlyphLyricText(
         val widthPx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
         val style = TextStyle(
             color = Color.White,
-            fontFamily = if (useSystemFont) FontFamily.Default else MeloXPingFangFont.fontFamily(context) ?: FontFamily.Default,
+            fontFamily = lyricFont.family ?: FontFamily.Default,
             fontSize = (UpstreamLyrics.FONT_SIZE_SP * fontScale).sp,
             lineHeight = (UpstreamLyrics.LINE_HEIGHT_SP * fontScale).sp,
             fontWeight = lyricWeight,

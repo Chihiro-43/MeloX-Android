@@ -16,5 +16,6 @@ object MeloXVersion {
     /** 同一条正式版线上的重发序号，1 起。 */
     val rev: Int get() = BuildConfig.BUILD_REV
 
+    val updateVersion: String get() = "$name-v$rev"
     val display: String get() = "$name v$rev"
 }

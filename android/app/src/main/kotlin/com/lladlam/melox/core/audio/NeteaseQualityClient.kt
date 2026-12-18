@@ -27,7 +27,56 @@ data class NeteasePlaybackSource(
 class NeteasePlaybackUnavailableException(
     message: String,
     cause: Throwable? = null,
+    /**
+     * 官方接口这一侧到底看到了什么（版权位 / 会员位 / 每档音质的返回码）。
+     *
+     * 不带这个字段时，上层只能把「会员、无版权、只有试听、没有 url」全部混成一句
+     * 「暂无可播放音源」，用户无法判断该去开会员还是换音源。见 [NeteasePlaybackDetail]。
+     */
+    val detail: NeteasePlaybackDetail? = null,
 ) : MeloXPlaybackUnavailableException(message, cause)
+
+/**
+ * `/api/v3/song/detail` 的 `privileges[0]` —— 网易云自己对「这首能不能播」的判断。
+ *
+ * 字段含义（按官方接口实际返回整理）：
+ *  · [st]      < 0 表示资源已不可用（无版权 / 下架），是最硬的「播不了」证据；
+ *  · [fee]     0 免费 / 1 需要会员 / 4 需要购买数字专辑 / 8 低音质免费；
+ *  · [payed]   是否已付费（购买专辑后为 true）；
+ *  · [pl]      可播放的最高码率，0 表示完全不可播；
+ *  · [maxbr]   该曲最高码率（不等于有权限）。
+ */
+data class NeteasePrivilege(
+    val st: Int? = null,
+    val fee: Int? = null,
+    val payed: Boolean? = null,
+    val pl: Int? = null,
+    val dl: Int? = null,
+    val maxbr: Int? = null,
+    val flag: Int? = null,
+)
+
+/** 某一档音质实际请求到的结果。 */
+data class NeteaseQualityAttempt(
+    val level: String,
+    val code: Int? = null,
+    val fee: Int? = null,
+    val payed: Boolean? = null,
+    val hasUrl: Boolean = false,
+    val preview: Boolean = false,
+    val bitrate: Int? = null,
+    val error: String? = null,
+)
+
+/** 官方链路的一次完整失败快照。 */
+data class NeteasePlaybackDetail(
+    val loggedIn: Boolean,
+    val privilege: NeteasePrivilege? = null,
+    val availability: SongAudioAvailability? = null,
+    val attempts: List<NeteaseQualityAttempt> = emptyList(),
+    /** 请求的音质档位（用户选择），用于解释「档位不存在」还是「档位没权限」。 */
+    val requestedQuality: String? = null,
+)
 
 /**
  * Android port of the quality-sensitive parts of MeloX NeteaseAPI.
@@ -40,21 +89,35 @@ class NeteaseQualityClient(
     private val cookieProvider: () -> String = { "" },
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
-    private val syntheticDeviceId: String = randomHex(26).uppercase()
+    // 设备身份由进程级单例提供（2026-11-30）：修复前每个实例各自随机、每次启动换新。
+    private val deviceId: String get() = com.lladlam.melox.core.network.NeteaseDeviceIdentity.deviceId
 
     suspend fun audioAvailability(songId: Long): SongAudioAvailability =
         withContext(Dispatchers.IO) { audioAvailabilityBlocking(songId) }
 
-    fun audioAvailabilityBlocking(songId: Long): SongAudioAvailability {
-        if (songId <= 0L) return SongAudioAvailability.Unknown
+    fun audioAvailabilityBlocking(songId: Long): SongAudioAvailability =
+        audioSnapshotBlocking(songId).availability
+
+    /**
+     * 一次 `/api/v3/song/detail` 同时拿到「有哪些音质」和「版权权限位」。
+     *
+     * 拆成两个请求会多一次往返，而这两个信息本来就在同一个响应里：`songs[0]` 带
+     * `l/m/h/sq/hr/je/sk/jm`，`privileges[0]` 带 `st/fee/payed/pl`。失败诊断两者都缺不了。
+     */
+    internal fun audioSnapshotBlocking(songId: Long): NeteaseAudioSnapshot {
+        if (songId <= 0L) return NeteaseAudioSnapshot(SongAudioAvailability.Unknown, null)
         return runCatching {
             val songs = JSONArray().put(JSONObject().put("id", songId))
             val response = eapi(
                 uri = "/api/v3/song/detail",
                 data = JSONObject().put("c", songs.toString()),
             )
-            parseAvailability(response, songId)
-        }.getOrDefault(SongAudioAvailability.Unknown)
+            val availability = parseAvailability(response, songId)
+            val privilege = response.optJSONArray("privileges")
+                ?.optJSONObject(0)
+                ?.let(::parsePrivilege)
+            NeteaseAudioSnapshot(availability, privilege)
+        }.getOrDefault(NeteaseAudioSnapshot(SongAudioAvailability.Unknown, null))
     }
 
     fun playbackSourceBlocking(
@@ -63,9 +126,14 @@ class NeteaseQualityClient(
     ): NeteasePlaybackSource {
         val currentCookie = cookieProvider()
         val loggedIn = NeteaseSessionStore.containsMusicU(currentCookie)
-        val availability = audioAvailabilityBlocking(songId)
-        var lastRequestError: Exception? = null
+        val snapshot = audioSnapshotBlocking(songId)
+        val availability = snapshot.availability
+        var lastError: Throwable? = null
+        var retryableError: Throwable? = null
         var serverReportedUnavailable = false
+        // 每档音质各自的结果。失败时它就是「为什么」的唯一证据：哪一档返回了什么码、
+        // 是不是只有试听、有没有 url。以前这些信息只留一个 lastError，全部丢失。
+        val attempts = mutableListOf<NeteaseQualityAttempt>()
         // Signed `compat` strategy: cap the request at 高品质 so lossless and
         // immersive endpoints can be abandoned remotely.
         val effectiveQuality = if (MeloXHotStrategies.neteaseCompatMode()) {
@@ -79,6 +147,8 @@ class NeteaseQualityClient(
         }
 
         for (candidate in candidates) {
+            var attempt = NeteaseQualityAttempt(level = candidate.apiLevel)
+            var responseReceived = false
             try {
                 val payload = JSONObject()
                     .put("ids", "[$songId]")
@@ -95,18 +165,53 @@ class NeteaseQualityClient(
                     cookieHeaderOverride = currentCookie.takeIf(String::isNotBlank),
                     clientOsOverride = "pc".takeIf { candidate == MusicQuality.Dolby },
                 )
-                val sources = response.optJSONArray("data") ?: throw IOException("网易云音频接口响应缺少 data")
+                responseReceived = true
+                val sources = response.optJSONArray("data")
+                if (sources == null) {
+                    val error = IOException("网易云音频接口响应缺少 data")
+                    retryableError = retryableError ?: error
+                    attempts += attempt.copy(error = error.message)
+                    continue
+                }
                 val source = (0 until sources.length())
                     .asSequence()
                     .mapNotNull(sources::optJSONObject)
                     .firstOrNull { it.optLong("id", -1L) == songId }
-                val sourceCode = source?.optInt("code", 200) ?: 200
-                if (sourceCode == 408 || sourceCode == 429 || sourceCode in 500..599) {
-                    throw IOException("网易云音频接口暂时不可用：$sourceCode")
-                }
-                val rawUrl = source?.optString("url")?.takeIf(::isUsableHttpUrl)
-                if (source == null || rawUrl == null || isPreviewSource(source)) {
+                if (source == null) {
                     serverReportedUnavailable = true
+                    val error = IOException("no source for ${candidate.apiLevel}")
+                    lastError = error
+                    attempts += attempt.copy(error = error.message)
+                    continue
+                }
+                attempt = attempt.copy(
+                    code = source.optIntOrNull("code"),
+                    fee = source.optIntOrNull("fee"),
+                    payed = source.optBooleanLoose("payed"),
+                    hasUrl = isUsableHttpUrl(source.optString("url")),
+                    preview = isPreviewSource(source),
+                    bitrate = source.optInt("br").takeIf { it > 0 },
+                )
+                val sourceCode = attempt.code
+                if (sourceCode == 408 || sourceCode == 429 || sourceCode != null && sourceCode in 500..599) {
+                    val error = IOException("网易云音频接口暂时不可用：$sourceCode")
+                    retryableError = retryableError ?: error
+                    attempts += attempt.copy(error = error.message)
+                    continue
+                }
+                if (attempt.preview) {
+                    serverReportedUnavailable = true
+                    val error = IOException("网易云返回试听音源 ${candidate.apiLevel}")
+                    lastError = error
+                    attempts += attempt.copy(error = error.message)
+                    continue
+                }
+                val rawUrl = source.optString("url").takeIf(::isUsableHttpUrl)
+                if (rawUrl == null) {
+                    serverReportedUnavailable = true
+                    val error = IOException("no URL for ${candidate.apiLevel}")
+                    lastError = error
+                    attempts += attempt.copy(error = error.message)
                     continue
                 }
 
@@ -129,18 +234,28 @@ class NeteaseQualityClient(
                     format = source.optString("type").takeIf(String::isNotBlank),
                     quality = actual,
                 )
-            } catch (error: IOException) {
-                lastRequestError = error
-            } catch (error: org.json.JSONException) {
-                lastRequestError = error
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (!responseReceived) retryableError = retryableError ?: error
+                attempts += attempt.copy(error = error.message?.take(MAX_DETAIL_CHARS))
+                lastError = error
             }
         }
 
         terminalPlaybackFailure(
             loggedIn = loggedIn,
             serverReportedUnavailable = serverReportedUnavailable,
+            retryableError = retryableError,
             requestedQuality = requestedQuality,
-            lastError = lastRequestError,
+            lastError = lastError,
+            detail = NeteasePlaybackDetail(
+                loggedIn = loggedIn,
+                privilege = snapshot.privilege,
+                availability = availability,
+                attempts = attempts,
+                requestedQuality = requestedQuality.apiLevel,
+            ),
         )?.let { throw it }
 
         MusicQualityRuntime.recordActual(
@@ -167,17 +282,30 @@ class NeteaseQualityClient(
             serverReportedUnavailable: Boolean,
             requestedQuality: MusicQuality,
             lastError: Throwable?,
+            detail: NeteasePlaybackDetail? = null,
+            retryableError: Throwable? = null,
         ): IOException? = when {
-            // An inconclusive candidate may have worked if its request had completed.
-            // Do not enter the no-source cooldown or skip based on a partial result.
-            serverReportedUnavailable && lastError != null -> IOException("网易云音质协商未完成，可重试", lastError)
+            // 后续档位无源不能覆盖前面需要重试的错误。
+            retryableError != null -> IOException(
+                "网易云音质协商未完成，可重试：${retryableError.message?.take(MAX_DETAIL_CHARS) ?: "网络异常"}",
+                retryableError,
+            )
             serverReportedUnavailable -> NeteasePlaybackUnavailableException(
                 "网易云未返回可播放的 ${requestedQuality.title} 音源，且 MeloX 降级链路也没有可用资源",
                 lastError,
+                detail,
             )
-            loggedIn -> IOException("网易云音频接口请求失败", lastError)
+            // 接口层失败（HTTP 403 / 超时 / 空响应）：仍然保持「可重试」语义，不改成
+            // 不可播放异常 —— 否则整队会被跳过。但把真实原因写进 message，用户至少能看到
+            // 是网络问题而不是「没有音源」。
+            loggedIn -> IOException(
+                "网易云音频接口请求失败：${lastError?.message?.take(MAX_DETAIL_CHARS) ?: "未知原因"}",
+                lastError,
+            )
             else -> null
         }
+
+        private const val MAX_DETAIL_CHARS = 160
 
         fun resolvedQuality(source: JSONObject, candidate: MusicQuality): MusicQuality? {
             MusicQuality.fromApiLevel(source.optString("level"))?.let { return it }
@@ -295,6 +423,16 @@ class NeteaseQualityClient(
             .getOrElse { throw IOException("无法取得下载音源", lastError ?: it) }
     }
 
+    private fun parsePrivilege(privilege: JSONObject): NeteasePrivilege = NeteasePrivilege(
+        st = privilege.optIntOrNull("st"),
+        fee = privilege.optIntOrNull("fee"),
+        payed = privilege.optBooleanLoose("payed"),
+        pl = privilege.optIntOrNull("pl"),
+        dl = privilege.optIntOrNull("dl"),
+        maxbr = privilege.optIntOrNull("maxbr"),
+        flag = privilege.optIntOrNull("flag"),
+    )
+
     private fun eapi(
         uri: String,
         data: JSONObject,
@@ -312,11 +450,11 @@ class NeteaseQualityClient(
             authenticatedEapiHeader(cookies, timestampMillis)
         } else {
             JSONObject()
-                .put("os", "ios")
-                .put("appver", "9.0.90")
-                .put("osver", "18.0")
-                .put("buildver", (timestampMillis / 1_000L).toString())
-                .put("channel", "distribution")
+                .put("os", com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS)
+                .put("appver", com.lladlam.melox.core.network.NeteaseDeviceIdentity.APP_VERSION)
+                .put("osver", com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS_VERSION)
+                .put("buildver", com.lladlam.melox.core.network.NeteaseDeviceIdentity.BUILD_VERSION)
+                .put("channel", com.lladlam.melox.core.network.NeteaseDeviceIdentity.CHANNEL)
                 .put("requestId", "${timestampMillis}_0000")
                 .put("__csrf", "")
         }
@@ -337,14 +475,7 @@ class NeteaseQualityClient(
         val path = uri.replace("/api/", "/eapi/")
         val requestBuilder = Request.Builder()
             .url("https://interface.music.163.com$path")
-            .header(
-                "User-Agent",
-                if (useAuthenticatedSession) {
-                    "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)"
-                } else {
-                    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
-                },
-            )
+            .header("User-Agent", com.lladlam.melox.core.network.NeteaseDeviceIdentity.USER_AGENT)
             .header("Accept", "*/*")
 
         if (useAuthenticatedSession || clientOsOverride != null) {
@@ -378,14 +509,14 @@ class NeteaseQualityClient(
         timestampMillis: Long,
     ): JSONObject {
         val header = JSONObject()
-            .put("osver", cookies["osver"] ?: "16.2")
-            .put("deviceId", cookies["deviceId"] ?: syntheticDeviceId)
-            .put("os", cookies["os"] ?: "iPhone OS")
-            .put("appver", cookies["appver"] ?: "9.0.90")
-            .put("versioncode", cookies["versioncode"] ?: "140")
+            .put("osver", cookies["osver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS_VERSION)
+            .put("deviceId", cookies["deviceId"] ?: deviceId)
+            .put("os", cookies["os"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS)
+            .put("appver", cookies["appver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.APP_VERSION)
+            .put("versioncode", cookies["versioncode"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.VERSION_CODE)
             .put("mobilename", cookies["mobilename"] ?: "")
-            .put("buildver", cookies["buildver"] ?: (timestampMillis / 1_000L).toString())
-            .put("resolution", cookies["resolution"] ?: "1170x2532")
+            .put("buildver", cookies["buildver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.BUILD_VERSION)
+            .put("resolution", cookies["resolution"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.RESOLUTION)
             .put("__csrf", cookies["__csrf"] ?: "")
             .put("channel", cookies["channel"] ?: "distribution")
             .put("requestId", "${timestampMillis}_${randomDigits(4)}")
@@ -424,12 +555,6 @@ class NeteaseQualityClient(
             .replace("%29", ")")
             .replace("%7E", "~")
 
-    private fun randomHex(byteCount: Int): String {
-        val bytes = ByteArray(byteCount)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
-
     private fun randomDigits(length: Int): String = buildString(length) {
         repeat(length) { append(('0'.code + SecureRandom().nextInt(10)).toChar()) }
     }
@@ -447,4 +572,25 @@ class NeteaseQualityClient(
 
     private fun ByteArray.toHexUppercase(): String =
         joinToString("") { "%02X".format(it) }
+}
+
+/** `/api/v3/song/detail` 一次请求里与「能不能播」有关的全部字段。 */
+data class NeteaseAudioSnapshot(
+    val availability: SongAudioAvailability,
+    val privilege: NeteasePrivilege?,
+)
+
+/** `optInt` 无法区分「字段缺失」和「值为 0」，而诊断恰恰需要这个区别。 */
+private fun JSONObject.optIntOrNull(key: String): Int? =
+    if (!has(key) || isNull(key)) null else optInt(key)
+
+/** 网易云的布尔字段在 player/url 与 song/detail 里有时是 bool、有时是 0/1、有时是字符串。 */
+private fun JSONObject.optBooleanLoose(key: String): Boolean? {
+    if (!has(key) || isNull(key)) return null
+    return when (val value = opt(key)) {
+        is Boolean -> value
+        is Number -> value.toInt() != 0
+        is String -> value.equals("true", ignoreCase = true) || value == "1"
+        else -> null
+    }
 }

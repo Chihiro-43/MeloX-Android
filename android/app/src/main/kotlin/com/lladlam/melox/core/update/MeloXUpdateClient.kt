@@ -36,10 +36,10 @@ data class MeloXRelease(
     val publishedAt: String,
     /** Release tag explicitly marks a security fix (`*-security`). */
     val securityCritical: Boolean = false,
-    /** Declared APK digest; only the mirror manifest provides it today. */
+    /** Declared digest when the release source provides one. */
     val apkSha256: String? = null,
     val apkBytes: Long = 0L,
-    /** Per-ABI entries from the mirror manifest (empty for GitHub API releases). */
+    /** Downloadable APK entries reported by the selected release source. */
     val assets: List<MeloXReleaseAsset> = emptyList(),
 )
 
@@ -189,6 +189,7 @@ class MeloXUpdateClient(
             null
         }
 
+    /** Small manifest fetch; only the CDN uses the compressed-cache-isolated variant. */
     private fun fetchMirrorManifest(url: String, revalidate: Boolean): MeloXRelease {
         val isCdn = url == CdnManifestUrl
         val request = Request.Builder()
@@ -218,7 +219,7 @@ class MeloXUpdateClient(
         }
     }
 
-    internal fun parseManifest(body: String, supportedAbis: List<String> = deviceAbis()): MeloXRelease {
+    internal fun parseManifest(body: String, supportedAbis: List<String> = Build.SUPPORTED_ABIS.orEmpty().toList()): MeloXRelease {
         val value = JSONObject(body)
         val version = value.getString("version").trim()
         val pageUrl = value.getString("pageUrl").trim()
@@ -237,7 +238,7 @@ class MeloXUpdateClient(
                 if (name.isBlank() || !trusted(url)) continue
                 add(
                     MeloXReleaseAsset(
-                        abi = item.optString("abi").trim().ifBlank { abiOf(name) },
+                        abi = item.optString("abi").trim().ifBlank { apkAbi(name) },
                         name = name,
                         url = url,
                         sha256 = item.optString("sha256").trim(),
@@ -250,46 +251,34 @@ class MeloXUpdateClient(
         val preferred = selectApk(assets, supportedAbis)
         val declaredUrl = value.optString("apkUrl").trim().takeIf(String::isNotBlank)
         require(declaredUrl == null || trusted(declaredUrl)) { "更新下载地址不受信任" }
-        val declaredName = value.optString("apkName").trim().takeIf(String::isNotBlank)
-        val legacyUrl = declaredUrl?.takeIf { assets.isEmpty() && supportsApk(abiOf(it.substringAfterLast('/')), supportedAbis) }
-        val apkUrl = preferred?.url ?: legacyUrl
-        val matchesPrimary = apkUrl != null && apkUrl == declaredUrl
+        // Only use the legacy top-level APK when the manifest has no asset list.
+        // Otherwise a default arm64 URL can bypass an explicit ABI mismatch.
+        val legacy = declaredUrl?.takeIf { assets.isEmpty() }?.let { url ->
+            val name = value.optString("apkName").trim().ifBlank { url.substringAfterLast('/') }
+            selectApk(
+                listOf(MeloXReleaseAsset(apkAbi(name), name, url, value.optString("apkSha256").trim(),
+                    value.optLong("apkBytes", 0L))),
+                supportedAbis,
+            )
+        }
+        val selected = preferred ?: legacy
 
         return MeloXRelease(
             version = version,
             name = value.optString("name").ifBlank { version },
             notes = value.optString("notes"),
             pageUrl = pageUrl,
-            apkUrl = apkUrl,
-            apkName = preferred?.name ?: declaredName?.takeIf { matchesPrimary },
+            apkUrl = selected?.url,
+            apkName = selected?.name,
             publishedAt = value.optString("publishedAt"),
             securityCritical = value.optBoolean("securityCritical", false) || isSecurityTag(version),
-            apkSha256 = preferred?.sha256?.takeIf { it.isNotBlank() }
-                ?: value.optString("apkSha256").trim().takeIf { matchesPrimary && it.isNotBlank() },
-            apkBytes = preferred?.bytes?.takeIf { it > 0L } ?: if (matchesPrimary) value.optLong("apkBytes", 0L) else 0L,
+            apkSha256 = selected?.sha256?.takeIf(String::isNotBlank),
+            apkBytes = selected?.bytes ?: 0L,
             assets = assets,
         )
     }
 
-    private fun deviceAbis(): List<String> = Build.SUPPORTED_ABIS.orEmpty().toList()
-
-    private fun abiOf(name: String): String = KnownApkAbis.firstOrNull { name.contains(it, ignoreCase = true) }
-        ?: "universal"
-
-    private fun supportsApk(abi: String, supportedAbis: List<String>): Boolean =
-        supportedAbis.isEmpty() || abi == "universal" || supportedAbis.any {
-            (if (it == "armeabi") "armeabi-v7a" else it) == abi
-        }
-
-    private fun selectApk(assets: List<MeloXReleaseAsset>, supportedAbis: List<String>): MeloXReleaseAsset? {
-        for (abi in supportedAbis) {
-            val normalized = if (abi == "armeabi") "armeabi-v7a" else abi
-            assets.firstOrNull { it.abi == normalized }?.let { return it }
-        }
-        return assets.firstOrNull { it.abi == "universal" } ?: assets.firstOrNull().takeIf { supportedAbis.isEmpty() }
-    }
-
-    internal fun parseReleases(body: String, supportedAbis: List<String> = deviceAbis()): MeloXRelease? {
+    internal fun parseReleases(body: String, supportedAbis: List<String> = Build.SUPPORTED_ABIS.orEmpty().toList()): MeloXRelease? {
         val releases = JSONArray(body)
         return (0 until releases.length())
             .asSequence()
@@ -301,24 +290,32 @@ class MeloXUpdateClient(
                 val pageUrl = value.optString("html_url").trim()
                 if (!pageUrl.startsWith(ReleasePagePrefix)) return@mapNotNull null
                 val assets = value.optJSONArray("assets")?.let { array ->
-                    (0 until array.length()).mapNotNull asset@{ index ->
-                        val item = array.optJSONObject(index) ?: return@asset null
-                        val name = item.optString("name").trim()
-                        val url = item.optString("browser_download_url").trim()
+                    (0 until array.length()).mapNotNull assetLoop@ { index ->
+                        val asset = array.optJSONObject(index) ?: return@assetLoop null
+                        val name = asset.optString("name").trim()
+                        val url = asset.optString("browser_download_url").trim()
                         if (!name.endsWith(".apk", ignoreCase = true) || !url.startsWith(ReleaseDownloadPrefix)) {
-                            null
-                        } else MeloXReleaseAsset(abiOf(name), name, url, "", item.optLong("size", 0L))
+                            return@assetLoop null
+                        }
+                        MeloXReleaseAsset(
+                            abi = apkAbi(name),
+                            name = name,
+                            url = url,
+                            sha256 = asset.optString("digest").removePrefix("sha256:"),
+                            bytes = asset.optLong("size", 0L),
+                        )
                     }
                 }.orEmpty()
-                val asset = selectApk(assets, supportedAbis)
+                val selected = selectApk(assets, supportedAbis)
                 parts to MeloXRelease(
                     version = tag,
                     name = value.optString("name").ifBlank { tag },
                     notes = value.optString("body"),
                     pageUrl = pageUrl,
-                    apkUrl = asset?.url,
-                    apkName = asset?.name,
-                    apkBytes = asset?.bytes ?: 0L,
+                    apkUrl = selected?.url,
+                    apkName = selected?.name,
+                    apkSha256 = selected?.sha256?.takeIf(String::isNotBlank),
+                    apkBytes = selected?.bytes ?: 0L,
                     assets = assets,
                     publishedAt = value.optString("published_at"),
                     securityCritical = isSecurityTag(tag),
@@ -349,9 +346,30 @@ class MeloXUpdateClient(
         return revisionOf(latest) > currentRevision
     }
 
-    /** An unsuffixed release (including the legacy -security tag) is revision 1. */
+    /** An unsuffixed release and historical suffixes such as -security are revision 1. */
     private fun revisionOf(version: String): Int =
         RevisionSuffix.find(version.trim())?.groupValues?.get(1)?.toIntOrNull() ?: 1
+
+    private fun apkAbi(name: String): String {
+        val normalized = name.lowercase()
+        return when {
+            "arm64-v8a" in normalized -> "arm64-v8a"
+            "armeabi-v7a" in normalized -> "armeabi-v7a"
+            "x86_64" in normalized -> "x86_64"
+            Regex("(?:^|[^a-z0-9])x86(?:[^a-z0-9]|$)").containsMatchIn(normalized) -> "x86"
+            else -> ""
+        }
+    }
+
+    private fun selectApk(assets: List<MeloXReleaseAsset>, supportedAbis: List<String>): MeloXReleaseAsset? {
+        fun abi(asset: MeloXReleaseAsset) = asset.abi.trim().lowercase().ifBlank { apkAbi(asset.name) }
+        supportedAbis.forEach { deviceAbi ->
+            assets.firstOrNull { abi(it) == deviceAbi }?.let { return it }
+        }
+        // Old releases use an unqualified APK filename; keep it as a fallback,
+        // but never substitute an explicitly incompatible split.
+        return assets.firstOrNull { abi(it) in setOf("", "all", "universal") }
+    }
 
     /**
      * Latest commit on the default branch, for development-build update checks.
@@ -411,7 +429,6 @@ class MeloXUpdateClient(
         const val ReleasePagePrefix = "https://github.com/MeloX-Third/MeloX-Android/releases/"
         const val ReleaseDownloadPrefix = "https://github.com/MeloX-Third/MeloX-Android/releases/download/"
         /** 允许的 APK 下载前缀：GitHub 本体 + 自家 R2 镜像（mdl / cdn）。 */
-        val KnownApkAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         val ApkUrlPrefixes = listOf(
             ReleaseDownloadPrefix,
             "https://mdl.lladlam.top/app/",

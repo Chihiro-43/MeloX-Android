@@ -111,7 +111,8 @@ class NeteaseUniversalSearchClient(
     private val cookieProvider: () -> String,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
-    private val syntheticDeviceId = randomHex(26).uppercase()
+    // 设备身份由进程级单例提供（2026-11-30）：修复前每个实例各自随机、每次启动换新。
+    private val deviceId: String get() = NeteaseDeviceIdentity.deviceId
     private val weapi by lazy { NeteaseAuthenticatedWeapi(cookieProvider, httpClient) }
     private val cloudUploadClient by lazy {
         httpClient.newBuilder()
@@ -654,8 +655,9 @@ class NeteaseUniversalSearchClient(
         val cookies = NeteaseSessionStore.parseCookie(cookieHeader)
         val authenticated = NeteaseSessionStore.containsMusicU(cookieHeader)
         val header = if (authenticated) authenticatedHeader(cookies, now) else JSONObject()
-            .put("os", "ios").put("appver", "9.0.90").put("osver", "18.0")
-            .put("buildver", (now / 1000L).toString()).put("channel", "distribution")
+            .put("os", NeteaseDeviceIdentity.OS).put("appver", NeteaseDeviceIdentity.APP_VERSION)
+            .put("osver", NeteaseDeviceIdentity.OS_VERSION)
+            .put("buildver", NeteaseDeviceIdentity.BUILD_VERSION).put("channel", NeteaseDeviceIdentity.CHANNEL)
             .put("requestId", "${now}_0000").put("__csrf", "")
         val requestData = JSONObject(data.toString()).put("header", header).put("e_r", false)
         val json = requestData.toString()
@@ -665,7 +667,7 @@ class NeteaseUniversalSearchClient(
         val builder = Request.Builder()
             .url("https://interface.music.163.com${uri.replace("/api/", "/eapi/")}")
             .header("Accept", "*/*")
-            .header("User-Agent", if (authenticated) "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)" else "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148")
+            .header("User-Agent", NeteaseDeviceIdentity.USER_AGENT)
         if (authenticated) builder.header("Cookie", encodedCookie(header))
         val request = builder.post(FormBody.Builder().add("params", params).build()).build()
         httpClient.newCall(request).execute().use { response ->
@@ -680,16 +682,16 @@ class NeteaseUniversalSearchClient(
     }
 
     private fun authenticatedHeader(cookies: Map<String, String>, now: Long) = JSONObject()
-        .put("osver", cookies["osver"] ?: "16.2")
-        .put("deviceId", cookies["deviceId"] ?: syntheticDeviceId)
-        .put("os", cookies["os"] ?: "iPhone OS")
-        .put("appver", cookies["appver"] ?: "9.0.90")
-        .put("versioncode", cookies["versioncode"] ?: "140")
+        .put("osver", cookies["osver"] ?: NeteaseDeviceIdentity.OS_VERSION)
+        .put("deviceId", cookies["deviceId"] ?: deviceId)
+        .put("os", cookies["os"] ?: NeteaseDeviceIdentity.OS)
+        .put("appver", cookies["appver"] ?: NeteaseDeviceIdentity.APP_VERSION)
+        .put("versioncode", cookies["versioncode"] ?: NeteaseDeviceIdentity.VERSION_CODE)
         .put("mobilename", cookies["mobilename"] ?: "")
-        .put("buildver", cookies["buildver"] ?: (now / 1000L).toString())
-        .put("resolution", cookies["resolution"] ?: "1170x2532")
+        .put("buildver", cookies["buildver"] ?: NeteaseDeviceIdentity.BUILD_VERSION)
+        .put("resolution", cookies["resolution"] ?: NeteaseDeviceIdentity.RESOLUTION)
         .put("__csrf", cookies["__csrf"] ?: "")
-        .put("channel", cookies["channel"] ?: "distribution")
+        .put("channel", cookies["channel"] ?: NeteaseDeviceIdentity.CHANNEL)
         .put("requestId", "${now}_${randomDigits(4)}")
         .apply { cookies["MUSIC_U"]?.takeIf(String::isNotBlank)?.let { put("MUSIC_U", it) } }
 
@@ -706,7 +708,6 @@ class NeteaseUniversalSearchClient(
             .take(maxLength)
             .ifBlank { fallback }
     private fun secure(url: String?): String? = url?.let { if (it.startsWith("http://", true)) "https://${it.substringAfter("://")}" else it }
-    private fun randomHex(n: Int): String { val b = ByteArray(n); SecureRandom().nextBytes(b); return b.joinToString("") { "%02x".format(it) } }
     private fun randomDigits(n: Int) = buildString(n) { repeat(n) { append(('0'.code + SecureRandom().nextInt(10)).toChar()) } }
     private fun md5Hex(v: String) = MessageDigest.getInstance("MD5").digest(v.toByteArray()).joinToString("") { "%02x".format(it) }
     private fun aes(data: ByteArray, key: ByteArray): ByteArray = Cipher.getInstance("AES/ECB/PKCS5Padding").run { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES")); doFinal(data) }

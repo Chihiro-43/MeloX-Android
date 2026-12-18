@@ -92,7 +92,7 @@ class UnifiedMusicServiceTest {
         assertEquals(MusicSource.QQMusic, result.tracks.single().id.source)
         assertEquals(1, result.failures.size)
         assertEquals(MusicSource.Kugou, result.failures.single().source)
-        assertTrue(result.failures.single().message.contains("simulated failure"))
+        assertEquals("搜索失败", result.failures.single().message)
     }
 
     @Test fun aggregationUsesExplicitIdentitiesAndRejectsForeignResults() = runBlocking {

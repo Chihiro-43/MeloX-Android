@@ -2,6 +2,7 @@ package com.lladlam.melox.core.library
 
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.model.SearchSong
+import com.lladlam.melox.core.network.NeteaseRequestException
 import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -20,6 +21,7 @@ import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -51,11 +53,8 @@ internal fun isTruncatedSongDetailResponse(
  * 再补上 `song/like/get` 独有的 id（歌单 trackIds 被服务端截断时兜底）。
  * 两侧都按首次出现去重。
  */
-internal fun mergeLikedSongIds(likeIds: List<Long>, playlistIds: List<Long>): List<Long> {
-    if (playlistIds.isEmpty()) return likeIds
-    val known = playlistIds.toHashSet()
-    return playlistIds + likeIds.filterNot { it in known }
-}
+internal fun mergeLikedSongIds(likeIds: List<Long>, playlistIds: List<Long>): List<Long> =
+    (playlistIds + likeIds).distinct()
 
 /**
  * 收藏列表是否需要回读「我喜欢的音乐」歌单本体。
@@ -91,10 +90,14 @@ class NeteaseLibraryClient(
     private val cookieProvider: () -> String,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
-    private val syntheticDeviceId: String = randomHex(26).uppercase()
+    // 设备身份由进程级单例提供（2026-11-30）：修复前每个实例各自随机、每次启动换新。
+    private val deviceId: String get() = com.lladlam.melox.core.network.NeteaseDeviceIdentity.deviceId
     private val authenticatedWeapi = com.lladlam.melox.core.network.NeteaseAuthenticatedWeapi(cookieProvider, httpClient)
 
-    suspend fun snapshot(userId: Long): NeteaseLibrarySnapshot = withContext(Dispatchers.IO) {
+    suspend fun snapshot(
+        userId: Long,
+        cachedRecentSongs: List<SearchSong> = emptyList(),
+    ): NeteaseLibrarySnapshot = withContext(Dispatchers.IO) {
         ensureLoggedIn()
         val allPlaylists = userPlaylistsBlocking(userId)
         // 「我喜欢的音乐」是 specialType == 5 的系统歌单。靠列表顺序取 firstOrNull() 是
@@ -132,7 +135,14 @@ class NeteaseLibraryClient(
             throw IOException("liked song details unavailable")
         }
         val liked = likedIds.mapNotNull(likedById::get)
-        val recent = recentSongsBlocking(100)
+        // History is optional. Keep the previous list only on failure, never on a valid empty response.
+        val recent = try {
+            recentSongsBlocking(100)
+        } catch (_: IOException) {
+            cachedRecentSongs
+        } catch (_: JSONException) {
+            cachedRecentSongs
+        }
         NeteaseLibrarySnapshot(playlists = playlists, likedSongs = liked, recentSongs = recent, likedPlaylistId = likedPlaylistId)
     }
 
@@ -479,17 +489,21 @@ class NeteaseLibraryClient(
         return ids.toList()
     }
 
-    fun recentSongsBlocking(limit: Int = 100): List<SearchSong> {
-        ensureLoggedIn()
-        val path = "/api/play-record/song/list"
-        val data = JSONObject().put("limit", limit)
-        val response = try {
+    // Some accounts receive HTTP 200 with a 404 payload from the web route.
+    // Only retry these read-only requests, and never retry an authentication error.
+    private fun authenticatedLibraryRead(path: String, data: JSONObject): JSONObject =
+        try {
             authenticatedWeapi.post(path, data)
         } catch (error: IOException) {
-            if (!error.message.orEmpty().contains("空响应")) throw error
+            if ((error as? NeteaseRequestException)?.code != 404 && !error.message.orEmpty().contains("空响应")) throw error
             eapi(path, data, true)
         }
-        val list = response.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
+
+    fun recentSongsBlocking(limit: Int = 100): List<SearchSong> {
+        ensureLoggedIn()
+        val response = authenticatedLibraryRead("/api/play-record/song/list", JSONObject().put("limit", limit))
+        val list = response.optJSONObject("data")?.optJSONArray("list")
+            ?: throw IOException("网易云没有返回最近播放列表")
         return buildList {
             for (index in 0 until list.length()) {
                 val songObject = list.optJSONObject(index)?.optJSONObject("data") ?: continue
@@ -599,12 +613,7 @@ class NeteaseLibraryClient(
         val path = "/api/v3/song/detail"
         val data = JSONObject().put("c", descriptors.toString())
         val authenticated = NeteaseSessionStore.containsMusicU(cookieProvider())
-        val response = if (authenticated) try {
-            authenticatedWeapi.post(path, data)
-        } catch (error: IOException) {
-            if (!error.message.orEmpty().contains("空响应")) throw error
-            eapi(path, data, true)
-        } else eapi(path, data, false)
+        val response = if (authenticated) authenticatedLibraryRead(path, data) else eapi(path, data, false)
         val songs = response.optJSONArray("songs") ?: JSONArray()
         // 服务端截断不返回错误码；响应填满上限却少于请求数时必须拆批，
         // 否则歌单、收藏和一起听会永久缺歌。单 id 不再拆分，已删除歌曲可正常结束。
@@ -711,9 +720,9 @@ class NeteaseLibraryClient(
             authenticatedEapiHeader(cookies, timestampMillis)
         } else {
             JSONObject()
-                .put("os", "ios")
-                .put("appver", "9.0.90")
-                .put("osver", "18.0")
+                .put("os", com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS)
+                .put("appver", com.lladlam.melox.core.network.NeteaseDeviceIdentity.APP_VERSION)
+                .put("osver", com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS_VERSION)
                 .put("requestId", "${timestampMillis}_0000")
         }
         val requestData = JSONObject(data.toString())
@@ -729,14 +738,7 @@ class NeteaseLibraryClient(
 
         val requestBuilder = Request.Builder()
             .url("https://interface.music.163.com${uri.replace("/api/", "/eapi/")}")
-            .header(
-                "User-Agent",
-                if (authenticated) {
-                    "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)"
-                } else {
-                    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
-                },
-            )
+            .header("User-Agent", com.lladlam.melox.core.network.NeteaseDeviceIdentity.USER_AGENT)
             .header("Accept", "*/*")
         if (authenticated) {
             requestBuilder.header("Cookie", encodedCookieHeader(header))
@@ -768,14 +770,14 @@ class NeteaseLibraryClient(
         timestampMillis: Long,
     ): JSONObject {
         val header = JSONObject()
-            .put("osver", cookies["osver"] ?: "16.2")
-            .put("deviceId", cookies["deviceId"] ?: syntheticDeviceId)
-            .put("os", cookies["os"] ?: "iPhone OS")
-            .put("appver", cookies["appver"] ?: "9.0.90")
-            .put("versioncode", cookies["versioncode"] ?: "140")
+            .put("osver", cookies["osver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS_VERSION)
+            .put("deviceId", cookies["deviceId"] ?: deviceId)
+            .put("os", cookies["os"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.OS)
+            .put("appver", cookies["appver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.APP_VERSION)
+            .put("versioncode", cookies["versioncode"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.VERSION_CODE)
             .put("mobilename", cookies["mobilename"] ?: "")
-            .put("buildver", cookies["buildver"] ?: (timestampMillis / 1_000L).toString())
-            .put("resolution", cookies["resolution"] ?: "1170x2532")
+            .put("buildver", cookies["buildver"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.BUILD_VERSION)
+            .put("resolution", cookies["resolution"] ?: com.lladlam.melox.core.network.NeteaseDeviceIdentity.RESOLUTION)
             .put("__csrf", cookies["__csrf"] ?: "")
             .put("channel", cookies["channel"] ?: "distribution")
             .put("requestId", "${timestampMillis}_${randomDigits(4)}")
@@ -804,12 +806,6 @@ class NeteaseLibraryClient(
             .replace("%28", "(")
             .replace("%29", ")")
             .replace("%7E", "~")
-
-    private fun randomHex(byteCount: Int): String {
-        val bytes = ByteArray(byteCount)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
 
     private fun randomDigits(length: Int): String = buildString(length) {
         repeat(length) { append(('0'.code + SecureRandom().nextInt(10)).toChar()) }

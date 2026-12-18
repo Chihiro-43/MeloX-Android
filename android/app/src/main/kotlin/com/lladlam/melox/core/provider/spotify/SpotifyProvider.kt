@@ -15,6 +15,8 @@ import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
+import com.lladlam.melox.core.music.provider.AccountProfileCapability
+import com.lladlam.melox.core.music.provider.ProviderAccountProfile
 import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.CatalogSearchCapability
@@ -26,6 +28,7 @@ import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.PlaylistCapability
+import com.lladlam.melox.core.music.provider.PlaylistSubscribeCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
@@ -47,9 +50,9 @@ class SpotifyProvider(
     httpClient: OkHttpClient,
     private val playbackProviders: () -> List<MusicProvider>,
 ) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability, DownloadCapability,
-    FavoriteCapability, UserLibraryCapability, PlaylistCapability, PlaylistWriteCapability,
+    FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
     AlbumCapability, ArtistCapability, LyricsCapability,
-    LibraryCollectionCapability, PlaylistSyncCapability {
+    LibraryCollectionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability {
     private val appContext = context.applicationContext
     private val api = SpotifyApiClient(context, clientId, httpClient)
     private val librespot = SpotifyLibrespotPlayback(appContext, clientId)
@@ -65,6 +68,7 @@ class SpotifyProvider(
         MusicCapability.Library,
         MusicCapability.Playlists,
         MusicCapability.PlaylistWrite,
+        MusicCapability.PlaylistSubscribe,
         MusicCapability.Albums,
         MusicCapability.Artists,
         MusicCapability.Favorites,
@@ -78,6 +82,8 @@ class SpotifyProvider(
         LegacySpotifySearch.albums(appContext, query, page, pageSize) ?: api.searchAlbums(query, page, pageSize)
     override suspend fun searchArtists(query: String, page: Int, pageSize: Int) =
         LegacySpotifySearch.artists(appContext, query, page, pageSize) ?: api.searchArtists(query, page, pageSize)
+    override suspend fun accountProfile(): ProviderAccountProfile? = api.accountProfile()
+
     override suspend fun accountSummary(): MusicAccountSummary? = api.accountSummary()
     override suspend fun userPlaylists(page: Int, pageSize: Int) = api.userPlaylists(page, pageSize)
     override suspend fun writablePlaylists(page: Int, pageSize: Int) = api.writablePlaylists(page, pageSize)
@@ -101,6 +107,16 @@ class SpotifyProvider(
     }
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) =
         api.addTrackToPlaylist(track, playlist)
+
+    override suspend fun isPlaylistSubscribed(playlist: MusicPlaylistSummary): Boolean {
+        require(playlist.id.source == source)
+        return api.isPlaylistSubscribed(playlist)
+    }
+
+    override suspend fun setPlaylistSubscribed(playlist: MusicPlaylistSummary, subscribed: Boolean) {
+        require(playlist.id.source == source)
+        api.setPlaylistSubscribed(playlist, subscribed)
+    }
 
     override suspend fun savedAlbums(page: Int, pageSize: Int) = api.savedAlbums(page, pageSize)
     override suspend fun followedArtists(page: Int, pageSize: Int) = api.followedArtists(page, pageSize)

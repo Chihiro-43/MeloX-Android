@@ -30,6 +30,10 @@
     <string name="tab_settings">Ayarlar</string>
     <string name="tab_services">Müzik servisleri</string>
     <string name="tab_search">Ara</string>
+    <string name="search_previous_page">Önceki</string>
+    <string name="search_next_page">Sonraki</string>
+    <string name="search_page_number">Sayfa %1$d</string>
+    <string name="search_users">Kullanıcılar</string>
     <string name="tab_messages">Mesajlar</string>
     <string name="action_back">Geri</string>
     <string name="action_close">Kapat</string>
@@ -313,6 +317,8 @@
     <string name="qishui_qr_scan_instruction">Oturum açmış Qishui Music uygulamasıyla tarayın ve telefonunuzda onaylayın</string>
     <string name="qishui_qr_scanned">Tarandı. Girişi Qishui Music uygulamasında onaylayın</string>
     <string name="qishui_qr_confirmed">Onaylandı. Qishui Music oturumu bekleniyor…</string>
+    <string name="qishui_qr_verification_required">Qishui Music ek güvenlik doğrulaması istiyor. Resmî uygulamada hesabınızı kontrol edip tekrar deneyin.</string>
+    <string name="qishui_qr_rate_limited">Qishui Music giriş denemelerini sınırlıyor. Tekrar denemeden önce bir dakika bekleyin.</string>
     <string name="qishui_qr_expired">QR kodunun süresi doldu veya iptal edildi. Yenileyip tekrar deneyin.</string>
     <string name="qishui_qr_timeout">QR kodunun süresi doldu. Yenileyip tekrar deneyin.</string>
     <string name="qishui_login_failed">Qishui Music oturum açma başarısız. Lütfen tekrar deneyin.</string>

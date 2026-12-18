@@ -203,8 +203,20 @@ class NeteaseLibraryCache internal constructor(
     }
 }
 
-private fun encodeSnapshot(value: NeteaseLibrarySnapshot) = JSONObject().put("playlists", encodePlaylists(value.playlists)).put("likedSongs", encodeSongs(value.likedSongs)).put("recentSongs", encodeSongs(value.recentSongs)).put("likedPlaylistId", value.likedPlaylistId)
-private fun decodeSnapshot(value: JSONObject) = NeteaseLibrarySnapshot(decodePlaylists(value.optJSONArray("playlists") ?: JSONArray()), decodeSongs(value.optJSONArray("likedSongs") ?: JSONArray()), decodeSongs(value.optJSONArray("recentSongs") ?: JSONArray()), value.optLong("likedPlaylistId", -1L).takeIf { it > 0L })
+// App-owned favorites are injected by the UI. Older cache entries lost the local flag,
+// so also discard non-provider IDs when restoring an existing snapshot.
+private fun encodeSnapshot(value: NeteaseLibrarySnapshot) = JSONObject()
+    .put("playlists", encodePlaylists(value.playlists.filterNot { it.isMeloXLocal }))
+    .put("likedSongs", encodeSongs(value.likedSongs))
+    .put("recentSongs", encodeSongs(value.recentSongs))
+    .put("likedPlaylistId", value.likedPlaylistId)
+
+private fun decodeSnapshot(value: JSONObject) = NeteaseLibrarySnapshot(
+    playlists = decodePlaylists(value.optJSONArray("playlists") ?: JSONArray()).filter { it.id > 0 },
+    likedSongs = decodeSongs(value.optJSONArray("likedSongs") ?: JSONArray()),
+    recentSongs = decodeSongs(value.optJSONArray("recentSongs") ?: JSONArray()),
+    likedPlaylistId = value.optLong("likedPlaylistId", -1L).takeIf { it > 0L },
+)
 
 private fun encodePlaylistDetail(value: NeteasePlaylistDetail) = JSONObject()
     .put("summary", encodePlaylist(value.summary))

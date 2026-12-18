@@ -166,19 +166,17 @@ android {
         }
     }
 
+    val buildRevision = providers.gradleProperty("meloxBuildRev").orElse("1").map { raw ->
+        requireNotNull(raw.toIntOrNull()?.takeIf { it > 0 }) { "meloxBuildRev must be a positive integer" }
+    }
     defaultConfig {
+        buildConfigField("int", "BUILD_REV", buildRevision.get().toString())
         applicationId = "com.lladlam.melox.android"
         minSdk = 24
         targetSdk = 37
-        // ★ 版本号分两段：`versionName` 是正式版线（0.8.0），`meloxBuildRev` 是
-        //   同一条线上「临时加功能 / 修 bug、但还没到下个版本」的第几次重发。
-        //   界面上显示成 `0.8.0 v3`（见 core/MeloXVersion.kt）。
-        //   versionCode 必须递增才能覆盖安装，所以固定 = 起始码 + (rev - 1)：
-        //     rev=1 → 31（已发布的 0.8.0），rev=2 → 32，rev=3 → 33 …
-        //   发新版时改 -PmeloxBuildRev=N，或直接改 gradle.properties。
-        val meloxBuildRev = providers.gradleProperty("meloxBuildRev").getOrElse("1").toInt()
-        require(meloxBuildRev in 1..2_099_999_970) { "Invalid meloxBuildRev: $meloxBuildRev" }
-        versionCode = 30 + meloxBuildRev
+        // `meloxBuildRev` 是 0.8.0 正式线的重发序号；versionCode 必须同步递增
+        // 才能覆盖安装（rev=1 → 31，rev=2 → 32；本次发版为 32）。
+        versionCode = 30 + buildRevision.get()
         versionName = "0.8.0"
         testInstrumentationRunner = providers.gradleProperty("meloxTestInstrumentationRunner")
             .getOrElse("com.lladlam.melox.core.autosync.AutoSyncDeviceRunner")
@@ -202,7 +200,6 @@ android {
         //   · Manifest 的 MainActivity 不再写 portrait（改由 src/debugPerf/AndroidManifest.xml 覆盖）
         //   · MeloXApp 里那段「按播放页可见性切 SENSOR/PORTRAIT」的代码整个跳过
         // ⚠ 改这里会让 release/debug 跟着解锁 ⇒ 只允许在 buildType 里覆写，不要动这一行。
-        buildConfigField("int", "BUILD_REV", "$meloxBuildRev")
         buildConfigField("boolean", "UNLOCK_ORIENTATION", "false")
         buildConfigField("boolean", "PERF_OVERLAY", "false")
         // 性能浮层的**构建期**开关：不能只看 BuildConfig.DEBUG —— debugPerf 是
@@ -473,6 +470,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
@@ -483,13 +481,18 @@ dependencies {
     // ui/glass are adapted from the project's official LiquidButton and
     // LiquidBottomTabs examples while preserving MeloX's iOS geometry.
     implementation("io.github.kyant0:backdrop:2.0.0")
-    implementation("io.github.kyant0:shapes:1.2.0")
+    implementation("io.github.kyant0:shapes:1.2.1")
     implementation("io.github.kyant0:capsule:2.1.3")
+    implementation("sh.calvin.reorderable:reorderable:3.1.0")
 
-    // Glasmio liquid-glass menus. The AAR declares minSdk 31; the manifest
+    // Glasmio liquid-glass menus. The AARs declare minSdk 31; the manifest
     // override keeps Android 7-11 installable, where MeloX uses its own
-    // dropdown implementation instead of composing Glasmio menus.
-    implementation("io.github.neoruaa.glasmio:glasmio-ui:0.1.6")
+    // dropdown implementation instead of composing Glasmio menus. Local AARs
+    // pin the Compose version and carry the fork's bottom-bar changes.
+    implementation(files("libs/glasmio-glass-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-ui-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-core-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-icons-0.1.6-melox.aar"))
     // Sonify PageGradient / TrackBackdropGradient quantizer (material-color-utilities
     // Java port used by the upstream Sonify project). GPL-3.0-compatible dependency.
     implementation("me.tatarka.google.material:material-color-utilities:0.1.2")
@@ -536,6 +539,11 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation(platform("androidx.compose:compose-bom:2026.06.00"))
+    testImplementation("androidx.compose.runtime:runtime")
+    testImplementation("androidx.compose.ui:ui-geometry")
+    testImplementation("androidx.compose.ui:ui-unit")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
