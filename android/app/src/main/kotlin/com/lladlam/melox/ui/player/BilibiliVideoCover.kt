@@ -82,11 +82,10 @@ internal fun BilibiliVideoCover(
     var retry by remember { mutableIntStateOf(0) }
     val access = rememberMvAccess(retry)
     if (access != MvAccess.Allowed) {
-        // The same gate protects matching, cover playback and full MV, including warm reopens.
+        // The metering preference protects matching, cover playback and full MV, including warm reopens.
         val message = when (access) {
-            MvAccess.WifiRequired -> R.string.mv_wifi_needed
-            MvAccess.Metered -> R.string.mv_wifi_metered
-            MvAccess.NotValidated -> R.string.mv_wifi_unvalidated
+            MvAccess.Metered -> R.string.mv_metered
+            MvAccess.NotValidated -> R.string.mv_not_validated
             MvAccess.Offline -> R.string.mv_offline
             MvAccess.MonitorFailed -> R.string.mv_network_retry
             MvAccess.Checking, MvAccess.Allowed -> null
