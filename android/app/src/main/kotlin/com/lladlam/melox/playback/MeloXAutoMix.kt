@@ -121,6 +121,7 @@ data class MeloXAutoMixPlan(
     val incomingStartRate: Float = 1f,
     val incomingEndRate: Float = 1f,
     val usedSmartAnalysis: Boolean = false,
+    val profile: AutoMixProfile? = null,
 ) {
     val performsTransition: Boolean get() = durationMs > 0L
 }
@@ -149,7 +150,8 @@ object MeloXAutoMixPlanner {
         val duration = requestedDuration.coerceIn(MIN_DURATION_MS, available)
         if (duration < MIN_DURATION_MS) return MeloXAutoMixPlan(0L, 0L)
 
-        val incomingStart = if (settings.skipQuietOpening) incoming.firstAudibleMs.coerceAtLeast(0L) else 0L
+        // Summary-only input has no per-channel silence evidence.
+        val incomingStart = 0L
         val rates = if (settings.tempoMatching) tempoRates(outgoing.bpm, incoming.bpm, settings.maxTempoAdjustment) else 1f to 1f
         return MeloXAutoMixPlan(
             durationMs = duration,

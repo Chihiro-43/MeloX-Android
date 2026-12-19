@@ -119,7 +119,7 @@ class MeloXAutoMixTest {
         assertTrue(plan.usedSmartAnalysis)
         assertTrue(plan.durationMs in 3_000L..32_000L)
         assertTrue(plan.outgoingStartMs > 90_000L)
-        assertTrue(plan.incomingStartMs in 0L..45_000L)
+        assertEquals(0L, plan.incomingStartMs)
         assertTrue(plan.outgoingStartRate in .90f..1.10f)
         assertEquals(120f / 122, plan.incomingStartRate, .0001f)
         assertEquals(122f / 120, plan.outgoingEndRate, .0001f)
@@ -233,6 +233,96 @@ class MeloXAutoMixTest {
         assertTrue(result.confidence > .42)
         assertEquals(11, result.beats.first())
         assertEquals(35, result.downbeats.first())
+    }
+
+    @Test
+    fun lateBeatAndLegacyEnergyDoNotSkipMusic() {
+        val track = analysis(180_000, 120.0, true)
+        val late = track.copy(firstAudibleMs = 27_000, beatTimesMs = longArrayOf(27_000),
+            phraseBoundariesMs = longArrayOf(32_000), downbeatTimesMs = longArrayOf(32_000))
+        for (enabled in listOf(true, false)) {
+            val settings = MeloXAutoMixSettings(skipQuietOpening = enabled)
+            val plan = requireNotNull(MeloXAutoMixTransitionScorer.plan(settings, track, late))
+            assertEquals(0L, plan.incomingStartMs)
+            assertEquals(0.0, requireNotNull(plan.profile).differenceDb, 0.0)
+            assertTrue(plan.durationMs <= 7_000)
+            val silence = requireNotNull(MeloXAutoMixTransitionScorer.plan(settings, track, late.copy(silentLeadMs = 18_000)))
+            assertEquals(if (enabled) 2_000L else 0L, silence.incomingStartMs)
+        }
+    }
+
+    @Test
+    fun meterRetainsQuietAudioAndCapsDigitalSilence() {
+        fun intro(ms: Int): Long {
+            val meter = AutoMixMeter(48_000, 2)
+            repeat(48 * ms) { meter.add(0, 0f); meter.add(1, 0f) }
+            meter.add(0, 0f)
+            meter.add(1, .0001f)
+            return meter.skipMs()
+        }
+        assertEquals(0L, intro(0))
+        assertEquals(880L, intro(1_000))
+        assertEquals(2_000L, intro(4_000))
+        assertEquals(null, FloatArray(30).mixLevel(1_500))
+    }
+
+    @Test
+    fun kPowerDoesNotCancelOppositeStereoChannels() {
+        for (rate in listOf(44_100, 48_000)) {
+            val meter = AutoMixMeter(rate, 2)
+            repeat(rate * 3) {
+                val x = (.1 * kotlin.math.sin(2 * kotlin.math.PI * 1000 * it / rate)).toFloat()
+                meter.add(0, x)
+                meter.add(1, -x)
+            }
+            assertEquals(30, meter.powers().size)
+            assertEquals(-20.0, requireNotNull(meter.powers().mixLevel(1_500)), .15)
+        }
+    }
+
+    @Test
+    fun vocalHintsShortenOverlapWithoutMovingToFirstLyric() {
+        val track = analysis(180_000, 120.0, true)
+        val plan = requireNotNull(MeloXAutoMixTransitionScorer.plan(MeloXAutoMixSettings(),
+            track.copy(lastAudibleMs = 160_000), track.copy(silentLeadMs = 1_000), 100, 179_000))
+        assertEquals(0L, plan.incomingStartMs)
+        assertTrue(plan.durationMs in 1_500L..2_500L)
+        assertTrue(plan.outgoingStartMs + plan.durationMs >= 179_000)
+        assertTrue(requireNotNull(plan.profile).center < .5)
+    }
+
+    @Test
+    fun phraseBoundaryChangesStartButNotExit() {
+        val track = analysis(180_000, 120.0, false).copy(phraseBoundariesMs = longArrayOf(173_000))
+        val plan = requireNotNull(MeloXAutoMixTransitionScorer.plan(MeloXAutoMixSettings(), track, track))
+        assertEquals(173_000L, plan.outgoingStartMs)
+        assertEquals(179_300L, plan.outgoingStartMs + plan.durationMs)
+    }
+
+    @Test
+    fun asymmetricProfileSharesClockWithEqAndOnlyAttenuates() {
+        val quiet = analysis(60_000, 120.0, false).copy(blockPowers = FloatArray(600) { .001f })
+        val loud = quiet.copy(blockPowers = FloatArray(600) { .01f })
+        val softBass = quiet.copy(frames = quiet.frames.map { it.copy(lowRatio = .02f) })
+        val adapted = AutoMixProfile.forPair(loud, quiet, 55_000, 3_000, false)
+        val reverse = AutoMixProfile.forPair(quiet, loud, 55_000, 3_000, false)
+        assertTrue(adapted.center < .5 && reverse.center > .5)
+        assertEquals(.5, adapted.time(adapted.center), .00001)
+        val thin = AutoMixProfile.forPair(loud, softBass, 55_000, 3_000, false)
+        assertTrue(adapted.eq(0.0).second.low < thin.eq(0.0).second.low)
+        for (profile in listOf(adapted, reverse)) {
+            assertTrue(profile.eq(0.0).first.isFlat && profile.eq(1.0).second.isFlat)
+            for (curve in MeloXAutoMixFadeCurve.entries) {
+                assertEquals(1f, profile.gains(0.0, curve).outgoing, .00001f)
+                assertEquals(1f, profile.gains(1.0, curve).incoming, .00001f)
+                for (i in 0..100) {
+                    val p = i / 100.0
+                    val base = MeloXAutoMixEnvelope.gains(profile.time(p), curve)
+                    val actual = profile.gains(p, curve)
+                    assertTrue(actual.outgoing in 0f..base.outgoing && actual.incoming in 0f..base.incoming)
+                }
+            }
+        }
     }
 
     private fun analysis(durationMs: Long, bpm: Double, rising: Boolean): MeloXAutoMixTrackAnalysis {

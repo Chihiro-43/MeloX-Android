@@ -147,7 +147,7 @@ tasks.named("preBuild").configure { dependsOn(downloadOnnxRuntime) }
 android {
     namespace = "com.lladlam.melox"
     compileSdk = 37
-    // Glasmio 0.1.6 is compiled against Android 37.1; keep the runtime
+    // Glasmio 0.1.7 is compiled against Android 37.1; keep the runtime
     // target on 37 while compiling against the matching minor platform.
     compileSdkMinor = 1
 
@@ -492,7 +492,7 @@ dependencies {
     implementation(files("libs/glasmio-glass-0.1.7-release.aar"))
     implementation(files("libs/glasmio-ui-0.1.7-release.aar"))
     implementation(files("libs/glasmio-core-0.1.7-release.aar"))
-    implementation(files("libs/glasmio-icons-0.1.6-melox.aar"))
+    implementation(files("libs/glasmio-icons-0.1.7-melox.aar"))
     // Sonify PageGradient / TrackBackdropGradient quantizer (material-color-utilities
     // Java port used by the upstream Sonify project). GPL-3.0-compatible dependency.
     implementation("me.tatarka.google.material:material-color-utilities:0.1.2")

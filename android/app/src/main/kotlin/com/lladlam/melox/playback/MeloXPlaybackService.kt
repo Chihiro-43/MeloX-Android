@@ -392,6 +392,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var mixAnalysisSourceId: String? = null
     private var mixAnalysisTargetId: String? = null
     private var analyzedMixPlan: MeloXAutoMixPlan? = null
+    private var analysisSettings: MeloXAutoMixSettings? = null
     private var preparedMixSourceId: String? = null
     private var preparedMixTargetId: String? = null
     private var preparedMixSeekMs = 0L
@@ -1746,6 +1747,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
             .apply {
+                mixEqualizers[this] = mixEqualizer
                 setAudioAttributes(audioAttributes, managesAudioFocus)
                 setHandleAudioBecomingNoisy(managesAudioFocus)
                 // Issue #130: 恢复上次的播放顺序
@@ -2428,7 +2430,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val settings = currentAutoMixSettings()
         val nextId = active.currentMediaItemIndex.plus(1)
             .takeIf { it in 0 until active.mediaItemCount }?.let(active::getMediaItemAt)?.mediaId
-        if (mixStartedAt == 0L && (mixAnalysisTargetId != nextId || mixAnalysisSourceId != sourceId)) {
+        if (mixStartedAt == 0L && (mixAnalysisTargetId != nextId || mixAnalysisSourceId != sourceId || analysisSettings != settings)) {
             mixAnalysisJob?.cancel()
             mixAnalysisJob = null
             mixAnalysisSourceId = null
@@ -2560,7 +2562,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     private fun applyAutoMixEqualizer(outgoing: ExoPlayer, incoming: ExoPlayer, progress: Double) {
-        val (outgoingGains, incomingGains) = MeloXAutoMixEqualizerEnvelope.gains(progress)
+        // Fixed and fallback retain their original volume-only crossfade.
+        val (outgoingGains, incomingGains) = mixPlan.profile?.eq(progress) ?: return
         mixEqualizers[outgoing]?.gains = outgoingGains
         mixEqualizers[incoming]?.gains = incomingGains
     }
@@ -2957,7 +2960,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             durationMs = incoming.duration.takeUnless { it == C.TIME_UNSET || it < 0L } ?: 0L,
         )
 
-        val gains = MeloXAutoMixEnvelope.gains(progress, mixSettings.fadeCurve)
+        val gains = mixPlan.profile?.gains(progress, mixSettings.fadeCurve)
+            ?: MeloXAutoMixEnvelope.gains(progress, mixSettings.fadeCurve)
         active.volume = mixBaseVolume * gains.outgoing
         incoming.volume = mixBaseVolume * gains.incoming
         // Each software speed change drains and reconfigures Media3's PCM
@@ -3048,6 +3052,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val outgoingId = outgoingItem.analysisSongId()
         val incomingId = incomingItem.analysisSongId()
         mixAnalysisSourceId = sourceId
+        analysisSettings = settings
         val targetId = incomingItem.mediaId
         mixAnalysisTargetId = targetId
         analyzedMixPlan = null
@@ -3065,7 +3070,14 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                             val incomingDeferred = async { analyzeFullTrack(incomingAnalysisItem, incomingId) }
                             outgoingDeferred.await() to incomingDeferred.await()
                         }
-                        val plan = MeloXAutoMixTransitionScorer.plan(settings, outgoing, incomingAnalysis)
+                        // Advisory only: never load lyrics or seek to a line to improve a transition.
+                        fun shownLines(id: String) = MeloXProviderLyricsLoader.shownDocument(id)
+                            ?.takeUnless { it.isUnsynchronized }?.lines?.filter { it.text.isNotBlank() && it.timeMs >= 0 }
+                        val firstLine = shownLines(targetId)?.minOfOrNull { it.timeMs }
+                        val lastLine = shownLines(sourceId)?.maxOfOrNull {
+                            it.timeMs + (it.durationMs?.takeIf { ms -> ms > 0 } ?: 3_000L)
+                        }
+                        val plan = MeloXAutoMixTransitionScorer.plan(settings, outgoing, incomingAnalysis, firstLine, lastLine)
                             ?: error(
                                 "analysis rejected: outgoing=${"%.3f".format(outgoing.confidence)}/" +
                                     "${"%.1f".format(outgoing.bpm)} BPM, incoming=" +
@@ -3110,6 +3122,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
      */
     private fun completeAutoMix(old: ExoPlayer, incoming: ExoPlayer) {
         handler.removeCallbacks(mixEnvelope)
+        Log.i(TAG, "AutoMix handoff: entryMs=$mixIncomingStartPositionMs, overlapMs=$mixDurationMs, " +
+            "positionMs=${incoming.currentPosition}, profile=${mixPlan.profile}")
         resetAutoMixEqualizers()
         old.volume = 0f
         incoming.volume = mixBaseVolume
