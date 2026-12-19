@@ -332,22 +332,30 @@ class MusicProviderRegistry(
     private val dynamic: DynamicMusicProviders = DynamicMusicProviders(),
     private val awaitDynamicReady: () -> Unit = {},
     private val playbackCacheScopes: Map<SourceId, () -> String> = emptyMap(),
+    factories: Map<MusicSource, () -> MusicProvider> = emptyMap(),
 ) {
-    private val providersBySource = buildMap {
+    private val providersBySource = buildMap<SourceId, Lazy<MusicProvider>> {
         for (provider in providers) {
             val id = provider.sourceId
             require(id.builtIn != null) { "static provider needs a built-in source id" }
-            require(put(id, provider) == null) { "duplicate music provider source: ${id.value}" }
+            require(put(id, lazyOf(provider)) == null) { "duplicate music provider source: ${id.value}" }
+        }
+        for ((source, factory) in factories) {
+            val id = SourceId.fromBuiltIn(source)
+            require(id !in this) { "duplicate music provider source: ${id.value}" }
+            put(id, lazy {
+                factory().also { require(it.sourceId == id) { "provider identity mismatch: ${id.value}" } }
+            })
         }
     }
 
     val providers: List<MusicProvider>
-        get() = providersBySource.values.toList()
+        get() = providersBySource.values.map { it.value }
 
     operator fun get(source: MusicSource): MusicProvider? = get(SourceId.fromBuiltIn(source))
 
     /** Unknown identities are unavailable, never mapped to a default provider. */
-    operator fun get(source: SourceId): MusicProvider? = providersBySource[source] ?: dynamic[source]
+    operator fun get(source: SourceId): MusicProvider? = providersBySource[source]?.value ?: dynamic[source]
 
     fun playbackCacheKey(source: SourceId): String {
         val scope = playbackCacheScopes[source]?.invoke() ?: return ""
