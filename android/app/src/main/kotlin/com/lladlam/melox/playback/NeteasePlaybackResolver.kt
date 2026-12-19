@@ -261,12 +261,14 @@ class NeteasePlaybackResolver(
         }
     }
 
-    override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+    override fun resolveDataSpec(dataSpec: DataSpec): DataSpec = resolveDataSpec(dataSpec, MediaReadPurpose.Playback)
+
+    internal fun resolveDataSpec(dataSpec: DataSpec, purpose: MediaReadPurpose): DataSpec {
         val uri = dataSpec.uri
         if (ProviderPlaybackResolver.isProviderTrackUri(uri)) {
             val delegate = providerDelegate()
                 ?: throw IOException("MeloX provider playback runtime is not initialized")
-            return delegate.resolveDataSpec(dataSpec)
+            return delegate.resolveDataSpec(dataSpec, purpose)
         }
         if (uri.scheme != MELOX_SCHEME || uri.host != SONG_HOST) {
             return dataSpec
@@ -274,17 +276,21 @@ class NeteasePlaybackResolver(
 
         val songId = uri.lastPathSegment?.toLongOrNull()
             ?: throw IOException("Invalid MeloX song URI: $uri")
-        val requestedQuality = MusicQuality.fromApiLevel(uri.getQueryParameter(QUALITY_QUERY))
-            ?: MusicQualityRuntime.selected
+        val requestedQuality = purpose.neteaseQuality {
+            MusicQuality.fromApiLevel(uri.getQueryParameter(QUALITY_QUERY)) ?: MusicQualityRuntime.selected
+        }
         val currentCookieHeader = cookieProvider()
         val fallbackRequest = fallbackRequest(uri, songId, requestedQuality)
         val resolved = resolveSongRequest(songId, requestedQuality, fallbackRequest, currentCookieHeader)
+        Log.i(TAG, "Audio route: purpose=$purpose song=$songId requested=${requestedQuality.apiLevel} actual=${resolved.report.actual?.apiLevel}")
         // The cache and in-flight future hold immutable facts. Binding them to a queue entry
         // happens here, not when a download, AutoMix analysis or explicit prefetch resolves.
-        val accepted = MusicQualityRuntime.publish(
-            songId, uri.getQueryParameter(ENTRY_QUERY), requestedQuality, resolved.report,
-        )
-        if (!accepted) Log.i(TAG, "Stale audio result ignored: song=$songId requested=${requestedQuality.apiLevel}")
+        if (purpose.publishesQuality) {
+            val accepted = MusicQualityRuntime.publish(
+                songId, uri.getQueryParameter(ENTRY_QUERY), requestedQuality, resolved.report,
+            )
+            if (!accepted) Log.i(TAG, "Stale audio result ignored: song=$songId requested=${requestedQuality.apiLevel}")
+        }
         if (resolved.report.local) return dataSpec.withUri(resolved.uri)
         val cacheKey = playbackCacheKey(
             songId = songId,

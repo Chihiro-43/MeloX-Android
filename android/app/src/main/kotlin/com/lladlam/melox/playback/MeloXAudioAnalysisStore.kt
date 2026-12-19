@@ -9,15 +9,12 @@ import java.security.MessageDigest
 object MeloXAudioAnalysisPreferences {
     private const val NAME = "melox_audio_analysis"
     private const val PERSISTENT = "persistent_cache"
-    private const val INDEPENDENT = "independent_line"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
     fun persistentEnabled(context: Context): Boolean = prefs(context).getBoolean(PERSISTENT, true)
-    fun independentLineEnabled(context: Context): Boolean = prefs(context).getBoolean(INDEPENDENT, false)
     fun setPersistentEnabled(context: Context, value: Boolean) = prefs(context).edit().putBoolean(PERSISTENT, value).apply()
-    fun setIndependentLineEnabled(context: Context, value: Boolean) = prefs(context).edit().putBoolean(INDEPENDENT, value).apply()
     fun clearAll(context: Context) {
         prefs(context).edit().clear().apply()
         File(context.applicationContext.filesDir, "automix_analysis_index.json").delete()

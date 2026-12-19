@@ -96,22 +96,24 @@ class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSour
     private companion object { const val MAX_MEDIA_BYTES = 512L * 1024 * 1024 }
 }
 
+internal fun bypassMediaCache(uri: Uri): Boolean {
+    if (uri.scheme != "melox" || uri.host != "track") return false
+    val id = uri.pathSegments.firstOrNull()?.let(com.lladlam.melox.core.music.model.SourceId::parse) ?: return false
+    return id.builtIn == null || ProviderPlaybackRuntime.legacyPlugin(id) != null
+}
+
 /** Dynamic media bypasses the shared byte cache so disabling cannot be bypassed by a cache hit. */
 @androidx.annotation.OptIn(UnstableApi::class)
-class PluginCacheRoutingDataSource(
-    private val cached: DataSource.Factory,
-    private val uncached: DataSource.Factory,
+internal class PluginCacheRoutingDataSource(
+    private val routes: ResolvedMediaSources,
 ) : DataSource {
     private val listeners = mutableListOf<TransferListener>()
     private var delegate: DataSource? = null
     override fun addTransferListener(transferListener: TransferListener) { listeners.add(transferListener) }
     override fun open(dataSpec: DataSpec): Long {
         check(delegate == null)
-        val uri = dataSpec.uri
-        val identity = uri.pathSegments.firstOrNull()?.let(com.lladlam.melox.core.music.model.SourceId::parse)
-        val dynamic = uri.scheme == "melox" && uri.host == "track" && identity != null &&
-            (identity.builtIn == null || ProviderPlaybackRuntime.legacyPlugin(identity) != null)
-        val source = (if (dynamic) uncached else cached).createDataSource()
+        val dynamic = bypassMediaCache(dataSpec.uri)
+        val source = routes.createRoute(dynamic)
         delegate = source
         listeners.forEach(source::addTransferListener)
         return try { source.open(dataSpec) } catch (error: Throwable) { close(); throw error }
