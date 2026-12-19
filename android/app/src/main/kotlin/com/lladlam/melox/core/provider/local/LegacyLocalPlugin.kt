@@ -13,14 +13,15 @@ import com.lladlam.melox.playback.LegacyPluginPlayback
 import kotlinx.coroutines.CancellationException
 
 internal object LegacyLocalPlugin {
-    private const val archive = "9c202f6067cbae34766baece64bf4d91950c28fda4e5139280780a990d0b63e3"
+    internal const val CURRENT_ARCHIVE = "d78fc9b9b4d9fe1a71c9270a1dee36914a7fff64dd0b3e4df2cd6c8e2537f9e6"
+    private const val PREVIOUS_ARCHIVE = "9c202f6067cbae34766baece64bf4d91950c28fda4e5139280780a990d0b63e3"
     val search = binding("legacy_search")
     val favorites = binding("legacy_favorites")
     val playlists = binding("legacy_playlists")
     val lyrics = binding("legacy_lyrics")
 
     private fun binding(suffix: String) = LegacyPluginPlayback.Binding(
-        MusicSource.Local, "org.melox.local", Regex("[0-9a-f]{64}"), setOf(archive),
+        MusicSource.Local, "org.melox.local", Regex("[0-9a-f]{64}"), setOf(PREVIOUS_ARCHIVE, CURRENT_ARCHIVE),
         preferenceSuffix = suffix,
     )
 
