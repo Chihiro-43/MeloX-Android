@@ -20,25 +20,23 @@ import java.io.IOException
 import kotlinx.coroutines.delay
 
 /** The opt-out only changes metering, never transport or internet validation. */
-internal enum class MvAccess { Checking, Offline, WifiRequired, Metered, NotValidated, MonitorFailed, Allowed }
+internal enum class MvAccess { Checking, Offline, Metered, NotValidated, MonitorFailed, Allowed }
 
 internal data class MvCapabilities(
-    val wifi: Boolean,
-    val cellular: Boolean,
+    val internet: Boolean,
     val validated: Boolean,
     val unmetered: Boolean,
 ) {
+    /** Metering is the only user-selectable restriction; transport never blocks playback. */
     fun access(unmeteredOnly: Boolean): MvAccess = when {
-        !wifi || cellular -> MvAccess.WifiRequired
-        !validated -> MvAccess.NotValidated
+        !internet || !validated -> MvAccess.NotValidated
         unmeteredOnly && !unmetered -> MvAccess.Metered
         else -> MvAccess.Allowed
     }
 }
 
 private fun NetworkCapabilities.mvCapabilities() = MvCapabilities(
-    wifi = hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
-    cellular = hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+    internet = hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
     validated = hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
     unmetered = hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
 )
@@ -106,7 +104,7 @@ internal fun rememberMvAccess(retry: Int): MvAccess {
     return access
 }
 
-/** Recheck at actual network boundaries, not on cache hits or playback ticks. */
+/** Recheck when opening a network resource, not on cache hits or playback ticks. */
 internal fun requireMvNetwork(app: Context) {
     val allowed = MeloXAppVisibility.isForeground && MeloXSettingsRuntime.bilibiliMvEnabled && runCatching {
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return@runCatching false

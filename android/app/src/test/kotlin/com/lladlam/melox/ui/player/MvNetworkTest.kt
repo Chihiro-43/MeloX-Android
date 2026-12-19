@@ -4,22 +4,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MvNetworkTest {
-    private val wifi = MvCapabilities(wifi = true, cellular = false, validated = true, unmetered = true)
+    private val unmetered = MvCapabilities(internet = true, validated = true, unmetered = true)
 
     @Test fun meteringIsAnIndependentSwitch() {
-        val hotspot = wifi.copy(unmetered = false)
-        assertEquals(MvAccess.Allowed, wifi.access(unmeteredOnly = true))
-        assertEquals(MvAccess.Allowed, wifi.access(unmeteredOnly = false))
+        val hotspot = unmetered.copy(unmetered = false)
+        assertEquals(MvAccess.Allowed, unmetered.access(unmeteredOnly = true))
+        assertEquals(MvAccess.Allowed, unmetered.access(unmeteredOnly = false))
         assertEquals(MvAccess.Metered, hotspot.access(unmeteredOnly = true))
         assertEquals(MvAccess.Allowed, hotspot.access(unmeteredOnly = false))
     }
 
-    @Test fun cellularMixedAndUnvalidatedNetworksNeverPass() {
+    @Test fun networksWithoutValidatedInternetNeverPass() {
         for (strict in listOf(true, false)) {
-            assertEquals(MvAccess.WifiRequired, wifi.copy(wifi = false, cellular = true).access(strict))
-            assertEquals(MvAccess.WifiRequired, wifi.copy(wifi = false).access(strict))
-            assertEquals(MvAccess.WifiRequired, wifi.copy(cellular = true).access(strict))
-            assertEquals(MvAccess.NotValidated, wifi.copy(validated = false, unmetered = false).access(strict))
+            assertEquals(MvAccess.NotValidated, unmetered.copy(validated = false).access(strict))
+            assertEquals(MvAccess.NotValidated, unmetered.copy(internet = false).access(strict))
+            assertEquals(MvAccess.NotValidated, unmetered.copy(internet = false, unmetered = false).access(strict))
         }
     }
 
@@ -31,22 +30,22 @@ class MvNetworkTest {
     }
 
     @Test fun lateEventsFromPreviousNetworkCannotGrantOrRevokeAccess() {
-        val first = MvNetworkState().available(7).changed(7, wifi)
-        val waiting = first.available(8).changed(7, wifi)
+        val first = MvNetworkState().available(7).changed(7, unmetered)
+        val waiting = first.available(8).changed(7, unmetered)
         assertEquals(MvAccess.Checking, waiting.access(false))
-        val second = waiting.changed(8, wifi.copy(unmetered = false))
-        assertEquals(second, second.lost(7).changed(7, wifi))
+        val second = waiting.changed(8, unmetered.copy(unmetered = false))
+        assertEquals(second, second.lost(7).changed(7, unmetered))
         assertEquals(MvAccess.Metered, second.access(true))
         assertEquals(MvAccess.Allowed, second.access(false))
-        assertEquals(MvAccess.Offline, second.lost(8).changed(8, wifi).access(false))
+        assertEquals(MvAccess.Offline, second.lost(8).changed(8, unmetered).access(false))
     }
 
     @Test fun lossOfValidationAndMeteringChangesTakeEffectOnTheSameHandle() {
-        val first = MvNetworkState().available(1).changed(1, wifi)
-        val portal = first.changed(1, wifi.copy(validated = false))
+        val first = MvNetworkState().available(1).changed(1, unmetered)
+        val portal = first.changed(1, unmetered.copy(validated = false))
         assertEquals(MvAccess.NotValidated, portal.access(false))
-        val hotspot = portal.changed(1, wifi.copy(unmetered = false))
+        val hotspot = portal.changed(1, unmetered.copy(unmetered = false))
         assertEquals(MvAccess.Metered, hotspot.access(true))
-        assertEquals(MvAccess.Allowed, hotspot.changed(1, wifi).access(true))
+        assertEquals(MvAccess.Allowed, hotspot.changed(1, unmetered).access(true))
     }
 }
