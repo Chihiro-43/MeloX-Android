@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityRuntime
+import com.lladlam.melox.core.audio.PlaybackAudioReport
 import com.lladlam.melox.core.audio.MeloXPlaybackUnavailableException
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.audio.NeteasePlaybackUnavailableException
@@ -55,6 +56,7 @@ class NeteasePlaybackResolver(
         val headers: Map<String, String> = emptyMap(),
         val expiresAtEpochMs: Long? = null,
         val cacheIdentity: String = "netease",
+        val report: PlaybackAudioReport,
         /**
          * 第三方通道胜出时的原始请求。
          *
@@ -174,18 +176,10 @@ class NeteasePlaybackResolver(
         songId: Long,
         quality: MusicQuality,
         fallbackRequest: CrossProviderFallbackRequest?,
+        cookieHeader: String = cookieProvider(),
     ): ResolvedRequest {
-        localSourceProvider(songId)?.let { return ResolvedRequest(it) }
-        val cookieHeader = cookieProvider()
-        val key = ResolveKey(
-            songId = songId,
-            quality = quality,
-            cookieHeader = cookieHeader,
-            fallbackIdentity = fallbackCacheIdentity(),
-            metadataIdentity = fallbackRequest?.let {
-                "${it.title}\u001f${it.artist}\u001f${it.durationMs.orZero()}"
-            }.orEmpty(),
-        )
+        localSourceProvider(songId)?.let { return ResolvedRequest(it, report = PlaybackAudioReport(local = true)) }
+        val key = resolveKey(songId, quality, cookieHeader, fallbackRequest)
         cached(key)?.let { return it }
         recentFailure(key)?.let { throw it }
         val pending = CompletableFuture<ResolvedRequest>()
@@ -204,11 +198,9 @@ class NeteasePlaybackResolver(
                     songId = songId,
                     requestedQuality = quality,
                 )
-                if (quality == MusicQualityRuntime.selected) {
-                    CrossProviderPlaybackRuntime.clear(songId)
-                }
                 ResolvedRequest(
                     uri = Uri.parse(source.url),
+                    report = PlaybackAudioReport(source.quality, source.bitrate, source.format),
                     expiresAtEpochMs = System.currentTimeMillis() + DEFAULT_NETEASE_URL_TTL_MS,
                 )
             } catch (error: NeteasePlaybackUnavailableException) {
@@ -222,7 +214,7 @@ class NeteasePlaybackResolver(
                 // 104003「无播放权限」，官方那层在这个曲库上零产出；而咪咕能出 320k 原曲。
                 // 每条第三方通道这次的结论；失败时随异常一起带给 UI。纯观测，不影响选源。
                 val thirdPartyOutcomes = mutableListOf<PlaybackChannelOutcome>()
-                val thirdParty = thirdPartyFallback(fallbackRequest, quality) { thirdPartyOutcomes += it }
+                val thirdParty = thirdPartyFallback(fallbackRequest) { thirdPartyOutcomes += it }
                 if (thirdParty != null) {
                     thirdParty
                 } else {
@@ -237,18 +229,13 @@ class NeteasePlaybackResolver(
                         }
                     }
                     if (fallback == null) throw withDiagnostics(error, thirdPartyOutcomes + fallbackOutcomes)
-                    fallback.crossProvider?.let { cross ->
-                        MusicQualityRuntime.recordActual(
-                            songId = songId,
-                            requested = quality,
-                            actual = cross.actualQuality.toMusicQuality(quality),
-                        )
-                        if (quality == MusicQualityRuntime.selected) {
-                            CrossProviderPlaybackRuntime.record(songId, cross.source)
-                        }
-                    }
+                    val tier = fallback.crossProvider?.actualQuality ?: fallback.thirdParty?.actualQuality
                     ResolvedRequest(
                         uri = Uri.parse(fallback.url),
+                        report = PlaybackAudioReport(
+                            actual = tier?.toMusicQuality(quality),
+                            fallbackSource = fallback.crossProvider?.source,
+                        ),
                         headers = fallback.requestHeaders,
                         expiresAtEpochMs = fallback.expiresAtEpochMs,
                         cacheIdentity = fallback.cacheIdentity,
@@ -287,16 +274,18 @@ class NeteasePlaybackResolver(
 
         val songId = uri.lastPathSegment?.toLongOrNull()
             ?: throw IOException("Invalid MeloX song URI: $uri")
-        localSourceProvider(songId)?.let { local ->
-            return dataSpec.withUri(local)
-        }
         val requestedQuality = MusicQuality.fromApiLevel(uri.getQueryParameter(QUALITY_QUERY))
             ?: MusicQualityRuntime.selected
         val currentCookieHeader = cookieProvider()
         val fallbackRequest = fallbackRequest(uri, songId, requestedQuality)
-        val key = resolveKey(songId, requestedQuality, currentCookieHeader, fallbackRequest)
-
-        val resolved = resolveSongRequest(songId, requestedQuality, fallbackRequest)
+        val resolved = resolveSongRequest(songId, requestedQuality, fallbackRequest, currentCookieHeader)
+        // The cache and in-flight future hold immutable facts. Binding them to a queue entry
+        // happens here, not when a download, AutoMix analysis or explicit prefetch resolves.
+        val accepted = MusicQualityRuntime.publish(
+            songId, uri.getQueryParameter(ENTRY_QUERY), requestedQuality, resolved.report,
+        )
+        if (!accepted) Log.i(TAG, "Stale audio result ignored: song=$songId requested=${requestedQuality.apiLevel}")
+        if (resolved.report.local) return dataSpec.withUri(resolved.uri)
         val cacheKey = playbackCacheKey(
             songId = songId,
             quality = requestedQuality,
@@ -363,7 +352,7 @@ class NeteasePlaybackResolver(
         songId = songId,
         quality = quality,
         cookieHeader = cookieHeader,
-        fallbackIdentity = fallbackChain.cacheIdentity(),
+        fallbackIdentity = fallbackCacheIdentity(),
         metadataIdentity = fallbackRequest?.let {
             "${it.title}\u001f${it.artist}\u001f${it.durationMs.orZero()}"
         }.orEmpty(),
@@ -410,7 +399,6 @@ class NeteasePlaybackResolver(
      */
     private fun thirdPartyFallback(
         request: CrossProviderFallbackRequest?,
-        quality: MusicQuality,
         onDiagnostics: (List<PlaybackChannelOutcome>) -> Unit = {},
     ): ResolvedRequest? {
         if (request == null || !thirdPartySourcesEnabled()) {
@@ -432,16 +420,10 @@ class NeteasePlaybackResolver(
         }
         val winner = thirdPartyCoordinator.resolve(request, onDiagnostics = onDiagnostics) ?: return null
 
-        if (winner.bitrateKbps > 0) {
-            // 让 UI 显示真实音质，而不是继续显示用户选中的档位。
-            MusicQualityRuntime.recordActual(
-                songId = request.songId,
-                requested = quality,
-                actual = winner.bitrateKbps.toAudioQualityTier().toMusicQuality(quality),
-            )
-        }
         return ResolvedRequest(
             uri = Uri.parse(winner.url),
+            // A bitrate alone does not confirm a service-specific quality level.
+            report = PlaybackAudioReport(bitrate = winner.bitrateKbps.takeIf { it in 1..2_000_000 }?.times(1000)),
             headers = winner.headers,
             cacheIdentity = "tp:${winner.sourceId}",
             thirdPartyRequest = request,
@@ -555,6 +537,7 @@ class NeteasePlaybackResolver(
         private const val MELOX_SCHEME = "melox"
         private const val SONG_HOST = "song"
         private const val QUALITY_QUERY = "quality"
+        private const val ENTRY_QUERY = "entryId"
         private const val TITLE_QUERY = "title"
         private const val ARTIST_QUERY = "artist"
         private const val DURATION_QUERY = "durationMs"
@@ -579,12 +562,26 @@ class NeteasePlaybackResolver(
             "netease:v$PLAYBACK_CACHE_VERSION:$songId:${quality.apiLevel}:" +
                 "${cookieHeader.hashCode().toUInt().toString(16)}:${sourceIdentity.hashCode().toUInt().toString(16)}"
 
+        /** Only local MeloX song URIs carry queue identity. Never rewrite a provider/file or signed URL. */
+        internal fun withQueueSelection(uri: Uri, entryId: String?, quality: MusicQuality? = null): Uri {
+            if (!isSongUri(uri)) return uri
+            return uri.buildUpon().clearQuery().apply {
+                for (name in uri.queryParameterNames) {
+                    if (name == ENTRY_QUERY || (quality != null && name == QUALITY_QUERY)) continue
+                    uri.getQueryParameters(name).forEach { appendQueryParameter(name, it) }
+                }
+                quality?.let { appendQueryParameter(QUALITY_QUERY, it.apiLevel) }
+                entryId?.let { appendQueryParameter(ENTRY_QUERY, it) }
+            }.build()
+        }
+
         fun uriForSong(
             songId: Long,
             quality: MusicQuality = MusicQualityRuntime.selected,
             title: String? = null,
             artist: String? = null,
             durationMs: Long? = null,
+            entryId: String? = null,
         ): Uri = Uri.Builder()
             .scheme(MELOX_SCHEME)
             .authority(SONG_HOST)
@@ -594,6 +591,7 @@ class NeteasePlaybackResolver(
                 title?.takeIf(String::isNotBlank)?.let { appendQueryParameter(TITLE_QUERY, it) }
                 artist?.takeIf(String::isNotBlank)?.let { appendQueryParameter(ARTIST_QUERY, it) }
                 durationMs?.takeIf { it > 0L }?.let { appendQueryParameter(DURATION_QUERY, it.toString()) }
+                entryId?.let { appendQueryParameter(ENTRY_QUERY, it) }
             }
             .build()
     }

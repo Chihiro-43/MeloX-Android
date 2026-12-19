@@ -1655,13 +1655,13 @@
 <string name="settings_cli_title">CLI 模式</string>
 <string name="settings_cli_note">透過電腦 ADB 指令查詢狀態、控制播放和搜尋歌曲。預設關閉，僅允許 ADB shell 呼叫。</string>
 <string name="settings_cli_usage">電腦執行：python3 tools/melox_cli.py status\n支援 play / pause / next / previous / seek / queue / search / search-play；完整說明見 docs/CLI.md。</string>
-<string name="settings_general_system_font_off">MiSans 字型</string>
-<string name="settings_general_system_font_non_lyrics">除了歌詞以外使用系統字型</string>
-<string name="settings_general_system_font_all">全域使用系統字型</string>
-<string name="settings_general_system_font_download">下載 MiSans 字型</string>
-<string name="settings_general_system_font_downloading">正在下載 MiSans…</string>
-<string name="settings_general_system_font_installed">MiSans 已安裝</string>
-<string name="settings_general_system_font_remove">刪除 MiSans 字型</string>
+    <string name="settings_general_system_font_off">PingFangSC 字型</string>
+    <string name="settings_general_system_font_non_lyrics">除了歌詞以外使用系統字型</string>
+    <string name="settings_general_system_font_all">全域使用系統字型</string>
+    <string name="settings_general_system_font_download">下載 PingFangSC 字型</string>
+    <string name="settings_general_system_font_downloading">正在下載 PingFangSC…</string>
+    <string name="settings_general_system_font_installed">PingFangSC 已安裝</string>
+    <string name="settings_general_system_font_remove">刪除 PingFangSC 字型</string>
 <string name="autosync_model_delete_confirm">刪除此語言模型及其快取時間軸？之後可重新下載此功能。</string>
 <string name="autosync_dict_delete_confirm">刪除日語詞典？日文對齊前需要重新下載（約 24 MB）。</string>
 

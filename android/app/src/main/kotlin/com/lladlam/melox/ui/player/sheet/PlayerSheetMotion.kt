@@ -45,8 +45,31 @@ internal const val PlayerMiniContentFadeEnd = 0.8f
 internal const val PlayerPressHighlightFadeEnd = PlayerBackgroundHandoffEnd
 internal const val PlayerContentAppearStart = 0.3f
 internal const val PlayerContentAppearEnd = 0.9f
-// 基线：从播放页下拉关闭本来就有的那点纵向拉伸（ζ=0.9 的 top 弹簧）——**不要动**。
 internal const val PlayerReleasePositionDamping = 0.9f
+
+// Leave the mini bar toward the centre, then grow into the full-width endpoint.
+// The same path runs backwards on interruption; no second resize after handoff.
+internal fun playerImmersiveFlightRect(bounds: Rect, progress: Float): Rect {
+    val p = progress.coerceIn(0f, 1f)
+    if (p == 0f || p == 1f) return bounds
+    val arc = 4f * p * (1f - p)
+    val inset = bounds.width * 0.09f * arc
+    val drift = bounds.width * 0.12f * arc * (1f - p)
+    return Rect(bounds.left + inset + drift, bounds.top + inset,
+        bounds.right - inset + drift, bounds.bottom - inset)
+}
+
+internal fun playerPortraitFlightFade(progress: Float): Float =
+    sheetBlend((progress - 0.3f) / 0.65f)
+
+internal fun playerArtworkDetailAlpha(progress: Float): Float = sheetBlend((progress - .10f) / .67f)
+
+internal fun miniGlassHandoff(progress: Float): Float = 1f - sheetBlend(progress / .085f)
+
+private fun sheetBlend(value: Float): Float {
+    val p = value.coerceIn(0f, 1f)
+    return p * p * (3f - 2f * p)
+}
 // 迷你栏下沉（2026-11-28，**独立通道**，只在「上拉迷你栏 → 中途下拉 → 松手」时叠加）。
 // 不参与 morph/top，不参与 state，不改任何关闭曲线 ⇒ 不会把别的下拉变成完整页关闭动画。
 // 幅度 ∝ 松手速度，不设下限（拉回原位再松手 ≈ 0 ⇒ 直接收回）。
@@ -112,7 +135,7 @@ internal fun GlasmioBottomSheetState.syncPlaybackVisibility(hasCurrentMediaItem:
 
 internal fun easeInCubic(value: Float): Float = value.coerceIn(0f, 1f).let { it * it * it }
 internal fun easeOutCubic(value: Float): Float = 1f - easeInCubic(1f - value)
-internal fun playerBackgroundAlpha(progress: Float) = easeInCubic(progress / PlayerBackgroundHandoffEnd)
+internal fun playerBackgroundAlpha(progress: Float) = sheetBlend(progress / PlayerBackgroundHandoffEnd)
 
 /**
  * 转场玻璃的**投影强度**（0..1）。
@@ -141,7 +164,7 @@ internal fun playerTransitionShadowAlpha(progress: Float): Float {
 internal fun playerPressHighlightAlpha(progress: Float) = 1f - easeOutCubic(progress / PlayerPressHighlightFadeEnd)
 internal fun playerPressHighlightRect(sourceSize: Size, container: Rect) = Rect(container.topLeft, sourceSize)
 internal fun playerMiniContentAlpha(progress: Float) = 1f - easeOutCubic(progress / PlayerMiniContentFadeEnd)
-internal fun playerContentAlpha(progress: Float) = easeInCubic(
+internal fun playerContentAlpha(progress: Float) = sheetBlend(
     (progress - PlayerContentAppearStart) / (PlayerContentAppearEnd - PlayerContentAppearStart),
 )
 
@@ -468,6 +491,34 @@ internal fun playerFullContentRect(container: Rect, host: Rect): Rect {
     val scale = if (host.width > host.height) 1f else container.width / host.width.coerceAtLeast(1f)
     return Rect(container.topLeft, Size(host.width * scale, host.height * scale))
 }
+
+// The transition Canvas draws a full-size page translated and (portrait only) scaled
+// inside a clipped shell. The Compose controls still live at their final coordinates.
+// Keep the *drawn* frame, not the next animation tick, for hit testing a new DOWN.
+internal class PlayerInputFrame(
+    val host: Rect,
+    val shell: Rect,
+    val content: Rect,
+    val artwork: Rect? = null,
+    val artworkTarget: Rect? = null,
+) {
+    fun pressOffset(point: Offset): Offset? {
+        if (!host.isUsable() || !shell.contains(point) || !content.isUsable() || !content.contains(point)) return null
+        val onCover = artwork != null && artwork.contains(point) && artworkTarget?.isUsable() == true
+        val from = if (onCover) requireNotNull(artwork) else content
+        val to = if (onCover) requireNotNull(artworkTarget) else host
+        val logical = Offset(
+            to.left + (point.x - from.left) * to.width / from.width,
+            to.top + (point.y - from.top) * to.height / from.height,
+        )
+        return if (host.contains(logical)) logical - point else null
+    }
+}
+
+// Animation work (lyrics, background etc.) can remain throttled. Input ownership
+// depends on where the sheet is going, not whether the spring has completely stopped.
+internal val GlasmioBottomSheetState.acceptsPlayerInput: Boolean
+    get() = targetAnchor == expandedAnchor && !isDragging
 
 internal data class PlayerSheetMotionFrame(val bounds: Rect, val morphProgress: Float) {
     operator fun plus(other: PlayerSheetMotionFrame) = PlayerSheetMotionFrame(

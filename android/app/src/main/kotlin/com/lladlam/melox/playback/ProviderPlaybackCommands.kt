@@ -238,6 +238,7 @@ object ProviderPlaybackCommands {
                 if (neteaseId != null) {
                     NeteasePlaybackResolver.uriForSong(
                         songId = neteaseId,
+                        entryId = extras.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY),
                         quality = neteaseQuality,
                         title = title,
                         artist = artistText,

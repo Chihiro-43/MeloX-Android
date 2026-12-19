@@ -21,7 +21,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.ConcurrentHashMap
 
 object CrossProviderPlaybackPreferences {
     private const val PreferencesName = "melox_playback"
@@ -63,20 +62,6 @@ object CrossProviderPlaybackPreferences {
     }
 }
 
-object CrossProviderPlaybackRuntime {
-    private val sourceByNeteaseSong = ConcurrentHashMap<Long, MusicSource>()
-
-    fun record(songId: Long, source: MusicSource) {
-        sourceByNeteaseSong[songId] = source
-    }
-
-    fun sourceFor(songId: Long?): MusicSource? = songId?.let(sourceByNeteaseSong::get)
-
-    fun clear(songId: Long? = null) {
-        if (songId == null) sourceByNeteaseSong.clear() else sourceByNeteaseSong.remove(songId)
-    }
-}
-
 internal data class CrossProviderFallbackRequest(
     val songId: Long,
     val title: String,
@@ -93,7 +78,7 @@ internal data class CrossProviderFallbackResult(
     val resourceId: String,
     val url: String,
     val requestHeaders: Map<String, String>,
-    val actualQuality: AudioQualityTier,
+    val actualQuality: AudioQualityTier?,
     val expiresAtEpochMs: Long?,
 )
 
@@ -238,7 +223,7 @@ class CrossProviderPlaybackFallbackResolver(
                                 resourceId = match.id.value,
                                 url = resolution.url,
                                 requestHeaders = resolution.requestHeaders,
-                                actualQuality = resolution.actualQuality ?: resolution.requestedQuality,
+                                actualQuality = resolution.actualQuality,
                                 expiresAtEpochMs = resolution.expiresAtEpochMs,
                             )
                         }

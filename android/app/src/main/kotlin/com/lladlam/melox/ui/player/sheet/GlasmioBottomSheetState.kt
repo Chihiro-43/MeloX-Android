@@ -292,6 +292,8 @@ class GlasmioBottomSheetState(
             collapsedAnchor -> if (p <= 0f) newCollapsed else newCollapsed + newSpan * p
             else -> dismissed
         }
+        // A resize cancels the old job; never strand the sheet between anchors.
+        if (isTransitioning) settle(targetAnchor, PlayerSheetDefaults.spring(), 0.dp)
     }
 
     private fun settle(anchor: Int, spec: AnimationSpec<Dp>, velocity: Dp? = null) {
@@ -356,6 +358,12 @@ class GlasmioBottomSheetState(
             relocating = false
         }
     }
+    fun collapseImmediately() {
+        snapTo(collapsedBound)
+        targetAnchor = collapsedAnchor
+        onAnchorChanged(collapsedAnchor)
+    }
+
     fun snapTo(value: Dp) {
         motionJob?.cancel()
         isDragging = false
@@ -428,7 +436,7 @@ class GlasmioBottomSheetState(
         // 而向下甩/回拉会立刻关 —— 与 iOS 一致。
         val flungClosed = velocityDpPerSec <= -SheetFlingVelocityDpPerSec
         val shouldOpen = opens && !flungClosed
-        // Both directions use the critically damped sheet spring. A closing-page
+        // Both directions use the same spring. A closing-page
         // release gets its positional bounce from PlayerSheetRelease, not by
         // changing the collapsed capsule's size.
         settle(if (shouldOpen) expandedAnchor else collapsedAnchor,
@@ -538,3 +546,16 @@ fun rememberGlasmioBottomSheetState(
  */
 enum class HorizontalSwipeDirection { Left, Right }
 
+
+/** Keep the screen in the collapsed state for a drawn frame, never navigate after reversal. */
+internal suspend fun GlasmioBottomSheetState.awaitDetailHandoff(transitioning: () -> Boolean): Boolean {
+    var collapsedLastFrame = false
+    while (targetAnchor == collapsedAnchor && !isDragging) {
+        androidx.compose.runtime.withFrameNanos { }
+        if (targetAnchor != collapsedAnchor || isDragging) return false
+        val settled = isCollapsed && value == collapsedBound && !transitioning()
+        if (settled && collapsedLastFrame) return true
+        collapsedLastFrame = settled
+    }
+    return false
+}

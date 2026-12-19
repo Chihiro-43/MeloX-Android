@@ -60,9 +60,6 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import androidx.compose.material3.MaterialTheme
 import com.lladlam.melox.ui.glass.LocalPlayerGlasmioBackdrop
-import com.lladlam.melox.ui.glass.LocalPlayerGlassSnapshot
-import com.lladlam.melox.ui.glass.MeloXSnapshotBackdrop
-import com.lladlam.melox.ui.glass.rememberGlassWindowOrigin
 import com.lladlam.melox.ui.glass.MeloXGlasmioCaptureWhile
 import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
@@ -265,14 +262,9 @@ internal fun MeloXGlasmioQuickMenu(
     //   ⇒ 玻璃采到的是一片空白，材质只能吐一块中性灰（换封面/换背景，灰值都不动）。
     //   源窗口里 `PixelCopy` 拍平的整窗快照则包含一切合成结果 ⇒ 优先用它当背板。
     //   快照没就绪（弹出首帧）时才退回录制层。
-    val snapshotState = LocalPlayerGlassSnapshot.current
-    val windowOrigin = rememberGlassWindowOrigin()
-    val snapshotBackdrop = remember(snapshotState, windowOrigin) {
-        MeloXSnapshotBackdrop({ snapshotState.value }, windowOrigin)
-    }
-    val glassBackdrop = if (snapshotState.value != null) snapshotBackdrop else crossWindowBackdrop
-    val blurBackdrop = if (snapshotState.value != null) snapshotBackdrop else rawBackdrop
-    // local 未被 provide 时，读按钮侧 select 进来的活动锚点（同一单例）。
+    val snapshotBackdrop = com.lladlam.melox.ui.glass.rememberPlayerSnapshotBackdrop()
+    val glassBackdrop = snapshotBackdrop ?: crossWindowBackdrop
+    val blurBackdrop = snapshotBackdrop ?: rawBackdrop
     val anchorState = LocalGlasmioActionsAnchor.current
         ?: MeloXQuickMenuAnchorController.active
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
@@ -354,7 +346,7 @@ internal fun MeloXGlasmioQuickMenu(
 
         Box(modifier.fillMaxSize()) {
             GlasmioMenu(
-                expanded = visible,
+                expanded = com.lladlam.melox.ui.glass.playerGlassReady(visible),
                 onExpandedChange = { newExpanded ->
                     if (newExpanded) {
                         // 🔴 2026-11-16（打断动画）：收起动画中点中锚点按钮 ⇒ 反向重开

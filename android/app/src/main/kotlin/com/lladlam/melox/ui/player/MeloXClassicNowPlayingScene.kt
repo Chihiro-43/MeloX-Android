@@ -107,7 +107,8 @@ internal fun MeloXClassicNowPlayingScene(
                 ) {
                     Artwork(
                         state.artworkUrl,
-                        Modifier.weight(.46f).fillMaxWidth().classicArtworkGestures(state, page, onPageChanged).clip(RoundedCornerShape(18.dp)),
+                        fullCover = true,
+                        modifier = Modifier.weight(.46f).fillMaxWidth().classicArtworkGestures(state, page, onPageChanged).clip(RoundedCornerShape(18.dp)),
                     )
                     Column(Modifier.weight(.54f).widthIn(max = 560.dp), verticalArrangement = Arrangement.Center) {
                         ClassicMetadata(state) { onPageChanged(MeloXNowPlayingPage.Queue) }
@@ -119,7 +120,8 @@ internal fun MeloXClassicNowPlayingScene(
                 Box(Modifier.weight(1f).fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
                     Artwork(
                         state.artworkUrl,
-                        Modifier.size(if (tabletPortrait) 420.dp else minOf(availableWidth - 38.dp, availableHeight * .43f)).classicArtworkGestures(state, page, onPageChanged).clip(RoundedCornerShape(18.dp)),
+                        fullCover = true,
+                        modifier = Modifier.size(if (tabletPortrait) 420.dp else minOf(availableWidth - 38.dp, availableHeight * .43f)).classicArtworkGestures(state, page, onPageChanged).clip(RoundedCornerShape(18.dp)),
                     )
                 }
                 ClassicMetadata(state) { onPageChanged(MeloXNowPlayingPage.Queue) }
@@ -133,7 +135,8 @@ internal fun MeloXClassicNowPlayingScene(
                 ) {
                     Artwork(
                         state.artworkUrl,
-                        Modifier
+                        fullCover = true,
+                        modifier = Modifier
                             .weight(.40f)
                             .fillMaxWidth()
                             .classicArtworkGestures(state, page, onPageChanged)

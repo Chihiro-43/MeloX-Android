@@ -117,7 +117,11 @@ class NeteaseQualityClient(
                 ?.optJSONObject(0)
                 ?.let(::parsePrivilege)
             NeteaseAudioSnapshot(availability, privilege)
-        }.getOrDefault(NeteaseAudioSnapshot(SongAudioAvailability.Unknown, null))
+        }.getOrElse { error ->
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            Log.w(TAG, "Audio details unavailable: song=$songId reason=${error.javaClass.simpleName}")
+            NeteaseAudioSnapshot(SongAudioAvailability.Unknown, null)
+        }
     }
 
     fun playbackSourceBlocking(
@@ -217,16 +221,11 @@ class NeteaseQualityClient(
 
                 val actual = resolvedQuality(source, candidate)
 
-                MusicQualityRuntime.recordActual(
-                    songId = songId,
-                    requested = requestedQuality,
-                    actual = actual,
-                    bitrate = source.optInt("br").takeIf { it > 0 },
-                    format = source.optString("type").takeIf(String::isNotBlank),
-                )
+                val levelPresent = !source.isNull("level") && source.optString("level").isNotBlank()
                 Log.i(
                     TAG,
-                    "Playback quality resolved: song=$songId requested=${requestedQuality.apiLevel} candidate=${candidate.apiLevel} actual=${actual?.apiLevel ?: "unknown"} bitrate=${source.optInt("br")}",
+                    "Playback quality resolved: song=$songId requested=${requestedQuality.apiLevel} candidate=${candidate.apiLevel} actual=${actual?.apiLevel ?: "unknown"} bitrate=${source.optInt("br")} " +
+                        "levelPresent=$levelPresent detailKnown=${availability.isKnown}",
                 )
                 return NeteasePlaybackSource(
                     url = secureUrl(rawUrl),
@@ -258,19 +257,12 @@ class NeteaseQualityClient(
             ),
         )?.let { throw it }
 
-        MusicQualityRuntime.recordActual(
-            songId = songId,
-            requested = requestedQuality,
-            actual = MusicQuality.Standard,
-            bitrate = null,
-            format = "mp3",
-        )
-        Log.w(TAG, "Playback quality fallback: song=$songId requested=${requestedQuality.apiLevel} actual=standard authenticated=false")
+        Log.w(TAG, "Playback quality fallback: song=$songId requested=${requestedQuality.apiLevel} actual=unknown authenticated=false")
         return NeteasePlaybackSource(
             url = "https://music.163.com/song/media/outer/url?id=$songId",
             bitrate = null,
-            format = "mp3",
-            quality = MusicQuality.Standard,
+            format = null,
+            quality = null,
         )
     }
 
@@ -308,7 +300,7 @@ class NeteaseQualityClient(
         private const val MAX_DETAIL_CHARS = 160
 
         fun resolvedQuality(source: JSONObject, candidate: MusicQuality): MusicQuality? {
-            MusicQuality.fromApiLevel(source.optString("level"))?.let { return it }
+            MusicQuality.fromApiLevel(source.optString("level").trim().lowercase())?.let { return it }
             if (candidate == MusicQuality.Dolby) {
                 throw IOException("网易云未确认杜比全景声音质")
             }

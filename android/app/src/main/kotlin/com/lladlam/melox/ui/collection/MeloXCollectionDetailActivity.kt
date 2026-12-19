@@ -1,4 +1,5 @@
 package com.lladlam.melox.ui.collection
+import com.lladlam.melox.core.network.originalArtwork
 import com.lladlam.melox.ui.state.rememberRetainedPageState
 import android.app.Activity
 import android.content.Context
@@ -161,7 +162,7 @@ private fun AlbumScreen(id: Long, onBack: () -> Unit) {
         detail?.let { value ->
             item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AsyncImage(thumbnailArtwork(value.album.artworkUrl), value.album.name, contentScale = ContentScale.Crop, modifier = Modifier.size(210.dp).clip(RoundedCornerShape(16.dp)))
+                    AsyncImage(originalArtwork(value.album.artworkUrl), value.album.name, contentScale = ContentScale.Crop, modifier = Modifier.size(210.dp).clip(RoundedCornerShape(16.dp)))
                     Text(value.album.name, Modifier.padding(top = 15.dp), fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                     Text(value.album.artistText, Modifier.padding(top = 5.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
                     value.album.releaseDate?.let {

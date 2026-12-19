@@ -100,8 +100,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.LocalConfiguration
@@ -234,6 +232,8 @@ import com.lladlam.melox.ui.player.MiniPlayerInlineVerticalTravel
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.lladlam.melox.ui.player.MeloXIOSMiniPlayer
+import com.lladlam.melox.ui.player.sheet.PlayerClosingInput
+import com.lladlam.melox.ui.player.sheet.passesClosingInput
 import com.lladlam.melox.ui.player.sheet.PlayerBackgroundPageOvershootScale
 import com.lladlam.melox.ui.player.sheet.rememberMiniPlayerChromeMotion
 import com.lladlam.melox.ui.player.sheet.sheetGestures
@@ -328,6 +328,7 @@ internal fun rootBackTab(visibleTabs: List<AppTab>): AppTab =
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MeloXApp(
+    touchHost: com.lladlam.melox.MainActivity? = null,
     openNowPlayingRequest: Int = 0,
     openRecognitionRequest: Int = 0,
     clipboardLinkRequest: String? = null,
@@ -836,7 +837,7 @@ fun MeloXApp(
     //   播放页开合/拖拽/松手全部改由 meilox 单一状态源 `playerSheetState` +
     //   `PlayerSheetLayers`（ui/player/sheet/）驱动，与 meilox 逐字同源。
     // ★ 2026-10-15 配套「转场可打断」：**关闭落定那记「咚」的待发任务**。
-    //   关闭若被「点按抢回播放页」（或任何新的主状态变更）打断，这条延迟任务**必须撤销** ——
+    //   关闭若被新的主状态变更打断，这条延迟任务**必须撤销** ——
     //   否则它会带着旧计时在**打开途中**炸出一记无主的「咚」（听感上就是打开时莫名多了一下）。
     var playerSettleThumpJob by remember { mutableStateOf<Job?>(null) }
     // ⚠⚠⚠ 2026-10-04 修「下沉回弹偶尔消失」的历史注释：此前用 `playerClosingIntent`
@@ -848,15 +849,6 @@ fun MeloXApp(
     //   任何一起转场都能在任意帧从 sheet 读到确定方向。
     // ⚠ 必须在**每个**主状态变更点都写（openPlayer / closePlayer / intent 打开 /
     //     手势 seek 收起 / 手势释放 settle），漏一处就会留一条漏回弹的路径。
-    // ★ 2026-10-15 修「打断动画期间点底栏误触抢回」：mini 播放器在 window 中的命中矩形，
-    //   由 `MeloXIOSMiniPlayer` 实时上报、供 `MeloXIOSNowPlayingSharedHost` 限定 reopen 触发范围。
-    val miniPlayerHitRect = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    // ★ 2026-11-19：sheet 容器专用的**纯布局**迷你栏矩形（命中判断仍用上面那个视觉矩形）。
-    //   `miniPlayerHitRect` 的位置含 recede 变换、尺寸不含 ⇒ 两者错配，容器被推到右边出屏。
-    val miniPlayerLayoutRect = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    // sheet 容器侧上报的迷你栏矩形（root 坐标）。供「展开途中点迷你栏」的手势做命中判断；
-    // 未上报时为 null，手势会退回上面的视觉矩形 `miniPlayerHitRect`。
-    val miniBarHitRect = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val clipboardTarget = remember(clipboardLinkRequest, selectedSource) {
         if (selectedSource == MusicSource.Netease) {
             clipboardLinkRequest?.let(NeteaseClipboardLink::parse)
@@ -887,9 +879,7 @@ fun MeloXApp(
             //   继续非 null。若不清掉，本次展开的几何/转场 alpha 仍被拽向迷你栏
             //   ⇒ 「卡住一下，然后没有动画直接跳变到播放页」。
             //   `PlayerSheetSink` 同理（下沉位移朝下，与展开相反）。
-            playerSheetLayers.cancelClosingChannels()
-            // ✅ 单一状态源：只驱动 sheet（meilox 口径，`PlayerSheetRenderer.kt:124-126`）
-            playerSheetState.expand(com.lladlam.melox.ui.player.sheet.playerSheetSpring())
+            playerSheetLayers.expand()
         }
     }
     val closePlayer: () -> Unit = {
@@ -902,18 +892,8 @@ fun MeloXApp(
         playerSettleThumpJob?.cancel()
         playerSettleThumpJob = null
         // ✅ 单一状态源：只驱动 sheet（meilox 口径，`PlayerSheetRenderer.kt:128-130`）
-        playerSheetState.collapse(com.lladlam.melox.ui.player.sheet.playerSheetSpring())
+        playerSheetLayers.collapse()
     }
-    // 🔴 2026-12-16（用户：「点击进入艺人页，他在播放页什么位置，就残留什么位置」）：
-    //   歌名菜单跳艺人 / 专辑 / 歌单详情走这条 —— 不跑 spring，直接 snap 到收起锚点。
-    //   普通收起有几百毫秒动画，详情页几乎同时淡入，播放页大字歌名按**原位置**透过还没
-    //   画实的页面显示，直到动画结束才消失。
-    //   ⚠ 只用于「跳转前收起」；手按返回 / 下拉收起仍走上面的动画路径（观感不变）。
-    val closePlayerNow: () -> Unit = {
-        playerSheetLayers.cancelClosingChannels()
-        playerSheetState.snapTo(playerSheetState.collapsedBound)
-    }
-
     // ★ 帧率：播放页转场（morph）**全程锁定高刷**（2026-10-16 修「120-60-120」）。
     //   症状：点开 / 收起播放页，帧率 120→60→120，中段掉到 60Hz。
     //   根因（已定位）：morph 在 `SharedTransitionLayout` 的 overlay 里飞行，主 decor
@@ -1129,9 +1109,7 @@ fun MeloXApp(
             playerSettleThumpJob = null
             // 🔴 2026-12-14：与 `openPlayer` 同一条口径 —— 展开前无条件撤销上一轮
             //   关闭遗留的回弹（`PlayerSheetRelease`）与下沉（`PlayerSheetSink`）。
-            playerSheetLayers.cancelClosingChannels()
-            // ✅ 单一状态源：与 `openPlayer` 同一条路径，只驱动 sheet。
-            playerSheetState.expand(com.lladlam.melox.ui.player.sheet.playerSheetSpring())
+            playerSheetLayers.expand()
         }
     }
 
@@ -1261,10 +1239,15 @@ fun MeloXApp(
         }
     }
 
-    // 本布局根在 root 坐标系里的原点：手势拿到的是本节点**局部**坐标，
-    // 要跟 root 坐标的 `miniBarHitRect` 比命中，必须先加这个原点。
-    var rootOriginInRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-
+    val activity = touchHost ?: androidx.activity.compose.LocalActivity.current as? com.lladlam.melox.MainActivity
+    DisposableEffect(activity, playerSheetLayers, sheetInsetView) {
+        val handler = com.lladlam.melox.ui.player.sheet.OpeningTouch(playerSheetLayers, sheetInsetView)
+        activity?.openingTouch = handler
+        onDispose {
+            if (activity?.openingTouch === handler) activity.openingTouch = null
+            handler.cancel()
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1276,53 +1259,6 @@ fun MeloXApp(
             .onGloballyPositioned { coords ->
                 val origin = coords.positionInWindow()
                 chromeOcclusion.originVerified = origin.x == 0f && origin.y == 0f
-                // 同一个布局回调里顺手记下根原点：手势拿到的是本节点局部坐标，
-                // 要跟 root 坐标的迷你栏矩形比命中，必须先加上它。
-                rootOriginInRoot = origin
-            }
-            // 🔴 关闭动画（返回）途中再点迷你栏 ⇒ 翻转成进入动画。
-            //   `collapsedAnchor = 1` / `expandedAnchor = 2`（见 GlasmioBottomSheetState），
-            //   所以 `targetAnchor == 1` 就是「正在往收起跑」= 返回动画。
-            //   这一下如果不在这里翻译成 openPlayer()，会被 sheet 的 host 吃掉 ——
-            //   迷你栏自己的 onClick 在转场期收不到，表现就是「点了没反应、动画停在半路」。
-            //   判据「总位移 ≤ touchSlop 且 按下时长 ≤ longPressTimeout」= 一次点击。
-            .pointerInput(playerSheetState) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val downEvent = awaitPointerEvent(PointerEventPass.Initial)
-                        val down = downEvent.changes.firstOrNull { it.changedToDown() } ?: continue
-                        if (!playerSheetState.isTransitioning) continue
-                        if (playerSheetState.targetAnchor != 1) continue
-                        var maxDistance = 0f
-                        var lastUptime = down.uptimeMillis
-                        var pressed = true
-                        val pointerId = down.id
-                        while (pressed) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            for (change in event.changes) {
-                                if (change.id != pointerId) continue
-                                change.consume()
-                                lastUptime = change.uptimeMillis
-                                maxDistance = kotlin.math.max(
-                                    maxDistance,
-                                    (change.position - down.position).getDistance(),
-                                )
-                                if (!change.pressed) {
-                                    pressed = false
-                                }
-                            }
-                        }
-                        val isTap = maxDistance <= viewConfiguration.touchSlop &&
-                            lastUptime - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis
-                        if (isTap) {
-                            val miniRect = miniBarHitRect.value ?: miniPlayerHitRect.value
-                            val tapInRoot = rootOriginInRoot + down.position
-                            if (miniRect == null || miniRect.contains(tapInRoot)) {
-                                openPlayer()
-                            }
-                        }
-                    }
-                }
             },
     ) {
       // This is intentionally a small, stable source layer. It gives every
@@ -1368,6 +1304,12 @@ fun MeloXApp(
             //     `derivedStateOf { playerBottomSheetState.isContentVisible }`
             //   （上面注释一直写着"同口径"，但实现漏了这层）。derived 只在**布尔翻转**时
             //   向下游通知：开合期间 `isContentVisible` 恒 true ⇒ 结果不翻转 ⇒ 0 次重组。
+            val closingInput = remember(playerSheetLayers) { PlayerClosingInput() }
+            val passPlayerInput by remember(playerSheetLayers) {
+                derivedStateOf {
+                    closingInput.active(playerSheetState.passesClosingInput(playerSheetLayers.isTransitioningStrict))
+                }
+            }
             val fullPlayerVisible by remember(playerSheetState, playbackState) {
                 derivedStateOf {
                     playbackState.hasMedia && playerSheetState.isContentVisible
@@ -2069,8 +2011,9 @@ fun MeloXApp(
                         Modifier
                             .matchParentSize()
                             .drawBehind {
-                                val t = recedeFraction()
-                                if (t <= 0.001f) return@drawBehind
+                                if (MeloXSettingsRuntime.reduceMotion) return@drawBehind
+                                val t = playerOpenProgressState.value
+                                if (t <= 0f) return@drawBehind
                                 val alpha = MeloXPlayerRecede.PageScrimAlpha * t
                                 drawRect(Color.Black.copy(alpha = alpha))
                             },
@@ -2397,6 +2340,7 @@ fun MeloXApp(
                             if (miniSideRailNow && playbackState.hasMedia) {
                                 val meta = meiloxPlayerConnection.mediaMetadata.value
                                 MeloXSideMiniRail(
+                                    canOpen = !passPlayerInput,
                                     artworkUrl = playbackState.artworkUrl,
                                     title = meta?.title.orEmpty(),
                                     artist = meta?.artists?.joinToString(" / ").orEmpty(),
@@ -2466,14 +2410,11 @@ fun MeloXApp(
             //   pinned 口径：三端（迷你栏 / 播放页 / overlay）必须拿到**同一份**
             //   `Pair<url, Painter>`，否则 `sharesArtwork` 的 `artworkSourceAvailable`
             //   与 overlay 的实际绘制会分叉。
-            val meiloxSharedArtwork =
-                com.lladlam.melox.ui.player.meilox.rememberMeiloxArtwork(playbackState.artworkUrl)
-            androidx.compose.runtime.CompositionLocalProvider(
-                com.lladlam.melox.ui.player.sheet.LocalPlayerArtwork provides meiloxSharedArtwork,
-            ) {
+            com.lladlam.melox.ui.player.meilox.ProvideMeiloxArtwork(playbackState.artworkUrl, playerSheetLayers) {
                 // meilox `Player.kt:265` 同构：Box 包住「sheet + overlay」，两者是兄弟。
                 androidx.compose.foundation.layout.Box(
-                    Modifier.fillMaxSize(),
+                    (if (passPlayerInput) closingInput.outer else Modifier)
+                        .fillMaxSize().zIndex(if (fullPlayerVisible) 20f else 0f),
                 ) {
                 // 🔴🔴 2026-12-12（用户：「选左，放在左半屏；选右，放在右半屏。底栏也这样修复」）：
                 //   横屏分屏时**可见的迷你栏其实是 sheet 的 collapsedContent 画的那一份**
@@ -2575,6 +2516,21 @@ fun MeloXApp(
                 val miniSideRailNow = splitChromeNow &&
                     MeloXSettingsRuntime.splitNavigationPosition.isSideRail &&
                     MeloXSettingsRuntime.splitMiniPlayerPosition.isSideRail
+                // A separate hit target behind the player, above the whole outgoing page.
+                // Not clipped, scaled or translated with the moving glass. Also catches
+                // gaps between controls after the animation has handed off to live views.
+                if (passPlayerInput) {
+                    Box(Modifier.fillMaxSize().zIndex(22f).then(closingInput.shield))
+                } else if (fullPlayerVisible) {
+                    Box(Modifier.fillMaxSize().zIndex(19f).pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    })
+                }
                 com.lladlam.melox.ui.player.sheet.MeloxBottomSheetPlayer(
                     state = playerSheetState,
                     layers = playerSheetLayers,
@@ -2870,13 +2826,7 @@ fun MeloXApp(
                                     .padding(
                                         horizontal = if (landscapeUnifiedNow) 0.dp
                                         else MeloXChromeHorizontalMargin,
-                                    )
-                                    // 迷你栏整条在 root 坐标里的矩形 —— 手势判「这一下点在迷你栏上」的唯一依据。
-                                    // ⚠ 不能拿下面的 `onCoverBoundsChanged`：那是**封面小方块**，
-                                    //   高度只有 36dp 左右，点在文字/按钮区域会判不中 ⇒ 点击被吞。
-                                    .onGloballyPositioned {
-                                        miniBarHitRect.value = it.boundsInRoot()
-                                    },
+                                    ),
                                 backdrop = glasmioChromeBackdrop,
                                 // 🔴 2026-12-06 毛玻璃档用 kyant0 引擎（与底栏 nav 胶囊同源），
                                 //   喂底栏同一背板 `bottomChromeBackdrop` ⇒ 全表面高斯模糊 + 同款白纱。
@@ -2901,7 +2851,6 @@ fun MeloXApp(
                                     }
                                 },
                                 onClick = openPlayer,
-                                onCoverBoundsChanged = { miniPlayerHitRect.value = it },
                                 onMoreClick = {},
                                 // 🔴🔴 2026-12-16（用户：「歌词按钮和队列按钮，点击会进入对应的页」）：
                                 //   打开播放页并把 page 落到对应子页。
@@ -3018,18 +2967,6 @@ fun MeloXApp(
                         MeloXIOSNowPlayingSharedHost(
                             state = playbackState,
                             onDismiss = closePlayer,
-                            onDismissNow = closePlayerNow,
-                            // ★ 转场可打断（2026-10-15）：关闭动画进行中，在播放面上点按一次
-                            //   = 抢回播放页。与点迷你栏**同一条链路**（`openPlayer`）
-                            //   ⇒ 动画从当前 fraction 连续回 1f，不跳变。
-                            onReopen = openPlayer,
-                            // ⛔ 2026-12-03 13:3x 实测否决：`shellGeometryFromSheet = true`
-                            //   （几何交给外层 sheet、宿主保持 fillMaxSize ⇒ 内容不逐帧重测）
-                            //   并未消掉那 17-19 次全屏纹理上传（实测 12/14/19），而且
-                            //   同脚本三次 flush 反而更差（mean 6.69 / p90 15.55 / max 43.14
-                            //   vs 默认 4.29 / 7.89 / 24.62）⇒ 那条 904 宽漂移纹理**不是**
-                            //   `RemeasureToBounds` 重测产生的。已还原默认 false。
-                            miniPlayerHitRect = miniPlayerHitRect,
                             onNavigateSearch = stableNavigateSearch,
                             onOpenPlaybackSettings = stableOpenPlaybackSettings,
                             onLocalMetadataChanged = stableLocalMetadataChanged,
@@ -3104,7 +3041,7 @@ fun MeloXApp(
                     com.lladlam.melox.ui.player.sheet.PlayerSheetArtworkOverlay(playerSheetLayers)
                 }
                 }  // Box(fillMaxSize) = meilox Player.kt 的 Box
-            }  // CompositionLocalProvider(LocalPlayerArtwork = meiloxSharedArtwork)
+            }  // ProvideMeiloxArtwork
 
         }
 
@@ -4900,6 +4837,7 @@ private val MeloXSideMiniRailHeight = 236.dp
  */
 @Composable
 private fun MeloXSideMiniRail(
+    canOpen: Boolean,
     artworkUrl: String?,
     title: String,
     artist: String,
@@ -4920,7 +4858,7 @@ private fun MeloXSideMiniRail(
             // ── 封面 + 标题 + 歌手（整块点击 = 打开播放页，与横向迷你栏同语义）──
             val artwork = com.lladlam.melox.ui.player.meilox.rememberMeiloxArtwork(artworkUrl)
             Column(
-                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick),
+                Modifier.fillMaxWidth().clickable(enabled = canOpen, role = Role.Button, onClick = onClick),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(

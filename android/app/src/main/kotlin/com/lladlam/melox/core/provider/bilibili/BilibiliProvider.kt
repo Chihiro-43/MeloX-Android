@@ -252,6 +252,63 @@ class BilibiliProvider(
     suspend fun searchReplacementCandidates(query: String, pageSize: Int = 20): List<MusicTrack> =
         searchSongs(query, page = 1, pageSize = pageSize.coerceIn(1, 50)).items
 
+    // A cover lookup is speculative: never resolve every search result's part list.
+    internal fun coverChoices(title: String, artist: String, durationMs: Long, broad: Boolean): List<MvChoice> {
+        if (title.isBlank() || artist.isBlank() || durationMs <= 0) return emptyList()
+        val keyword = "${mvArtist(artist)} ${mvTitle(title)}" + if (broad) "" else " MV"
+        val params = mapOf("keyword" to keyword, "search_type" to "video", "page" to "1", "page_size" to "20")
+        val search = cachedWbiGet("cover-mv", "/x/web-interface/wbi/search/type", params, BilibiliApiCache.Search)
+        android.util.Log.i("MeloXMv", "search broad=$broad code=${search.optInt("code")}")
+        val items = search.data().optJSONArray("result")?.objects().orEmpty()
+        var parsed = 0
+        var near = 0
+        val choices = items.mapNotNull { item ->
+            val length = mvDuration(item.optString("duration")) ?: return@mapNotNull null
+            parsed++
+            val diff = kotlin.math.abs(length - durationMs)
+            if (diff > 15_000L) return@mapNotNull null
+            near++
+            val bv = item.optString("bvid").takeIf { it.matches(Regex("BV[A-Za-z0-9]{10}")) } ?: return@mapNotNull null
+            val name = cleanTitle(item.optString("title")).replace("&amp;", "&").replace("&#39;", "'")
+            if (name.isBlank()) return@mapNotNull null
+            val author = cleanTitle(item.optString("author"))
+            val score = mvMatchScore(title, artist, durationMs, name, length, author)
+            MvChoice(bv, item.optLong("cid"), name, author, length, score)
+        }.distinctBy { it.bvid }.sortedWith(compareByDescending<MvChoice> { it.score }.thenBy { kotlin.math.abs(it.length - durationMs) })
+        android.util.Log.i("MeloXMv", "results=${items.size} duration=$parsed near15s=$near candidates=${choices.size} auto=${choices.count { it.score != null }}")
+        return choices
+    }
+
+    internal fun coverMv(durationMs: Long, identity: String?, choice: MvChoice?, manual: Boolean): BilibiliMv? {
+        val direct = identity?.let(::parseIdentity)
+        val (bvid, cid) = direct ?: run {
+            val best = choice ?: return null
+            best.bvid to (best.cid.takeIf { it > 0 } ?: view(best.bvid).optLong("cid"))
+        }
+        if (cid <= 0 || !bvid.matches(Regex("BV[A-Za-z0-9]{10}"))) return null
+        val data = wbiGet("/x/player/wbi/playurl", mapOf("bvid" to bvid, "cid" to cid.toString(),
+            "fnval" to "4048", "qn" to "64", "fnver" to "0")).also {
+            android.util.Log.i("MeloXMv", "playurl code=${it.optInt("code")}")
+        }.data()
+        val dash = data.optJSONObject("dash") ?: return null
+        val actual = data.optLong("timelength").takeIf { it > 0L } ?: dash.optLong("duration") * 1000L
+        val tolerance = if (manual) 15_000L else mvTolerance(durationMs)
+        if (direct == null && (actual <= 0 || kotlin.math.abs(actual - durationMs) > tolerance)) return null
+        fun JSONObject.link(): String? = mvCdnUrl(optString("baseUrl").ifBlank { optString("base_url") })
+            ?: (optJSONArray("backupUrl") ?: optJSONArray("backup_url"))?.let { urls ->
+                (0 until urls.length()).firstNotNullOfOrNull { mvCdnUrl(urls.optString(it)) }
+            }
+        fun JSONObject.stream(): MvStream? = link()?.let { url ->
+            MvStream(url, "${optInt("id")}:${optString("codecs")}:${optInt("bandwidth")}")
+        }
+        val video = dash.optJSONArray("video")?.objects()?.filter {
+            (it.optInt("codecid") == 7 || it.optString("codecs").startsWith("avc1")) && it.optInt("id") in 1..64
+        }?.sortedByDescending { it.optInt("id") }?.firstNotNullOfOrNull { it.stream() } ?: return null
+        val audio = dash.optJSONArray("audio")?.objects()?.filter { it.optInt("id") in SafeAndroidAudioIds }
+            ?.sortedByDescending { it.optInt("bandwidth") }?.firstNotNullOfOrNull { it.stream() }
+        return BilibiliMv(bvid, cid, video, audio)
+    }
+
     override suspend fun resolvePlayback(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution {
         val metadata = track.providerMetadata as? ProviderTrackMetadata.Bilibili
             ?: parseIdentity(track.id.value)?.let { ProviderTrackMetadata.Bilibili(it.first, it.second) }

@@ -139,6 +139,7 @@ fun MeloXSongActionsOverlay(
     visible: Boolean,
     onDismiss: () -> Unit,
     playbackState: MeloXPlaybackUiState? = null,
+    playerMenu: Boolean = false,
     onNavigateSearch: ((String, MeloXSearchKind) -> Unit)? = null,
     sourcePlaylist: MeloXDownloadPlaylistRef? = null,
     sourceOwnedPlaylistId: Long? = null,
@@ -377,6 +378,9 @@ fun MeloXSongActionsOverlay(
     //   「前往专辑 / 前往歌手」已由歌名菜单（MeloXPlaybackTitleMenu 的「专辑 / 艺人」
     //   两项）承载，大菜单里保留会重复 ⇒ 从大菜单删掉这两项（leading 只剩
     //   移出歌单 / 一起听）。itemCount 随 mainActions.size 自动收缩。
+    val videoMenu = playbackState?.coverVideo?.takeIf { playerMenu && it.showMenu }
+    var videoAfterClose by remember(videoMenu) { mutableStateOf<VideoMenuAction?>(null) }
+    LaunchedEffect(visible) { if (visible) videoAfterClose = null }
     val mainActions: List<MeloXMoreAction> = run {
         val leading = listOfNotNull(
             sourceOwnedPlaylistId?.let { playlistId ->
@@ -511,7 +515,23 @@ fun MeloXSongActionsOverlay(
                 }
             } else null,
         )
-        leading + actions
+        val videoActions = buildList {
+            videoMenu?.let { session ->
+                if (session.canPlayFull) add(MeloXMoreAction(stringResource(R.string.mv_play), MeloXSymbol.Play) {
+                    videoAfterClose = VideoMenuAction.Play
+                    onDismiss()
+                })
+                if (session.canChange) add(MeloXMoreAction(stringResource(R.string.mv_change), MeloXSymbol.Refresh) {
+                    videoAfterClose = VideoMenuAction.Change
+                    onDismiss()
+                })
+                add(MeloXMoreAction(stringResource(if (session.static) R.string.mv_resume else R.string.mv_still), MeloXSymbol.Play) {
+                    session.toggleStill()
+                    onDismiss()
+                })
+            }
+        }
+        videoActions + leading + actions
     }
     MeloXGlasmioQuickMenu(
         visible = visible && isMainPage,
@@ -524,7 +544,11 @@ fun MeloXSongActionsOverlay(
         //   子页 sheet（Dialog 独立 Window）才允许弹出 —— 见 `subPageGate` 的说明。
         //   ⚠ `onClosed` 走库的关闭分支（`transitionStarted → onClosed`），收起时也触发，
         //     此时 page 已回 Main，子页 sheet 本来就不该显示，放行无害。
-        onClosed = { subPageGate = true },
+        onClosed = {
+            subPageGate = true
+            videoMenu?.afterMenuClosed(videoAfterClose)
+            videoAfterClose = null
+        },
     ) { menuBackdrop, _ ->
         mainActions.forEach { action ->
             MeloXQuickMenuRow(

@@ -50,7 +50,6 @@ import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.network.MeloXSearchKind
-import com.lladlam.melox.core.network.MeloXSearchMediaItem
 import com.lladlam.melox.core.network.NeteaseUniversalSearchClient
 import com.lladlam.melox.playback.MeloXPlaybackModeRuntime
 import com.lladlam.melox.playback.PlaybackTrackIdentity
@@ -68,13 +67,11 @@ import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.material3.MaterialTheme
 import com.lladlam.melox.ui.glass.LocalPlayerGlasmioBackdrop
-import com.lladlam.melox.ui.glass.LocalPlayerGlassSnapshot
-import com.lladlam.melox.ui.glass.MeloXSnapshotBackdrop
-import com.lladlam.melox.ui.glass.rememberGlassWindowOrigin
 import com.lladlam.melox.ui.glass.MeloXGlasmioCaptureWhile
 import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
@@ -90,15 +87,6 @@ private const val TitleMenuHitGateMs = 620L
 
 /** Player hosts provide this so a title-menu destination can collapse first. */
 internal val LocalMeloXPlayerCollapse = compositionLocalOf<(() -> Unit)?> { null }
-
-/**
- * 🔴 2026-12-16：跳转艺人 / 专辑 / 详情页必须用**瞬时**收起。
- * 普通 [LocalMeloXPlayerCollapse] 走 spring 收起动画，页面几乎同时入场；在页面淡入的那
- * 几百毫秒里，播放页的歌名仍停在**它原来的位置**透出来（用户：「他在播放页什么位置，
- * 就残留什么位置」）。这里让宿主把 sheet 直接 snap 到 collapsed，跳转时下面已经是干净的
- * 迷你栏 / 主页，不再有歌名残留。
- */
-internal val LocalMeloXPlayerCollapseNow = compositionLocalOf<(() -> Unit)?> { null }
 
 /**
  * Tap on the now-playing title opens the liquid-glass menu with the same
@@ -135,7 +123,7 @@ internal fun MeloXPlaybackTitleMenu(
     val app = context.applicationContext
     // 上游 0.7.5：播放页宿主提供「先收起播放器」回调（详情页跳转前收起，避免两页叠开）。
     val collapsePlayer = LocalMeloXPlayerCollapse.current
-    val collapsePlayerNow = LocalMeloXPlayerCollapseNow.current
+    val sheet = com.lladlam.melox.ui.player.sheet.LocalPlayerSheet.current
     val scope = rememberCoroutineScope()
     val client = remember(app) {
         NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
@@ -175,13 +163,9 @@ internal fun MeloXPlaybackTitleMenu(
     val crossWindowBackdrop = rememberCrossWindowBackdrop(rawBackdrop)
     // 🔴🔴 2026-12-15（品红探针实证）：录制层跨窗口重放只带出矢量内容（封面/背景模糊层全丢），
     //   玻璃采不到东西只能吐中性灰 ⇒ 优先用源窗口 PixelCopy 拍平的整窗快照。
-    val snapshotState = LocalPlayerGlassSnapshot.current
-    val windowOrigin = rememberGlassWindowOrigin()
-    val snapshotBackdrop = remember(snapshotState, windowOrigin) {
-        MeloXSnapshotBackdrop({ snapshotState.value }, windowOrigin)
-    }
-    val glassBackdrop = if (snapshotState.value != null) snapshotBackdrop else crossWindowBackdrop
-    val blurBackdrop = if (snapshotState.value != null) snapshotBackdrop else rawBackdrop
+    val snapshotBackdrop = com.lladlam.melox.ui.glass.rememberPlayerSnapshotBackdrop()
+    val glassBackdrop = snapshotBackdrop ?: crossWindowBackdrop
+    val blurBackdrop = snapshotBackdrop ?: rawBackdrop
     // 🔴🔴 2026-12-15（真机实证：菜单弹出来了，但歌名/歌手文字原地不动，完全没有 glasmio
     //   那种「文字缩小 + 变淡 + 被吸进菜单」）：**锚点实例对不上**。
     //   · 文字 Column 挂的是 `ownTitleAnchor`（portal 建在这枚上）；
@@ -245,6 +229,38 @@ internal fun MeloXPlaybackTitleMenu(
         failed = loaded == null
         resolving = false
         return loaded
+    }
+
+    var navigating by remember { mutableStateOf(false) }
+    fun openDetail(kind: MeloXSearchKind, close: () -> Unit) {
+        if (navigating || !expanded) return
+        navigating = true
+        val mediaId = state.mediaId
+        scope.launch {
+            try {
+                val song = resolvedDetail() ?: return@launch
+                val id = (if (kind == MeloXSearchKind.Artists) song.artistId else song.albumId) ?: return@launch
+                if (!expanded || state.mediaId != mediaId) return@launch
+                expanded = false
+                close()
+                // The popup owns a copy of the title until its exit morph releases the anchor.
+                androidx.compose.runtime.snapshotFlow {
+                    expanded || (!ownTitleAnchor.isAcquired && !ownTitleAnchor.isLiveSourceHidden)
+                }.first { it }
+                androidx.compose.runtime.withFrameNanos { }
+                if (expanded || state.mediaId != mediaId) return@launch
+                val open: () -> Unit = {
+                    if (kind == MeloXSearchKind.Artists) MeloXCollectionDetailActivity.launchArtist(context, id)
+                    else MeloXCollectionDetailActivity.launchAlbum(context, id)
+                }
+                if (sheet != null) sheet.collapseThenNavigate(open) else {
+                    collapsePlayer?.invoke()
+                    open()
+                }
+            } finally {
+                navigating = false
+            }
+        }
     }
 
     LaunchedEffect(expanded, neteaseId) {
@@ -363,7 +379,7 @@ internal fun MeloXPlaybackTitleMenu(
             //   均安全。点击歌名时 bind 锚点 → 库 acquire → 弹液滴菜单。
             if (anchorState != null) {
                 GlasmioMenu(
-                    expanded = expanded,
+                    expanded = com.lladlam.melox.ui.glass.playerGlassReady(expanded),
                     onExpandedChange = { newExpanded ->
                         if (newExpanded) {
                             // 🔴 2026-11-16（打断动画）：收起动画中点中歌名（锚点 rect）
@@ -403,24 +419,7 @@ internal fun MeloXPlaybackTitleMenu(
                                 subtitle = detail?.artists?.takeIf(String::isNotBlank) ?: state.artist,
                                 enabled = neteaseId != null,
                             ) {
-                                scope.launch {
-                                    val target = resolvedDetail() ?: return@launch
-                                    val artistId = target.artistId ?: return@launch
-                                    expanded = false
-                                    close()
-                                    // 上游 0.7.5：跳转前先收起播放器（与上游详情页行为一致）。
-                                    // 先瞬时收起再跳页（spring 动画会让歌名在页面淡入期残留）。
-                                    (collapsePlayerNow ?: collapsePlayer)?.invoke()
-                                    MeloXCollectionDetailActivity.launch(
-                                        context,
-                                        MeloXSearchMediaItem(
-                                            id = artistId,
-                                            kind = MeloXSearchKind.Artists,
-                                            title = target.artists,
-                                            artworkUrl = target.artworkUrl,
-                                        ),
-                                    )
-                                }
+                                openDetail(MeloXSearchKind.Artists, close)
                             }
                             TitleMenuRow(
                                 backdrop = menuBackdrop,
@@ -431,25 +430,7 @@ internal fun MeloXPlaybackTitleMenu(
                                 subtitle = detail?.album?.takeIf(String::isNotBlank) ?: state.album,
                                 enabled = neteaseId != null,
                             ) {
-                                scope.launch {
-                                    val target = resolvedDetail() ?: return@launch
-                                    val albumId = target.albumId ?: return@launch
-                                    expanded = false
-                                    close()
-                                    // 上游 0.7.5：跳转前先收起播放器（与上游详情页行为一致）。
-                                    // 先瞬时收起再跳页（spring 动画会让歌名在页面淡入期残留）。
-                                    (collapsePlayerNow ?: collapsePlayer)?.invoke()
-                                    MeloXCollectionDetailActivity.launch(
-                                        context,
-                                        MeloXSearchMediaItem(
-                                            id = albumId,
-                                            kind = MeloXSearchKind.Albums,
-                                            title = target.album,
-                                            subtitle = target.artists,
-                                            artworkUrl = target.artworkUrl,
-                                        ),
-                                    )
-                                }
+                                openDetail(MeloXSearchKind.Albums, close)
                             }
                             TitleMenuRow(
                                 backdrop = menuBackdrop,

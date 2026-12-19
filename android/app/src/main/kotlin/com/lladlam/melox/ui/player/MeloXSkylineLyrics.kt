@@ -146,7 +146,8 @@ internal fun MeloXSkylineLyricsPanel(
                         }
                         Artwork(
                             playback.artworkUrl,
-                            skylineArtModifier.size(132.dp).clip(RoundedCornerShape(20.dp)),
+                            fullCover = true,
+                            modifier = skylineArtModifier.size(132.dp).clip(RoundedCornerShape(20.dp)),
                         )
                         Text(
                             playback.title,

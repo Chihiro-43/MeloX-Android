@@ -13,10 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -30,12 +28,9 @@ import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.ui.glass.LocalPlayerGlasmioBackdrop
 import com.lladlam.melox.ui.glass.MeloXGlasmioCaptureWhile
-import com.lladlam.melox.ui.glass.MeloXSnapshotBackdrop
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXSymbolVariant
-import com.lladlam.melox.ui.glass.capturePlayerGlassSnapshot
-import com.lladlam.melox.ui.glass.rememberGlassWindowOrigin
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
@@ -116,20 +111,14 @@ internal fun MeloXPlaylistCascadingMenu(
 
     // ── 背板：先拍一张源窗口整窗快照，没有才退回跨窗口录制层 ──
     MeloXGlasmioCaptureWhile(true)
-    val view = LocalView.current
-    var snapshot by remember(playlist.id) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(playlist.id) {
-        // 等一帧：此刻 Popup 还没建立，快照拍到的才是「菜单打开前的页面」。
-        withFrameNanos { }
-        snapshot = capturePlayerGlassSnapshot(view)
-    }
+    val feed = com.lladlam.melox.ui.glass.rememberPlayerGlassFeed(active = true)
     val fallbackBackdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
     val rawBackdrop = LocalPlayerGlasmioBackdrop.current ?: fallbackBackdrop
     val crossWindowBackdrop = rememberCrossWindowBackdrop(rawBackdrop)
-    val windowOrigin = rememberGlassWindowOrigin()
-    val snapshotBackdrop = remember(windowOrigin) { MeloXSnapshotBackdrop({ snapshot }, windowOrigin) }
-    val glassBackdrop = if (snapshot != null) snapshotBackdrop else crossWindowBackdrop
-    val blurBackdrop = if (snapshot != null) snapshotBackdrop else rawBackdrop
+    val snapshotBackdrop = com.lladlam.melox.ui.glass.rememberPlayerSnapshotBackdrop(feed)
+    val glassBackdrop = snapshotBackdrop ?: crossWindowBackdrop
+    val blurBackdrop = snapshotBackdrop ?: rawBackdrop
+    if (!com.lladlam.melox.ui.glass.playerGlassReady(true, feed)) return
 
     val colors = LocalGlassColors.current
     fun symbol(symbol: MeloXSymbol, destructive: Boolean = false): @Composable () -> Unit = {

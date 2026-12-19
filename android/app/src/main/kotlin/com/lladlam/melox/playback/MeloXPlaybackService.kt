@@ -997,6 +997,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     override fun onCreate() {
         super.onCreate()
+        clockOwner = java.lang.ref.WeakReference(this)
         MeloXPlaybackModePreferences.initialize(this)
         val httpFactory = com.lladlam.melox.core.network.MeloXCountedDataSourceFactory(
             OkHttpDataSource.Factory(com.lladlam.melox.core.network.MeloXHttpClient.thirdPartyAndMedia)
@@ -3465,6 +3466,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     override fun onDestroy() {
+        if (clockOwner?.get() === this) clockOwner = null
         MeloXSettingsPreferences.unregisterChangeListener(this, notificationPreferenceListener)
         MeloXCastAudioTap.setStateChangeListener(null)
         if (screenStateReceiverRegistered) {
@@ -3883,6 +3885,19 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     companion object {
+        private var clockOwner: java.lang.ref.WeakReference<MeloXPlaybackService>? = null
+        internal data class DeckClock(val position: Long, val duration: Long, val running: Boolean)
+
+        // Main-thread snapshot only. Never return a player or use an outgoing deck
+        // while the session is switching to a different queue entry.
+        internal fun deckClock(id: String?, index: Int): DeckClock? {
+            if (id.isNullOrBlank() || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return null
+            val deck = clockOwner?.get()?.player ?: return null
+            if (deck.applicationLooper != android.os.Looper.myLooper() || deck.currentMediaItemIndex != index ||
+                deck.currentMediaItem?.mediaId != id || deck.playbackState != Player.STATE_READY) return null
+            return DeckClock(deck.currentPosition.coerceAtLeast(0L), deck.duration, deck.isPlaying)
+        }
+
         const val ACTION_ANALYZE_PLAYLIST = "com.lladlam.melox.action.ANALYZE_PLAYLIST"
         const val ACTION_PREVIOUS = "com.lladlam.melox.action.PREVIOUS"
         const val ACTION_NEXT = "com.lladlam.melox.action.NEXT"

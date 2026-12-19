@@ -34,6 +34,54 @@ class PlayerSheetMotionTest {
     private val page = Rect(0f, 0f, 400f, 800f)
 
     @Test
+    fun coverSharpensBeforeLandingAndGlassReturnsBeforeCollapse() {
+        assertEquals(0f, playerArtworkDetailAlpha(0f), 0f)
+        assertEquals(1f, playerArtworkDetailAlpha(.8f), 0f)
+        assertEquals(1f, miniGlassHandoff(0f), 0f)
+        assertEquals(0f, miniGlassHandoff(.1f), 0f)
+        assertTrue(playerArtworkDetailAlpha(.4f) in .2f.. .8f)
+        assertTrue(miniGlassHandoff(.04f) in .2f.. .8f)
+        for (i in 0 until 100) {
+            val p = i / 100f
+            assertTrue(playerArtworkDetailAlpha(p) <= playerArtworkDetailAlpha(p + .01f))
+            assertTrue(miniGlassHandoff(p) >= miniGlassHandoff(p + .01f))
+        }
+    }
+
+    @Test
+    fun detailNavigationWaitsForCollapseAndCancelsOnReopen() = runBlocking {
+        val clock = BroadcastFrameClock()
+        val scope = CoroutineScope(coroutineContext + clock)
+        val state = GlasmioBottomSheetState(scope, 1f, {}, 0.dp, 100.dp, 800.dp, 800.dp, expandedAnchor)
+        var time = 0L
+        suspend fun frames(n: Int) {
+            repeat(n) { yield(); time += 16_666_667L; clock.sendFrame(time); yield() }
+        }
+        var navigations = 0
+        var overlay = false
+        fun close() = scope.launch {
+            state.collapse(playerSheetSpring())
+            if (state.awaitDetailHandoff { state.isTransitioning || overlay }) navigations++
+        }
+        try {
+            close(); frames(6)
+            assertEquals(0, navigations)
+            state.expand(playerSheetSpring()); frames(80)
+            assertEquals(0, navigations)
+            overlay = true
+            close(); frames(80)
+            assertTrue(state.isCollapsed)
+            assertEquals(0, navigations)
+            overlay = false
+            frames(1); assertEquals(0, navigations)
+            frames(2); assertEquals(1, navigations)
+            state.expand(playerSheetSpring()); frames(80)
+            assertTrue(state.isExpanded)
+            assertEquals(1, navigations)
+        } finally { state.dispose() }
+    }
+
+    @Test
     fun coverSwipeMustStartInsideAnEnabledVisibleArtworkViewport() {
         val artwork = Rect(40f, 60f, 240f, 260f)
         val clip = Rect(0f, 100f, 300f, 300f)
@@ -479,6 +527,97 @@ class PlayerSheetMotionTest {
         assertEquals(120f, playerDragValue(100f, -60f, 3f, 100f, 800f), 0f)
         assertEquals(100f, playerDragValue(100f, 1000f, 3f, 100f, 800f), 0f)
         assertEquals(800f, playerDragValue(700f, -1000f, 3f, 100f, 800f), 0f)
+    }
+
+    @Test
+    fun exitKeepsTheCoverMaskAndControlsThroughTheFirstFrames() {
+        val first = 0.97f
+        assertTrue(first > 0.95f)
+        assertEquals(1f, playerPortraitFlightFade(first), 0f)
+        assertEquals(1f, playerContentAlpha(first), 0f)
+        assertTrue(playerBackgroundAlpha(first) > 0.98f)
+        assertEquals(0f, playerPortraitFlightFade(0f), 0f)
+        assertEquals(1f, playerPortraitFlightFade(1f), 0f)
+        for (step in 0..100) {
+            val t = step / 100f
+            assertTrue(playerPortraitFlightFade(t) >= playerPortraitFlightFade(t - .01f))
+        }
+    }
+
+    @Test
+    fun openAndCloseHaveMirroredProgressAndFinishOnTheSameFrame() = runBlocking {
+        val clock = BroadcastFrameClock()
+        val scope = CoroutineScope(coroutineContext + clock)
+        val opening = GlasmioBottomSheetState(scope, 1f, {}, 0.dp, 100.dp, 800.dp, 100.dp, collapsedAnchor)
+        val closing = GlasmioBottomSheetState(scope, 1f, {}, 0.dp, 100.dp, 800.dp, 800.dp, expandedAnchor)
+        try {
+            opening.expand(playerSheetSpring())
+            closing.collapse(playerSheetSpring())
+            var settled = false
+            for (ms in 0..1200 step 10) {
+                yield(); clock.sendFrame(ms * 1_000_000L); yield()
+                assertEquals(1f - opening.progress, closing.progress, 0.0001f)
+                assertEquals(opening.isExpanded, closing.isCollapsed)
+                if (opening.isExpanded) { settled = true; break }
+            }
+            assertTrue(settled)
+        } finally {
+            opening.dispose(); closing.dispose()
+        }
+    }
+
+    @Test
+    fun immersiveFlightBendsAndScalesButKeepsExactEndpoints() {
+        val source = Rect(20f, 708f, 52f, 740f)
+        val target = Rect(0f, 32f, 400f, 432f)
+        var previous = 0f
+        for (step in 0..100) {
+            val p = step / 100f
+            val raw = playerContainerAnchoredArtworkRect(source, target, mini, page, p)
+            val frame = playerImmersiveFlightRect(raw, p)
+            if (step == 0) assertEquals(source, frame)
+            if (step == 100) assertEquals(target, frame)
+            if (step == 50) {
+                assertTrue(frame.width < raw.width)
+                assertTrue(frame.center.x > raw.center.x)
+            }
+            assertEquals(frame.width, frame.height, 0.001f)
+            assertTrue(frame.width > previous)
+            previous = frame.width
+        }
+    }
+
+    @Test
+    fun reverseTwiceThenResizeStillSettlesWithoutSnapping() = runBlocking {
+        val clock = BroadcastFrameClock()
+        val state = GlasmioBottomSheetState(CoroutineScope(coroutineContext + clock),
+            1f, {}, 0.dp, 100.dp, 800.dp, 100.dp, collapsedAnchor)
+        var time = 0L
+        suspend fun frames(n: Int) {
+            repeat(n) { yield(); time += 16_666_667L; clock.sendFrame(time); yield() }
+        }
+        try {
+            state.expand(playerSheetSpring()); frames(8)
+            val first = state.progress
+            state.collapse(playerSheetSpring())
+            assertEquals(first, state.progress, 0f)
+            frames(7)
+            val second = state.progress
+            assertTrue(second > 0f && second < first)
+            state.expand(playerSheetSpring())
+            assertEquals(second, state.progress, 0f)
+            frames(6)
+            val beforeResize = state.progress
+            assertTrue(beforeResize > second)
+            state.retargetBounds(0.dp, 60.dp, 400.dp)
+            assertEquals(beforeResize, state.progress, 0.0001f)
+            frames(80)
+            assertTrue(state.isExpanded)
+            state.collapseImmediately()
+            assertTrue(state.isCollapsed)
+            state.expand(playerSheetSpring()); frames(80)
+            assertTrue(state.isExpanded)
+        } finally { state.dispose() }
     }
 
     @Test

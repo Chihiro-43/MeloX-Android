@@ -2511,6 +2511,16 @@ private fun FullscreenCoverSettings(context: android.content.Context) {
             grouped = true,
         )
     }
+    Spacer(Modifier.height(10.dp))
+    SettingsGlassGroup {
+        SettingsToggleRow(context, stringResource(R.string.mv_cover_title), "bilibili_mv_cover", false, grouped = true)
+        SettingsToggleRow(context, stringResource(R.string.mv_unmetered_title), "bilibili_mv_unmetered_only", true, grouped = true)
+    }
+    val policy = if (MeloXSettingsRuntime.bilibiliMvUnmeteredOnly) R.string.mv_unmetered_note else R.string.mv_metered_note
+    Text(stringResource(policy), modifier = Modifier.padding(horizontal = 18.dp).padding(top = 8.dp),
+        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(stringResource(R.string.mv_cover_note), modifier = Modifier.padding(horizontal = 18.dp).padding(top = 6.dp),
+        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -2850,15 +2860,6 @@ private fun PlayerAppearanceSettings(context: android.content.Context, source: M
 
 @Composable
 private fun LyricsSettings(context: android.content.Context, source: MusicSource) {
-    var lyricsStyle by remember { mutableStateOf(MeloXSettingsRuntime.lyricsStyle) }
-    // Eva/TextPV are kept in the codebase for compatibility, but the visible
-    // appearance picker exposes the MeloX and Sonify Apple Music renderers.
-    LaunchedEffect(Unit) {
-        if (lyricsStyle !in setOf(MeloXLyricsStyle.AppleMusic, MeloXLyricsStyle.SonifyAppleMusic)) {
-            lyricsStyle = MeloXLyricsStyle.AppleMusic
-            MeloXSettingsPreferences.setString(context, "lyrics_style", MeloXLyricsStyle.AppleMusic.name)
-        }
-    }
     var contributed by remember { mutableStateOf(MeloXSharedLyrics.uploadCount(context)) }
     var withdrawMessage by remember { mutableStateOf<String?>(null) }
     var withdrawConfirmVisible by remember { mutableStateOf(false) }
@@ -2935,18 +2936,8 @@ private fun LyricsSettings(context: android.content.Context, source: MusicSource
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f),
         )
     }
-    // Group 1: 歌词样式-歌词渲染质量-逐字歌词-普通LRC-点击跳转-长按分享-间奏倒计时-自动跟随-手动滚动恢复-减弱动画
+    // Group 1: 歌词渲染质量-逐字歌词-普通LRC-点击跳转-长按分享-间奏倒计时-自动跟随-手动滚动恢复-减弱动画
     SettingsGlassGroup {
-        MeloXSettingsDropdown(
-            title = stringResource(R.string.settings_lyrics_appearance),
-            selected = lyricsStyle,
-            items = listOf(
-                MeloXLyricsStyle.AppleMusic to stringResource(R.string.settings_lyrics_appearance_melox),
-                MeloXLyricsStyle.SonifyAppleMusic to stringResource(R.string.settings_lyrics_appearance_apple_music),
-            ),
-            onSelected = { lyricsStyle = it; MeloXSettingsPreferences.setString(context, "lyrics_style", it.name) },
-            grouped = true,
-        )
         MeloXSettingsDropdown(
             title = stringResource(R.string.settings_lyrics_rendering),
             selected = MeloXSettingsRuntime.lyricRenderingQuality,
@@ -2993,56 +2984,6 @@ private fun LyricsSettings(context: android.content.Context, source: MusicSource
         LyricsChoiceSetting(context, stringResource(R.string.settings_lyrics_follow_delay), "lyrics_follow_delay_ms", 3_000, listOf(1_500, 3_000, 5_000, 8_000), grouped = true) { "${it / 1_000f} 秒" }
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_reduce_motion), "lyrics_reduce_motion", false, stringResource(R.string.settings_lyrics_reduce_motion_note), grouped = true)
     }
-    if (lyricsStyle == MeloXLyricsStyle.TextPV) {
-        var pvStyle by remember { mutableStateOf(MeloXSettingsRuntime.textPVStyle) }
-        var pvMotionIntensity by remember { mutableStateOf(MeloXSettingsRuntime.textPVMotionIntensity) }
-        var pvAnimationSpeed by remember { mutableStateOf(MeloXSettingsRuntime.textPVAnimationSpeed) }
-        Spacer(Modifier.height(10.dp))
-        SettingsGlassGroup {
-            Text(stringResource(R.string.settings_text_pv_style), modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
-            listOf(
-                MeloXTextPVStyle.BlueBold to stringResource(R.string.settings_pv_blue_bold),
-                MeloXTextPVStyle.KineticSplit to stringResource(R.string.settings_pv_kinetic_split),
-                MeloXTextPVStyle.BluePlane to stringResource(R.string.settings_pv_blue_plane),
-                MeloXTextPVStyle.CyberGrunge to stringResource(R.string.settings_pv_cyber_grunge),
-                MeloXTextPVStyle.Geometric to stringResource(R.string.settings_pv_geometric),
-                MeloXTextPVStyle.RainCity to stringResource(R.string.settings_pv_rain_city),
-                MeloXTextPVStyle.CyberpunkHUD to stringResource(R.string.settings_pv_cyberpunk_hud),
-                MeloXTextPVStyle.EmotionCinema to stringResource(R.string.settings_pv_emotion_cinema),
-                MeloXTextPVStyle.HystericNight to stringResource(R.string.settings_pv_hysteric_night),
-                MeloXTextPVStyle.SpiderWeb to stringResource(R.string.settings_pv_spider_web),
-                MeloXTextPVStyle.StaggeredText to stringResource(R.string.settings_pv_staggered),
-                MeloXTextPVStyle.CalmVillain to stringResource(R.string.settings_pv_calm_villain),
-                MeloXTextPVStyle.GirlyClouds to stringResource(R.string.settings_pv_girly_clouds),
-                MeloXTextPVStyle.SweetPink to stringResource(R.string.settings_pv_sweet_pink),
-                MeloXTextPVStyle.FlyMeToTheMoon to "Fly Me to the Moon",
-                MeloXTextPVStyle.KawaiiPixel to stringResource(R.string.settings_pv_kawaii_pixel),
-                MeloXTextPVStyle.CrimeScene to stringResource(R.string.settings_pv_crime_scene),
-                MeloXTextPVStyle.Haruhikage to stringResource(R.string.settings_pv_haruhikage),
-            ).forEach { (style, title) ->
-                SettingsChoiceRow(title, pvStyle == style) {
-                    MeloXSettingsPreferences.setString(context, "lyrics_text_pv_style", style.name)
-                    pvStyle = style
-                    pvAnimationSpeed = style.referenceAnimationSpeed
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        SettingsFloatSlider(stringResource(R.string.settings_pv_motion_intensity), pvMotionIntensity, 0f..2f, 19) {
-            pvMotionIntensity = it; MeloXSettingsPreferences.setFloat(context, "lyrics_text_pv_motion_intensity", it)
-        }
-        SettingsFloatSlider(stringResource(R.string.settings_pv_animation_speed), pvAnimationSpeed, 0f..4f, 39) {
-            pvAnimationSpeed = it; MeloXSettingsPreferences.setFloat(context, "lyrics_text_pv_animation_speed", it)
-        }
-        Spacer(Modifier.height(10.dp))
-        SettingsActionButton(stringResource(R.string.settings_pv_reset)) {
-            MeloXSettingsPreferences.setString(context, "lyrics_text_pv_style", MeloXTextPVStyle.BlueBold.name)
-            MeloXSettingsPreferences.setFloat(context, "lyrics_text_pv_motion_intensity", 1f)
-            MeloXSettingsPreferences.setFloat(context, "lyrics_text_pv_animation_speed", 2f)
-            pvStyle = MeloXTextPVStyle.BlueBold; pvMotionIntensity = 1f; pvAnimationSpeed = 2f
-        }
-    }
-
     // Group 2: 显示翻译-翻译歌词大小-翻译歌词亮度
     Spacer(Modifier.height(10.dp))
     SettingsGlassGroup {
@@ -5524,6 +5465,12 @@ private fun SettingsInfoCard(value: String) {
 
 @Composable
 private fun SettingsActionButton(title: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    if (com.lladlam.melox.ui.glass.LocalDialogGlass.current != null) {
+        MeloXGlassButton(onClick = onClick, modifier = modifier.fillMaxWidth().height(50.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+        }
+        return
+    }
     Box(
         modifier.fillMaxWidth().height(50.dp).meloXLiquidButton(
             shape = RoundedCornerShape(25.dp),

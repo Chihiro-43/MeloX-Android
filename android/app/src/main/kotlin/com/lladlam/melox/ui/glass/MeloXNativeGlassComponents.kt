@@ -135,6 +135,13 @@ fun MeloXGlassButton(
         MeloXGlassButtonStyle.Destructive -> MeloXSystemColors.Red
         else -> MaterialTheme.colorScheme.onSurface
     }
+    val dialogBackdrop = LocalDialogGlass.current
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && dialogBackdrop != null) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            DialogGlassButton(dialogBackdrop, onClick, modifier, enabled, buttonSurface, content)
+        }
+        return
+    }
     Row(
         modifier = modifier
             .meloXGlassSurface(

@@ -1,5 +1,7 @@
 package com.lladlam.melox.ui.settings
 
+import com.lladlam.melox.ui.theme.MeloXFontPolicy
+import com.lladlam.melox.ui.theme.MeloXPingFangFont
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -298,6 +300,10 @@ object MeloXSettingsRuntime {
         internal set
     var immersivePlaybackEnabled by mutableStateOf(false)
         internal set
+    var bilibiliMvEnabled by mutableStateOf(false)
+        internal set
+    var bilibiliMvUnmeteredOnly by mutableStateOf(true)
+        internal set
     /**
      * 竖屏「全屏封面」（网易云 9.6.40「全屏背景」口径，2026-12-09 逆向，默认**关**）。
      *
@@ -455,8 +461,8 @@ object MeloXSettingsRuntime {
         internal set
     var lyricFocusColorLeadMs by mutableStateOf(0)
         internal set
-    var lyricsStyle by mutableStateOf(MeloXLyricsStyle.AppleMusic)
-        internal set
+    // AppleMusic is the historical enum name for 弥乐外观. Ignore legacy style preferences.
+    val lyricsStyle = MeloXLyricsStyle.AppleMusic
     /** 歌词翻译语言：`system` 或具体语言标签（zh-Hans/zh-Hant/en/tr…）。 */
     var lyricLanguage by mutableStateOf("system")
         internal set
@@ -589,10 +595,16 @@ object MeloXSettingsRuntime {
         internal set
     var showPlayerQualityTip by mutableStateOf(true)
         internal set
-    var systemFontScope by mutableStateOf("off")
+    private fun readFontScope(context: Context): String {
+        val saved = MeloXSettingsPreferences.string(context, "system_font_scope", "")
+        if (saved.isNotEmpty()) return MeloXFontPolicy.normalize(saved)
+        return if (MeloXPingFangFont.fontFile(context) != null) MeloXFontPolicy.SCOPE_PINGFANG_SC
+        else MeloXFontPolicy.DEFAULT_SCOPE
+    }
+    var systemFontScope by mutableStateOf(MeloXFontPolicy.DEFAULT_SCOPE)
         internal set
-    val systemFontEnabled: Boolean get() = systemFontScope == "nonlyrics" || systemFontScope == "all"
-    val lyricSystemFontEnabled: Boolean get() = systemFontScope == "all"
+    val systemFontEnabled: Boolean get() = MeloXFontPolicy.usesSystemUiFont(systemFontScope)
+    val lyricSystemFontEnabled: Boolean get() = MeloXFontPolicy.usesSystemLyricFont(systemFontScope)
     var smartQueueEnabled by mutableStateOf(false)
         internal set
     var transitionUiEnabled by mutableStateOf(false)
@@ -639,7 +651,7 @@ object MeloXSettingsRuntime {
         rememberLibraryPage = MeloXSettingsPreferences.boolean(app, "library_remember_page", true)
         defaultLibraryPage = MeloXSettingsPreferences.string(app, "library_default_page", "Songs")
         clipboardLinksEnabled = MeloXSettingsPreferences.boolean(app, "general_clipboard_links", true)
-        systemFontScope = MeloXSettingsPreferences.string(app, "system_font_scope", "off")
+        systemFontScope = readFontScope(app)
     }
 
     fun initialize(context: Context, force: Boolean = false) {
@@ -746,12 +758,14 @@ object MeloXSettingsRuntime {
             )
         }.getOrDefault(MeloXScreenAwakeMode.Disabled)
         immersivePlaybackEnabled = MeloXSettingsPreferences.boolean(app, "immersive_playback", false)
+        bilibiliMvEnabled = MeloXSettingsPreferences.boolean(app, "bilibili_mv_cover", false)
+        bilibiliMvUnmeteredOnly = MeloXSettingsPreferences.boolean(app, "bilibili_mv_unmetered_only", true)
         portraitFullscreenCoverEnabled =
             MeloXSettingsPreferences.boolean(app, "player_portrait_fullscreen_cover", false)
         landscapeFullscreenCoverEnabled =
             MeloXSettingsPreferences.boolean(app, "player_landscape_fullscreen_cover", false)
         showPlayerQualityTip = MeloXSettingsPreferences.boolean(app, "player_show_quality_tip", true)
-        systemFontScope = MeloXSettingsPreferences.string(app, "system_font_scope", "off")
+        systemFontScope = readFontScope(app)
         smartQueueEnabled = MeloXPlaybackModePreferences.smartQueue(app)
         transitionUiEnabled = MeloXSettingsPreferences.boolean(app, "transition_ui_enabled", false)
         playlistSearchBarHidden = MeloXSettingsPreferences.boolean(app, "library_playlist_search_hidden", false)
@@ -860,9 +874,6 @@ object MeloXSettingsRuntime {
         lyricScaleBounce = MeloXSettingsPreferences.float(app, "lyrics_scale_bounce", .32f).coerceIn(0f, .5f)
         lyricScaleBounceDurationMs = MeloXSettingsPreferences.int(app, "lyrics_scale_bounce_duration_ms", 580).coerceIn(150, 800)
         lyricFocusColorLeadMs = MeloXSettingsPreferences.int(app, "lyrics_focus_color_lead_ms", 0).coerceIn(-300, 300)
-        lyricsStyle = runCatching {
-            MeloXLyricsStyle.valueOf(MeloXSettingsPreferences.string(app, "lyrics_style", MeloXLyricsStyle.AppleMusic.name))
-        }.getOrDefault(MeloXLyricsStyle.AppleMusic)
         textPVStyle = runCatching {
             MeloXTextPVStyle.valueOf(MeloXSettingsPreferences.string(app, "lyrics_text_pv_style", MeloXTextPVStyle.BlueBold.name))
         }.getOrDefault(MeloXTextPVStyle.BlueBold)
@@ -1178,6 +1189,8 @@ object MeloXSettingsPreferences {
             "playback_previous_restarts" -> MeloXSettingsRuntime.previousRestartsAfterFiveSeconds = value
             "playback_heart_mode_on_launch" -> MeloXSettingsRuntime.startsHeartModeOnLaunch = value
             "immersive_playback" -> MeloXSettingsRuntime.immersivePlaybackEnabled = value
+            "bilibili_mv_cover" -> MeloXSettingsRuntime.bilibiliMvEnabled = value
+            "bilibili_mv_unmetered_only" -> MeloXSettingsRuntime.bilibiliMvUnmeteredOnly = value
             "player_portrait_fullscreen_cover" -> MeloXSettingsRuntime.portraitFullscreenCoverEnabled = value
             "player_landscape_fullscreen_cover" -> MeloXSettingsRuntime.landscapeFullscreenCoverEnabled = value
             "player_show_quality_tip" -> MeloXSettingsRuntime.showPlayerQualityTip = value
@@ -1370,9 +1383,6 @@ object MeloXSettingsPreferences {
             "lyrics_rendering_quality" -> MeloXSettingsRuntime.lyricRenderingQuality = runCatching {
                 MeloXLyricsRenderingQuality.valueOf(value)
             }.getOrDefault(MeloXLyricsRenderingQuality.High)
-            "lyrics_style" -> MeloXSettingsRuntime.lyricsStyle = runCatching {
-                MeloXLyricsStyle.valueOf(value)
-            }.getOrDefault(MeloXLyricsStyle.AppleMusic)
             "lyric_language" -> MeloXSettingsRuntime.lyricLanguage = value
             "player_background_mode" -> {
                 MeloXSettingsRuntime.playerBackgroundMode = runCatching {

@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy
+import com.lladlam.melox.core.audio.MusicQualityRuntime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -107,13 +109,16 @@ internal object MeloXPlaybackQueueStore {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val raw = prefs.getString(QUEUE, null) ?: return null
         val array = runCatching { JSONArray(raw) }.getOrNull() ?: return null
+        // A queue saved on mobile may be restored on Wi-Fi (or vice versa).
+        val effective = MeloXNetworkQualityPolicy.effectiveQuality(context)
+        MusicQualityRuntime.selected = effective
         val entries = mutableListOf<SavedQueueEntry>()
         val items = buildList {
             for (index in 0 until array.length()) {
                 val value = array.optJSONObject(index) ?: continue
                 val id = value.savedQueueField("id") ?: continue
                 val storedUri = value.savedQueueField("uri") ?: continue
-                val entryId = value.savedQueueField("entryId")
+                val entryId = value.savedQueueField("entryId") ?: java.util.UUID.randomUUID().toString()
                 val extras = Bundle().apply {
                     value.optString("origin").takeIf(String::isNotBlank)?.let {
                         putString(PlaybackCommands.QUEUE_ORIGIN_KEY, it)
@@ -122,7 +127,7 @@ internal object MeloXPlaybackQueueStore {
                         PlaybackCommands.QUEUE_ORIGINAL_INDEX_KEY,
                         value.optInt("originalIndex", -1),
                     )
-                    entryId?.let { putString(PlaybackCommands.QUEUE_ENTRY_ID_KEY, it) }
+                    putString(PlaybackCommands.QUEUE_ENTRY_ID_KEY, entryId)
                     putLong(PlaybackTrackIdentity.DurationMsExtra, value.optLong("durationMs", 0L))
                     value.optString("standardTrack").takeIf(String::isNotBlank)?.let { putString(PlaybackTrackIdentity.TrackJsonExtra, it) }
                     value.optString("source").takeIf(String::isNotBlank)?.let { putString(PlaybackTrackIdentity.SourceExtra, it) }
@@ -133,7 +138,7 @@ internal object MeloXPlaybackQueueStore {
                         .setMediaId(id)
                         .setUri(
                             ProviderPlaybackResolver.routeSavedLocalUri(
-                                Uri.parse(storedUri),
+                                NeteasePlaybackResolver.withQueueSelection(Uri.parse(storedUri), entryId, effective),
                                 PlaybackTrackIdentity.decodeWithExtras(
                                     id, extras.getString(PlaybackTrackIdentity.SourceExtra),
                                     extras.getString(PlaybackTrackIdentity.ResourceIdExtra),

@@ -59,15 +59,17 @@ internal fun Modifier.meloXImmersiveCoverFade(
     progress: Float,
     solidEnd: Float = FADE_SOLID_END,
     fastPortion: Float = FADE_FAST_PORTION,
+    attenuation: () -> Float = { 1f },
 ): Modifier {
     if (progress <= 0.001f) return this
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this
-    val p = progress.coerceIn(0f, 1f)
     return this
         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
             drawContent()
             // 渐隐起点随进度左移：p=0 → 1.0（不淡出）；p=1 → solidEnd（起淡）。
+            val p = (progress * attenuation()).coerceIn(0f, 1f)
+            if (p <= .001f) return@drawWithContent
             val end = 1f - (1f - solidEnd) * p
             val mid = end + (1f - end) * fastPortion
             drawRect(
@@ -291,7 +293,7 @@ private val MELT_FADE_LEAD = 24.dp
 private val MELT_FADE_LENGTH = 140.dp
 
 /** 延伸带高斯半径。与横屏 `BLUR_BAND_RADIUS`（28dp）同档，两方向观感一致。 */
-private val MELT_BLUR_RADIUS = 26.dp
+internal val MELT_BLUR_RADIUS = 26.dp
 
 /** 横向过扫。16% ⇒ 每侧 8%（1080p 上 ~43px）落在屏幕外，遮住 blur 的 layer 边界裁断。 */
 private const val MELT_OVERSCAN = 1.16f
@@ -310,32 +312,34 @@ private const val MELT_OVERSCAN = 1.16f
  * - `DstIn` 只作用于封面自己（`CompositingStrategy.Offscreen`），不吃背景。
  * - API < 31 无 RenderEffect 不需要，但 DstIn 是普通绘制 ⇒ 全版本可用，不设门槛。
  */
-internal fun Modifier.meloXPortraitCoverEdgeFade(progress: Float): Modifier {
-    if (progress <= 0.001f) return this
-    val p = progress.coerceIn(0f, 1f)
-    return this
-        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+internal fun Modifier.meloXPortraitCoverEdgeFade(progress: Float): Modifier =
+    if (progress <= 0.001f) this else meloXPortraitCoverEdgeFade { progress }
+
+// The moving image uses the same edge mask as the resident cover. Read progress at draw time.
+internal fun Modifier.meloXPortraitCoverEdgeFade(progress: () -> Float): Modifier =
+    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
             drawContent()
-            // ★ 2026-12-09（用户：「加顶部渐隐」）：上边缘也做淡入 —— 沉浸态封面顶边落在
-            //   状态栏下沿（`targetY = 0`，不再是 −状态栏高），若顶部是硬边就会读作
-            //   「一条横线把封面切掉了」。上下对称淡出后，封面读作「浮在流光背景上」。
-            //   · p=1 → 顶部 0~12% 淡入、底部 81%~100% 淡出；
-            //   · p→0 时两端收缩为「0 宽」⇒ 等于不淡，形变途中连续无跳变。
-            val topEnd = COVER_TOP_FADE_END * p
-            val bottomStart = 1f - (1f - COVER_FADE_START) * p
-            // ⚠ 只有一层 Offscreen + 一次 drawRect（上下用同一段渐变描述）：
-            //   叠两个 graphicsLayer{Offscreen} 会多一次离屏合成，静态封面不值得。
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0f),
-                    topEnd to Color.Black,
-                    bottomStart to Color.Black,
-                    1f to Color.Black.copy(alpha = 0f),
-                ),
-                blendMode = BlendMode.DstIn,
-            )
+            drawCoverVerticalFade(progress())
         }
+
+// The sharp video and the full-screen still use identical edge falloffs.
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCoverVerticalFade(progress: Float) {
+    val p = progress.coerceIn(0f, 1f)
+    if (p <= 0.001f) return
+    val topEnd = COVER_TOP_FADE_END * p
+    val bottomStart = 1f - (1f - COVER_FADE_START) * p
+    // ⚠ 只有一层 Offscreen + 一次 drawRect（上下用同一段渐变描述）：
+    //   叠两个 graphicsLayer{Offscreen} 会多一次离屏合成，静态封面不值得。
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0f),
+            topEnd to Color.Black,
+            bottomStart to Color.Black,
+            1f to Color.Black.copy(alpha = 0f),
+        ),
+        blendMode = BlendMode.DstIn,
+    )
 }
 
 /** 沉浸落定态：封面从自身高度的 81% 处开始淡出（最后 ~74dp 化开）。 */
