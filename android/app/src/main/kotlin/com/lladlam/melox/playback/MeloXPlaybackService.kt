@@ -28,12 +28,11 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.Cache
-import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.PlayerMessage
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.Renderer
@@ -392,6 +391,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var mixAnalysisSourceId: String? = null
     private var mixAnalysisTargetId: String? = null
     private var analyzedMixPlan: MeloXAutoMixPlan? = null
+    private var analysisSettings: MeloXAutoMixSettings? = null
     private var preparedMixSourceId: String? = null
     private var preparedMixTargetId: String? = null
     private var preparedMixSeekMs = 0L
@@ -399,7 +399,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var autoMixRetryAfterRealtimeMs = 0L
     private var mixStartedAt = 0L
     private var mixDurationMs = 0L
-    private var mixBaseVolume = 1f
     private var mixOutgoingStartPositionMs = 0L
     private var mixIncomingStartPositionMs = 0L
     private var mixLastProgress = 0.0
@@ -428,6 +427,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var cachedAutoMixSettings = MeloXAutoMixSettings()
     private var cachedAutoMixSettingsAt = 0L
     private var mixPlan = MeloXAutoMixPlan(0L, 0L)
+    // Keep the MediaSession volume at the user's setting. Only the sink sees the 20ms fade.
+    private val deckTargets = java.util.WeakHashMap<ExoPlayer, PlayerMessage.Target>()
+    private fun ExoPlayer.setDeckGain(value: Float) {
+        createMessage(checkNotNull(deckTargets[this])).setPayload(value).send()
+    }
+
     private val mixEqualizers = java.util.WeakHashMap<ExoPlayer, MeloXAutoMixEqualizerProcessor>()
     private var lastMaintenanceRealtimeMs = 0L
     private var lastQueuePositionPersistRealtimeMs = 0L
@@ -859,21 +864,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // A new track invalidates the previous prefetch; otherwise every skip
         // leaves an unpausable CacheWriter running in parallel.
         prefetchJob?.cancel()
-        // Cache the active item as well as the next three. The active item is
-        // needed by Smart analysis when it examines the outgoing tail later.
-        val following = (current until minOf(current + PREFETCH_TRACK_COUNT + 1, active.mediaItemCount))
-            .map(active::getMediaItemAt)
-        // ① 选源预热（**先于**缓存填充）：切歌时能省掉整条第三方选源链（实测 1.0~2.0s）。
-        //    放在这里而不是等 cache() —— cache() 是「把整首字节读完」，一首 4 分钟的歌要
-        //    几十秒，串行排在它后面的话下一首永远等不到解析完成。
-        prefetchNextResolution(following.getOrNull(1))
-        // 上游 0.7.5：缓存填充挂到 prefetchJob，切歌时先 cancel 过期预取。
+        val next = (current + 1).takeIf { it < active.mediaItemCount }?.let(active::getMediaItemAt)
+        prefetchNextResolution(next)
+        if (next == null) return
+        // Playback fills its own cache. Never pull the current stream again or download
+        // three speculative hi-res tracks on metered networks when analysis is enabled.
+        val network = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        if (network.isActiveNetworkMetered || !MeloXNetworkAvailability.isOnline(this)) return
         prefetchJob = serviceScope.launch(Dispatchers.IO) {
-            following.forEach { item ->
-                runCatching { mediaPrefetcher.cache(item) }
-                    .onSuccess { Log.i(TAG, "Playback cache ready: ${item.mediaId}") }
-                    .onFailure { Log.d(TAG, "Playback cache skipped for ${item.mediaId}: ${it.message}") }
-            }
+            runCatching { mediaPrefetcher.cache(next) { !network.isActiveNetworkMetered } }
+                .onFailure { Log.d(TAG, "Playback cache skipped: ${it.javaClass.simpleName}") }
         }
     }
 
@@ -1109,29 +1109,21 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // 普通 URL 原样转发给 Default。解析（Resolving）仍在最外层 —— 见上面的 2026-10-24 修复，
         // cache key 必须取解析后的直链而不是 `melox://` 音轨 id。
         val lanAware = MeloXLanRelayDataSource.Factory(upstream)
-        val cached = CacheDataSource.Factory()
-            .setCache(playbackCache)
-            .setUpstreamDataSourceFactory(lanAware)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        val resolving = ResolvingDataSource.Factory(
-            cached,
-            playbackResolver,
+        val pluginAwareCache = ResolvedMediaSources.create(playbackCache, lanAware, playbackResolver)
+        // Only HTTP reads count bytes. Cache hits never reach this Prefetch scope.
+        val prefetchUpstream = com.lladlam.melox.core.network.MeloXCountedDataSourceFactory(
+            lanAware,
+            com.lladlam.melox.core.network.MeloXNetworkCategory.Prefetch,
+            scopeOnly = true,
         )
+        fun backgroundSources(purpose: MediaReadPurpose) =
+            ResolvedMediaSources.create(playbackCache, prefetchUpstream) { spec ->
+                playbackResolver.resolveDataSpec(spec, purpose)
+            }
         mediaPrefetcher = MeloXMediaPrefetcher(
             analysisDirectory = java.io.File(cacheDir, "automix_analysis"),
-            // 预下载用一条自己的缓存链：upstream 只打 scope 标记，字节由里层的
-            // HTTP DataSource 记成 Prefetch，不会被重复算进「播放」。
-            dataSourceFactory = CacheDataSource.Factory()
-                .setCache(playbackCache)
-                .setUpstreamDataSourceFactory(
-                    com.lladlam.melox.core.network.MeloXCountedDataSourceFactory(
-                        lanAware,
-                        com.lladlam.melox.core.network.MeloXNetworkCategory.Prefetch,
-                        scopeOnly = true,
-                    ),
-                )
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR),
-            cache = playbackCache,
+            prefetchSources = backgroundSources(MediaReadPurpose.Prefetch),
+            analysisSources = backgroundSources(MediaReadPurpose.Analysis),
         )
         // AutoSync aligns lyrics against the same cached bytes the analysis
         // pipeline already materialises. The resolver stays lazy: it only runs
@@ -1155,13 +1147,17 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             if (item == null || id == null || "${id.sourceId.value}:${id.value}" != expected) {
                 null
             } else {
-                // Never decode the user's playback stream: a hi-res item is tens
-                // of MB and takes minutes to decode, while alignment only needs
-                // 16 kHz mono. Downgrade to the standard analysis source exactly
-                // like the auto-mix pipeline does before materialising anything.
-                val analysisItem = item.copyWithStandardAnalysisUri()
-                mediaPrefetcher.materialize(analysisItem).takeIf {
-                    com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack?.invoke(expected) == true
+                val lease = mediaPrefetcher.materialize(item)
+                try {
+                    if (com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack?.invoke(expected) == true) {
+                        lease
+                    } else {
+                        lease.close()
+                        null
+                    }
+                } catch (error: Throwable) {
+                    lease.close()
+                    throw error
                 }
             }
         }
@@ -1174,10 +1170,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // 解析链（解析 → 中继 → 插件/Default），由 [PluginCacheRoutingDataSource] 在
         // 普通音轨（走含缓存链）与动态音轨（走无缓存链）之间路由；两条链都以解析后直链
         // 为 key，守住 2026-10-24 的 cache-after-parse 修复。
-        val uncached = ResolvingDataSource.Factory(lanAware, playbackResolver)
-        val pluginAwareCache = androidx.media3.datasource.DataSource.Factory {
-            PluginCacheRoutingDataSource(resolving, uncached)
-        }
         mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(pluginAwareCache)
             .setLoadErrorHandlingPolicy(
@@ -1331,16 +1323,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         async(Dispatchers.IO) {
                             permits.withPermit {
                                 val failed = runCatching {
-                                    val standardItem = item.copyWithStandardAnalysisUri()
-                                    mediaPrefetcher.cache(standardItem)
-                                    val file = mediaPrefetcher.materialize(standardItem)
                                     MeloXAudioAnalysisLoad.begin()
                                     try {
-                                        val uri = android.net.Uri.fromFile(file)
-                                        autoMixAnalyzer.analyze(item.analysisSongId(), uri, 0L, Long.MAX_VALUE)
+                                        analyzeFullTrack(item, item.analysisSongId())
                                     } finally {
                                         MeloXAudioAnalysisLoad.end()
-                                        file.delete()
                                     }
                                 }.onFailure { Log.w(TAG, "Playlist analysis failed: ${item.mediaMetadata.title}", it) }.isFailure
                                 MeloXAudioAnalysisRuntime.advance(failed)
@@ -1430,10 +1417,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         backgroundAnalysisJob?.cancel()
         backgroundAnalysisJob = serviceScope.launch(Dispatchers.IO) {
             delay(10_000L)
-            val currentMediaId = withContext(Dispatchers.Main.immediate) {
-                player?.currentMediaItem?.mediaId
+            // Full analysis covers both windows. Don't race it or immediately retry
+            // a failed smart request with a full playback-quality download.
+            val needed = withContext(Dispatchers.Main.immediate) {
+                player?.currentMediaItem?.mediaId == item.mediaId && mixAnalysisSourceId != item.mediaId
             }
-            if (currentMediaId != item.mediaId) return@launch
+            if (!needed) return@launch
             val analysisSongId = item.analysisSongId()
             if (autoMixAnalyzer.hasPersistentFullAnalysis(analysisSongId) ||
                 autoMixAnalyzer.hasPersistentAnalysis(analysisSongId)
@@ -1441,8 +1430,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 Log.i(TAG, "Background audio analysis cached: ${item.mediaId}")
                 return@launch
             }
-            val independent = MeloXAudioAnalysisPreferences.independentLineEnabled(this@MeloXPlaybackService)
-            val analysisItem = if (independent) item.copyWithStandardAnalysisUri() else item
             runCatching {
                 val directUri = autoMixLocalUri(item)
                 if (directUri != null) {
@@ -1450,18 +1437,13 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     autoMixAnalyzer.analyze(analysisSongId, directUri, -ANALYSIS_WINDOW_MS, ANALYSIS_WINDOW_MS)
                     return@runCatching
                 }
-                mediaPrefetcher.cache(analysisItem)
-                val file = mediaPrefetcher.materialize(analysisItem)
-                try {
-                    val uri = android.net.Uri.fromFile(file)
+                mediaPrefetcher.materialize(item).use { lease ->
+                    val uri = android.net.Uri.fromFile(lease.file)
                     autoMixAnalyzer.analyze(item.analysisSongId(), uri, 0L, ANALYSIS_WINDOW_MS)
                     autoMixAnalyzer.analyze(item.analysisSongId(), uri, -ANALYSIS_WINDOW_MS, ANALYSIS_WINDOW_MS)
-                } finally {
-                    file.delete()
-                    if (independent) mediaPrefetcher.remove(analysisItem)
                 }
             }.onSuccess { Log.i(TAG, "Background audio analysis ready: ${item.mediaId}") }
-                .onFailure { Log.w(TAG, "Background audio analysis failed: ${item.mediaId}", it) }
+                .onFailure { Log.w(TAG, "Background audio analysis failed: ${item.mediaId}, ${it.javaClass.simpleName}") }
         }
     }
 
@@ -1608,10 +1590,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     private suspend fun analyzeSmartQueueItem(item: MediaItem): MeloXAutoMixTrackAnalysis {
-        val standardItem = item.copyWithStandardAnalysisUri()
         MeloXAudioAnalysisLoad.begin()
         return try {
-            analyzeFullTrack(standardItem, standardItem.analysisSongId())
+            analyzeFullTrack(item, item.analysisSongId())
         } finally {
             MeloXAudioAnalysisLoad.end()
         }
@@ -1625,16 +1606,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         autoMixAnalyzer.persistentFullAnalysis(songId)?.let { return it }
         val directUri = autoMixLocalUri(item)
         if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE)
-        val file = mediaPrefetcher.materialize(item)
-        return try {
-            autoMixAnalyzer.analyze(
-                songId = songId,
-                uri = android.net.Uri.fromFile(file),
-                windowStartMs = 0L,
-                windowDurationMs = Long.MAX_VALUE,
-            )
-        } finally {
-            file.delete()
+        return mediaPrefetcher.materialize(item).use { lease ->
+            autoMixAnalyzer.analyze(songId, android.net.Uri.fromFile(lease.file), 0L, Long.MAX_VALUE)
         }
     }
 
@@ -1645,21 +1618,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         scheduleBackgroundAnalysis(item)
     }
 
-    private fun MediaItem.copyWithStandardAnalysisUri(): MediaItem {
-        val uri = localConfiguration?.uri ?: return this
-        if (uri.scheme == "file" || uri.scheme == "content") return this
-        val standard = uri.buildUpon().clearQuery().apply {
-            uri.queryParameterNames.forEach { name ->
-                if (name != "quality" && name != "qualityTier") {
-                    uri.getQueryParameters(name).forEach { value -> appendQueryParameter(name, value) }
-                }
-            }
-            appendQueryParameter("quality", "standard")
-            appendQueryParameter("qualityTier", "Standard")
-        }.build()
-        return buildUpon().setUri(standard).build()
-    }
-
     private fun MediaItem.analysisSongId(): Long = mediaId.toLongOrNull() ?: mediaId.hashCode().toLong()
 
     private fun buildPlayer(
@@ -1667,6 +1625,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         observesSession: Boolean = managesAudioFocus,
     ): ExoPlayer {
         val mixEqualizer = MeloXAutoMixEqualizerProcessor()
+        lateinit var deckTarget: PlayerMessage.Target
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -1679,7 +1638,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(false)
                     .build(),
-            ) {
+            ), PlayerMessage.Target {
+                private val level = AutoMixDeckGain()
+                override fun setVolume(volume: Float) {
+                    super.setVolume(level.rendererVolume(volume))
+                }
+
+                override fun handleMessage(messageType: Int, payload: Any?) {
+                    super.setVolume(level.envelopeGain(payload as Float))
+                }
+
                 override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
                     super.configure(inputFormat, specifiedBufferSize, outputChannels)
                     mixEqualizer.markStreamBoundary()
@@ -1694,7 +1662,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     mixEqualizer.markStreamBoundary()
                     super.flush()
                 }
-            }
+            }.also { deckTarget = it }
 
             override fun buildAudioRenderers(
                 context: Context,
@@ -1746,6 +1714,17 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
             .apply {
+                mixEqualizers[this] = mixEqualizer
+                deckTargets[this] = deckTarget
+                val deck = this
+                addListener(object : Player.Listener {
+                    override fun onVolumeChanged(volume: Float) {
+                        // During early promotion either deck may own the session. Mirror only the owner.
+                        if (mediaSession?.player !== deck) return
+                        val other = if (deck === player) incomingPlayer else player
+                        if (other != null && other.volume != volume) other.volume = volume
+                    }
+                })
                 setAudioAttributes(audioAttributes, managesAudioFocus)
                 setHandleAudioBecomingNoisy(managesAudioFocus)
                 // Issue #130: 恢复上次的播放顺序
@@ -2428,7 +2407,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val settings = currentAutoMixSettings()
         val nextId = active.currentMediaItemIndex.plus(1)
             .takeIf { it in 0 until active.mediaItemCount }?.let(active::getMediaItemAt)?.mediaId
-        if (mixStartedAt == 0L && (mixAnalysisTargetId != nextId || mixAnalysisSourceId != sourceId)) {
+        if (mixStartedAt == 0L && (mixAnalysisTargetId != nextId || mixAnalysisSourceId != sourceId || analysisSettings != settings)) {
             mixAnalysisJob?.cancel()
             mixAnalysisJob = null
             mixAnalysisSourceId = null
@@ -2472,10 +2451,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 // the last second. Otherwise wait until the transition window.
                 val analysisFinished = mixAnalysisJob?.isActive != true
                 if (analysisFinished || remaining <= fallback.durationMs + ANALYSIS_FALLBACK_GUARD_MS) {
-                    Log.i(TAG, "AutoMix using fallback: remaining=$remaining, fallback=${fallback.durationMs}, analysisFinished=$analysisFinished")
                     fallback
                 } else {
-                    Log.d(TAG, "AutoMix waiting for smart analysis: remaining=$remaining, fallback=${fallback.durationMs}")
                     return
                 }
             }
@@ -2490,7 +2467,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             incoming.seekTo(candidate.incomingStartMs)
             return
         }
-        val reachedTransitionPoint = if (candidate.usedSmartAnalysis) {
+        val reachedTransitionPoint = if (candidate.usedSmartAnalysis || candidate.beatIndependent) {
             active.currentPosition >= candidate.outgoingStartMs
         } else {
             remaining <= candidate.durationMs + candidate.outgoingEndOffsetMs
@@ -2522,16 +2499,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 Log.d(TAG, "AutoMix actual duration too small: $actualDuration")
                 return
             }
-            Log.i(TAG, "AutoMix starting transition: source=$sourceId, smart=${candidate.usedSmartAnalysis}, duration=$actualDuration, incomingStart=${candidate.incomingStartMs}, outgoingRate=${candidate.outgoingEndRate}, incomingRate=${candidate.incomingStartRate}")
+            Log.i(TAG, "AutoMix starting transition: source=$sourceId, smart=${candidate.usedSmartAnalysis}, mode=${candidate.analysisMode}, duration=$actualDuration, incomingStart=${candidate.incomingStartMs}, outgoingRate=${candidate.outgoingEndRate}, incomingRate=${candidate.incomingStartRate}")
             runCatching {
                 synchronized(autoMixStateLock) {
                     mixSettings = settings
                     mixPlan = candidate.copy(durationMs = actualDuration)
-                    mixBaseVolume = active.volume.coerceIn(0f, 1f)
                     mixDurationMs = actualDuration
                     active.setPlaybackSpeed(candidate.outgoingStartRate)
                     incoming.setPlaybackSpeed(candidate.incomingStartRate)
-                    incoming.volume = 0f
+                    incoming.setDeckGain(0f)
+                    incoming.volume = active.volume
                     applyAutoMixEqualizer(active, incoming, 0.0)
                     incoming.play()
                     mixStartedAt = SystemClock.elapsedRealtime()
@@ -2560,7 +2537,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     private fun applyAutoMixEqualizer(outgoing: ExoPlayer, incoming: ExoPlayer, progress: Double) {
-        val (outgoingGains, incomingGains) = MeloXAutoMixEqualizerEnvelope.gains(progress)
+        // Fixed and fallback retain their original volume-only crossfade.
+        val (outgoingGains, incomingGains) = mixPlan.profile?.eq(progress) ?: return
         mixEqualizers[outgoing]?.gains = outgoingGains
         mixEqualizers[incoming]?.gains = incomingGains
     }
@@ -2957,9 +2935,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             durationMs = incoming.duration.takeUnless { it == C.TIME_UNSET || it < 0L } ?: 0L,
         )
 
-        val gains = MeloXAutoMixEnvelope.gains(progress, mixSettings.fadeCurve)
-        active.volume = mixBaseVolume * gains.outgoing
-        incoming.volume = mixBaseVolume * gains.incoming
+        val gains = mixPlan.profile?.gains(progress, mixSettings.fadeCurve)
+            ?: MeloXAutoMixEnvelope.gains(progress, mixSettings.fadeCurve)
+        active.setDeckGain(gains.outgoing)
+        incoming.setDeckGain(gains.incoming)
         // Each software speed change drains and reconfigures Media3's PCM
         // processing chain. Sample the tempo curve separately from the fade.
         val now = SystemClock.elapsedRealtime()
@@ -3007,7 +2986,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         incoming.setHandleAudioBecomingNoisy(false)
         val items = List(active.mediaItemCount) { active.getMediaItemAt(it) }
         incoming.setMediaItems(items, nextIndex, 0L)
-        incoming.volume = 0f
+        incoming.setDeckGain(0f)
+        incoming.volume = active.volume
         incoming.prepare()
         incomingPlayer = incoming
         preparedMixSourceId = sourceId
@@ -3043,11 +3023,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         if (currentIndex !in 0 until active.mediaItemCount || nextIndex !in 0 until active.mediaItemCount) return
         val outgoingItem = active.getMediaItemAt(currentIndex)
         val incomingItem = active.getMediaItemAt(nextIndex)
-        val outgoingAnalysisItem = if (autoMixLocalSource(outgoingItem)) outgoingItem else outgoingItem.copyWithStandardAnalysisUri()
-        val incomingAnalysisItem = if (autoMixLocalSource(incomingItem)) incomingItem else incomingItem.copyWithStandardAnalysisUri()
         val outgoingId = outgoingItem.analysisSongId()
         val incomingId = incomingItem.analysisSongId()
         mixAnalysisSourceId = sourceId
+        analysisSettings = settings
         val targetId = incomingItem.mediaId
         mixAnalysisTargetId = targetId
         analyzedMixPlan = null
@@ -3061,11 +3040,20 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 runCatching {
                     withTimeout(settings.preloadLeadMs) {
                         val (outgoing, incomingAnalysis) = coroutineScope {
-                            val outgoingDeferred = async { analyzeFullTrack(outgoingAnalysisItem, outgoingId) }
-                            val incomingDeferred = async { analyzeFullTrack(incomingAnalysisItem, incomingId) }
+                            val outgoingDeferred = async { analyzeFullTrack(outgoingItem, outgoingId) }
+                            val incomingDeferred = async { analyzeFullTrack(incomingItem, incomingId) }
                             outgoingDeferred.await() to incomingDeferred.await()
                         }
-                        val plan = MeloXAutoMixTransitionScorer.plan(settings, outgoing, incomingAnalysis)
+                        // Advisory only: never load lyrics or seek to a line to improve a transition.
+                        fun shownLines(id: String) = MeloXProviderLyricsLoader.shownDocument(id)
+                            ?.takeUnless { it.isUnsynchronized }?.lines?.filter { it.text.isNotBlank() && it.timeMs >= 0 }
+                        val firstLine = shownLines(targetId)?.minOfOrNull { it.timeMs }
+                        val lastLine = shownLines(sourceId)?.maxOfOrNull {
+                            it.timeMs + (it.durationMs?.takeIf { ms -> ms > 0 } ?: 3_000L)
+                        }
+                        val plan = MeloXAutoMixTransitionScorer.plan(settings, outgoing, incomingAnalysis, firstLine, lastLine) { detail ->
+                            Log.i(TAG, "AutoMix decision: pair=$sourceId->$targetId $detail")
+                        }
                             ?: error(
                                 "analysis rejected: outgoing=${"%.3f".format(outgoing.confidence)}/" +
                                     "${"%.1f".format(outgoing.bpm)} BPM, incoming=" +
@@ -3086,6 +3074,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     Log.i(
                         TAG,
                         "AutoMix analysis ready: source=$sourceId, start=${plan.outgoingStartMs}, " +
+                            "mode=${plan.analysisMode}, " +
+                            "confidence=${outgoing.confidence}/${incoming.confidence}, minimum=${settings.minimumConfidence}, " +
                             "incoming=${plan.incomingStartMs}, duration=${plan.durationMs}, bpm=${outgoing.bpm}/${incoming.bpm}, rates=${plan.outgoingEndRate}/${plan.incomingStartRate}",
                     )
                 } else {
@@ -3094,9 +3084,19 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             }.onFailure { error ->
                 if (mixAnalysisSourceId == sourceId && mixAnalysisTargetId == targetId) {
                     analyzedMixPlan = null
-                    Log.w(TAG, "AutoMix smart analysis unavailable for $sourceId: ${error.message}")
+                    val reason = when (error) {
+                        is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException -> "HTTP ${error.responseCode}"
+                        is androidx.media3.datasource.HttpDataSource.HttpDataSourceException ->
+                            if (error.message == "Malformed URL") "Malformed URL" else "HTTP error ${error.reason}"
+                        is kotlinx.coroutines.TimeoutCancellationException -> "timeout"
+                        is kotlinx.coroutines.CancellationException -> "cancelled"
+                        is java.io.IOException -> "audio I/O"
+                        else -> error.message?.takeIf { it.startsWith("analysis rejected: outgoing=") }
+                            ?: error.javaClass.simpleName
+                    }
+                    Log.w(TAG, "AutoMix smart analysis unavailable for $sourceId -> $targetId: $reason")
                 } else {
-                    Log.w(TAG, "AutoMix analysis failure discarded: $analysisState, error=${error.message}")
+                    Log.w(TAG, "AutoMix analysis failure discarded: $analysisState, error=${error.javaClass.simpleName}")
                 }
             }
             mixAnalysisJob = null
@@ -3110,9 +3110,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
      */
     private fun completeAutoMix(old: ExoPlayer, incoming: ExoPlayer) {
         handler.removeCallbacks(mixEnvelope)
+        Log.i(TAG, "AutoMix handoff: entryMs=$mixIncomingStartPositionMs, overlapMs=$mixDurationMs, " +
+            "positionMs=${incoming.currentPosition}, profile=${mixPlan.profile}")
         resetAutoMixEqualizers()
-        old.volume = 0f
-        incoming.volume = mixBaseVolume
+        old.setDeckGain(0f)
+        incoming.setDeckGain(1f)
         incoming.setPlaybackSpeed(1f)
         val managesAudioFocus = shouldManageAudioFocus()
         incoming.setAudioAttributes(audioAttributes, managesAudioFocus)
@@ -3153,7 +3155,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         runCatching { old.setAudioAttributes(audioAttributes, false) }
         runCatching { old.setHandleAudioBecomingNoisy(false) }
         runCatching { old.setPlaybackSpeed(1f) }
-        runCatching { old.volume = 0f }
+        runCatching { old.setDeckGain(0f) }
         runCatching { applyLocalArtworkMetadata(incoming) }
         incoming.currentMediaItem?.mediaId?.let(::scheduleSmartQueueNext)
     }
@@ -3403,7 +3405,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             synchronized(autoMixStateLock) {
                 mixSessionOnIncoming = false
                 if (mixStartedAt > 0L && active != null) {
-                    runCatching { active.volume = mixBaseVolume }
+                    runCatching { active.setDeckGain(1f) }
                     runCatching { active.setPlaybackSpeed(1f) }
                 }
                 incomingPlayer?.run {
@@ -3411,9 +3413,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     runCatching { pause() }
                     runCatching { stop() }
                     runCatching { clearMediaItems() }
-                    runCatching { volume = 0f }
+                    runCatching { setDeckGain(0f) }
                     runCatching { setPlaybackSpeed(1f) }
-                    if (releaseStandby) runCatching { release() }
+                    if (releaseStandby) {
+                        deckTargets.remove(this)
+                        runCatching { release() }
+                    }
                 }
                 if (releaseStandby) incomingPlayer = null
                 preparedMixSourceId = null
@@ -3925,7 +3930,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
          * 恰好撞上一个同样失败的候选」；再多就会在真正死掉的音源上反复拉起 5s 的选源链。
          */
         private const val STALE_LINK_RETRY_LIMIT = 2
-        const val PREFETCH_TRACK_COUNT = 3
         const val PLAYBACK_MAINTENANCE_INTERVAL_MS = 2_000L
         const val QUEUE_POSITION_PERSIST_INTERVAL_MS = 15_000L
         const val AUTOMIX_MONITOR_INTERVAL_MS = 100L

@@ -248,4 +248,10 @@
     <string name="mv_resume">恢复视频封面</string>
     <string name="mv_pick">MV · 选视频</string>
     <string name="mv_pick_title">选择视频 · 画面可能不同步</string>
+    <string name="settings_min_confidence">对拍最低置信度</string>
+    <string name="settings_skip_quiet_opening">跳过开头静音</string>
+    <string name="settings_skip_quiet_opening_note">仅跳过确认静音的部分，最多 2 秒。关闭后下一首从 0:00 开始。</string>
+    <string name="settings_smart_transition_length">智能转场最长时长</string>
+    <string name="settings_tail_cut">最多提前结束</string>
+    <string name="settings_tail_keep">保留尾奏</string>
 </resources>

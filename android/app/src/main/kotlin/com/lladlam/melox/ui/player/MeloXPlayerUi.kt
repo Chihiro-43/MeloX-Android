@@ -616,11 +616,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         //       ⇒ 音量条瞬间满格；下一次轮询用缓存的 150 档又回 0.2 ⇒ **满格 ↔ 中段反复抽搐**；
         //     · refresh 随 Player 事件高频触发，与 60ms 轮询**双源交替写**同一状态 ⇒ 放大抖动。
         //   Player 模式保留（player.volume 是 Media3 服务端权威值），并加越界钳制。
-        // ★★ 2026-12-06（用户「刚进入软件立刻点迷你栏进播放页，音量条抽搐」）：
-        //   临时诊断埋点 —— adb logcat -s MeloXVol 抓 volume 的每次写入来源。
-        //   抓完确认根因后删除。
         if (MeloXSettingsRuntime.volumeControlMode == MeloXVolumeControlMode.Player) {
-            android.util.Log.i("MeloXVol", "refresh.player => ${player.volume} (t=${System.currentTimeMillis() % 100000})")
             volume = player.volume.coerceIn(0f, 1f)
         }
         sleepTimerEndRealtimeMs = com.lladlam.melox.ui.settings.MeloXSettingsPreferences.long(
@@ -830,11 +826,9 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     private fun applyDlnaState() {
         if (MeloXUsbAudioSession.active) {
-            android.util.Log.i("MeloXVol", "usb => ${MeloXUsbAudioSession.volume}")
             volume = MeloXUsbAudioSession.volume
         }
         if (MiPlaySession.active) MiPlaySession.volume?.let {
-            android.util.Log.i("MeloXVol", "miplay => $it")
             volume = it
         }
         if (!DlnaSession.active) return
@@ -842,7 +836,6 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         positionMs = DlnaSession.displayedPosition()
         durationMs = DlnaSession.durationMs
         DlnaSession.volume?.let {
-            android.util.Log.i("MeloXVol", "dlna => $it")
             volume = it
         }
     }
@@ -1199,8 +1192,6 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         // 同样只在跨格时写 volume（同格内不触发 UI 重组 / 动画重启）。
         val fresh = target.toFloat() / maxVolume.toFloat()
         if (fresh != volume) {
-            // 临时诊断埋点（抓完删）
-            android.util.Log.i("MeloXVol", "changeVolume => $fresh (t=${System.currentTimeMillis() % 100000})")
             volume = fresh
         }
     }
@@ -1303,8 +1294,6 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         //   150ms 轮询每拍都会读回同一个值；若无条件写 `volume`，UI 侧跟随动画的
         //   target 每拍被"重新赋值" ⇒ 动画被反复重启 ⇒ 顿挫。音量没变就跳过写入。
         if (fresh == volume) return false
-        // 临时诊断埋点（抓完删）
-        android.util.Log.i("MeloXVol", "syncSystem => $fresh (cur=$current max=$maxVolume t=${System.currentTimeMillis() % 100000})")
         volume = fresh
         return true
     }
@@ -1313,7 +1302,6 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     internal fun registerSystemVolumeSync() {
         if (MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System) return
         if (systemVolumeReceiver != null) return
-        android.util.Log.i("MeloXVol", "registerSystemVolumeSync (t=${System.currentTimeMillis() % 100000})")
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 // ⚠ EXTRA_VOLUME_STREAM 判据不可靠：部分 ROM（含 vivo）发这个广播时**不带**该 extra
@@ -1339,7 +1327,6 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     /** 反注册系统音量监听。 */
     internal fun unregisterSystemVolumeSync() {
-        android.util.Log.i("MeloXVol", "unregisterSystemVolumeSync (t=${System.currentTimeMillis() % 100000})")
         systemVolumeReceiver?.let { receiver ->
             runCatching { appContext.unregisterReceiver(receiver) }
                 .onFailure { android.util.Log.w("MeloXPlayerUi", "Unable to unregister system volume receiver", it) }
