@@ -511,10 +511,11 @@ object MeloXAutoMixTransitionScorer {
         incoming: MeloXAutoMixTrackAnalysis,
         firstLineMs: Long? = null,
         lastLineEndMs: Long? = null,
+        diagnostic: (String) -> Unit = {},
     ): MeloXAutoMixPlan? {
         val confidence = min(outgoing.confidence, incoming.confidence)
-        if (!confidence.isFinite()) return null
-        if (outgoing.frames.isEmpty() || incoming.frames.isEmpty()) return null
+        if (!confidence.isFinite()) { diagnostic("INVALID_CONFIDENCE"); return null }
+        if (outgoing.frames.isEmpty() || incoming.frames.isEmpty()) { diagnostic("NO_FRAMES"); return null }
         val firstLine = firstLineMs?.takeIf { it in 0 until incoming.durationMs }
         val lastLine = lastLineEndMs?.coerceIn(0L, outgoing.durationMs.coerceAtLeast(0L))
         // Hard invariant: beats and lyrics can never authorize a seek past the intro.
@@ -525,7 +526,11 @@ object MeloXAutoMixTransitionScorer {
         val earlyLine = firstVoice != null && firstVoice <= 3_000L
         if (confidence < settings.minimumConfidence || !outgoing.bpm.isFinite() || outgoing.bpm <= 0 ||
             !incoming.bpm.isFinite() || incoming.bpm <= 0
-        ) return acousticPlan(settings, outgoing, incoming, entry, firstVoice, lastLine, earlyLine)
+        ) return AcousticTransition(settings, outgoing, incoming, entry, firstVoice, lastLine, earlyLine)
+            .plan(diagnostic) { start, duration ->
+                .30 * (1 - boundaryStrength(outgoing, start)) +
+                    .40 * overlapPenalty(start, entry, duration, 1f, 1f, outgoing, incoming)
+            }
         val rates = tempoRates(outgoing.bpm, incoming.bpm, settings)
         val outgoingBeatMs = 60_000.0 / outgoing.bpm
         val incomingBeatMs = 60_000.0 / rates.alignedIncomingBpm
@@ -599,43 +604,6 @@ object MeloXAutoMixTransitionScorer {
             profile = AutoMixProfile.forPair(outgoing, incoming,
                 start + contentOffset(duration, 1f, rates.outgoingEnd, .5),
                 entry + contentOffset(duration, rates.incomingStart, 1f, .5), earlyLine),
-        )
-    }
-
-    // No grid, BPM-derived tail cut or speed change. Require independent local evidence.
-    private fun acousticPlan(
-        settings: MeloXAutoMixSettings, out: MeloXAutoMixTrackAnalysis, next: MeloXAutoMixTrackAnalysis,
-        entry: Long, firstVoice: Long?, lastLine: Long?, earlyLine: Boolean,
-    ): MeloXAutoMixPlan? {
-        if (settings.fallback == MeloXAutoMixFallback.Normal) return null
-        val end = out.durationMs - MeloXAutoMixPlanner.HANDOFF_GUARD_MS
-        val minimum = MeloXAutoMixPlanner.MIN_DURATION_MS
-        val cap = when {
-            earlyLine -> 2_500L
-            settings.fallback == MeloXAutoMixFallback.ShortCrossfade -> 3_000L
-            else -> min(4_000L, settings.fixedDurationMs)
-        }
-        val limit = minOf(cap, end - 500, next.durationMs - entry - 500,
-            firstVoice?.let { max(minimum, it - 200) } ?: cap,
-            lastLine?.let { max(minimum, end - it) } ?: cap)
-        if (limit < minimum) return null
-        fun measured(track: MeloXAutoMixTrackAnalysis, t: Long): Boolean {
-            val f = track.frameAt(t) ?: return false
-            return t / 100 < track.blockPowers.size && track.blockPowers.mixLevel(t) != null &&
-                f.energy.isFinite() && f.energy > 0f && f.lowRatio.isFinite() && f.midRatio.isFinite() && f.highRatio.isFinite()
-        }
-        val duration = (limit downTo max(minimum, limit * 2 / 3) step 100L)
-            .filter { measured(out, end - it + it / 2) && measured(next, entry + it / 2) }
-            .minByOrNull {
-                val start = end - it
-                0.30 * (limit - it) / limit + .30 * (1 - boundaryStrength(out, start)) +
-                    .40 * overlapPenalty(start, entry, it, 1f, 1f, out, next)
-            } ?: return null
-        val start = end - duration
-        return MeloXAutoMixPlan(
-            durationMs = duration, outgoingStartMs = start, incomingStartMs = entry,
-            usedSmartAnalysis = true, beatIndependent = true,
-            profile = AutoMixProfile.forPair(out, next, start + duration / 2, entry + duration / 2, earlyLine),
         )
     }
 

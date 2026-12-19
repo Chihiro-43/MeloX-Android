@@ -127,6 +127,7 @@ data class MeloXAutoMixPlan(
     val usedSmartAnalysis: Boolean = false,
     val profile: AutoMixProfile? = null,
     val beatIndependent: Boolean = false,
+    val analysisMode: String = if (usedSmartAnalysis) "grid" else "ordinary",
 ) {
     val performsTransition: Boolean get() = durationMs > 0L
 }

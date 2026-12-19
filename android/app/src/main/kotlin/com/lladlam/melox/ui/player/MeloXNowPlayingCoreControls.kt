@@ -1474,8 +1474,6 @@ private fun SceneVolumeControl(
     //     这样多个前后相继的 effect 实例是在**同一个累加器**上继续推进，只会前进、不会倒退。
     val volumeFollow = remember { MeloXVolumeFollowState(state.volume) }
     LaunchedEffect(state.volume, dragging) {
-        // 临时诊断埋点（抓完删）：effect 每次重启都打 —— 频繁重启 = state.volume 在跳。
-        android.util.Log.i("MeloXVol", "scene-effect vol=${state.volume} dragging=$dragging")
         // 拖拽期绝不介入：任何补间都会让条与手指脱节。
         if (dragging) {
             // 手指说了算：位置贴住手指、速度归零（松手时不该继承拖动前的残余速度）。

@@ -32,6 +32,7 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.PlayerMessage
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.Renderer
@@ -398,7 +399,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var autoMixRetryAfterRealtimeMs = 0L
     private var mixStartedAt = 0L
     private var mixDurationMs = 0L
-    private var mixBaseVolume = 1f
     private var mixOutgoingStartPositionMs = 0L
     private var mixIncomingStartPositionMs = 0L
     private var mixLastProgress = 0.0
@@ -427,6 +427,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var cachedAutoMixSettings = MeloXAutoMixSettings()
     private var cachedAutoMixSettingsAt = 0L
     private var mixPlan = MeloXAutoMixPlan(0L, 0L)
+    // Keep the MediaSession volume at the user's setting. Only the sink sees the 20ms fade.
+    private val deckTargets = java.util.WeakHashMap<ExoPlayer, PlayerMessage.Target>()
+    private fun ExoPlayer.setDeckGain(value: Float) {
+        createMessage(checkNotNull(deckTargets[this])).setPayload(value).send()
+    }
+
     private val mixEqualizers = java.util.WeakHashMap<ExoPlayer, MeloXAutoMixEqualizerProcessor>()
     private var lastMaintenanceRealtimeMs = 0L
     private var lastQueuePositionPersistRealtimeMs = 0L
@@ -1619,6 +1625,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         observesSession: Boolean = managesAudioFocus,
     ): ExoPlayer {
         val mixEqualizer = MeloXAutoMixEqualizerProcessor()
+        lateinit var deckTarget: PlayerMessage.Target
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -1631,7 +1638,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(false)
                     .build(),
-            ) {
+            ), PlayerMessage.Target {
+                private val level = AutoMixDeckGain()
+                override fun setVolume(volume: Float) {
+                    super.setVolume(level.rendererVolume(volume))
+                }
+
+                override fun handleMessage(messageType: Int, payload: Any?) {
+                    super.setVolume(level.envelopeGain(payload as Float))
+                }
+
                 override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
                     super.configure(inputFormat, specifiedBufferSize, outputChannels)
                     mixEqualizer.markStreamBoundary()
@@ -1646,7 +1662,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     mixEqualizer.markStreamBoundary()
                     super.flush()
                 }
-            }
+            }.also { deckTarget = it }
 
             override fun buildAudioRenderers(
                 context: Context,
@@ -1699,6 +1715,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             .build()
             .apply {
                 mixEqualizers[this] = mixEqualizer
+                deckTargets[this] = deckTarget
+                val deck = this
+                addListener(object : Player.Listener {
+                    override fun onVolumeChanged(volume: Float) {
+                        // During early promotion either deck may own the session. Mirror only the owner.
+                        if (mediaSession?.player !== deck) return
+                        val other = if (deck === player) incomingPlayer else player
+                        if (other != null && other.volume != volume) other.volume = volume
+                    }
+                })
                 setAudioAttributes(audioAttributes, managesAudioFocus)
                 setHandleAudioBecomingNoisy(managesAudioFocus)
                 // Issue #130: 恢复上次的播放顺序
@@ -2441,7 +2467,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             incoming.seekTo(candidate.incomingStartMs)
             return
         }
-        val reachedTransitionPoint = if (candidate.usedSmartAnalysis) {
+        val reachedTransitionPoint = if (candidate.usedSmartAnalysis || candidate.beatIndependent) {
             active.currentPosition >= candidate.outgoingStartMs
         } else {
             remaining <= candidate.durationMs + candidate.outgoingEndOffsetMs
@@ -2473,16 +2499,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 Log.d(TAG, "AutoMix actual duration too small: $actualDuration")
                 return
             }
-            Log.i(TAG, "AutoMix starting transition: source=$sourceId, smart=${candidate.usedSmartAnalysis}, duration=$actualDuration, incomingStart=${candidate.incomingStartMs}, outgoingRate=${candidate.outgoingEndRate}, incomingRate=${candidate.incomingStartRate}")
+            Log.i(TAG, "AutoMix starting transition: source=$sourceId, smart=${candidate.usedSmartAnalysis}, mode=${candidate.analysisMode}, duration=$actualDuration, incomingStart=${candidate.incomingStartMs}, outgoingRate=${candidate.outgoingEndRate}, incomingRate=${candidate.incomingStartRate}")
             runCatching {
                 synchronized(autoMixStateLock) {
                     mixSettings = settings
                     mixPlan = candidate.copy(durationMs = actualDuration)
-                    mixBaseVolume = active.volume.coerceIn(0f, 1f)
                     mixDurationMs = actualDuration
                     active.setPlaybackSpeed(candidate.outgoingStartRate)
                     incoming.setPlaybackSpeed(candidate.incomingStartRate)
-                    incoming.volume = 0f
+                    incoming.setDeckGain(0f)
+                    incoming.volume = active.volume
                     applyAutoMixEqualizer(active, incoming, 0.0)
                     incoming.play()
                     mixStartedAt = SystemClock.elapsedRealtime()
@@ -2911,8 +2937,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
         val gains = mixPlan.profile?.gains(progress, mixSettings.fadeCurve)
             ?: MeloXAutoMixEnvelope.gains(progress, mixSettings.fadeCurve)
-        active.volume = mixBaseVolume * gains.outgoing
-        incoming.volume = mixBaseVolume * gains.incoming
+        active.setDeckGain(gains.outgoing)
+        incoming.setDeckGain(gains.incoming)
         // Each software speed change drains and reconfigures Media3's PCM
         // processing chain. Sample the tempo curve separately from the fade.
         val now = SystemClock.elapsedRealtime()
@@ -2960,7 +2986,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         incoming.setHandleAudioBecomingNoisy(false)
         val items = List(active.mediaItemCount) { active.getMediaItemAt(it) }
         incoming.setMediaItems(items, nextIndex, 0L)
-        incoming.volume = 0f
+        incoming.setDeckGain(0f)
+        incoming.volume = active.volume
         incoming.prepare()
         incomingPlayer = incoming
         preparedMixSourceId = sourceId
@@ -3024,7 +3051,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         val lastLine = shownLines(sourceId)?.maxOfOrNull {
                             it.timeMs + (it.durationMs?.takeIf { ms -> ms > 0 } ?: 3_000L)
                         }
-                        val plan = MeloXAutoMixTransitionScorer.plan(settings, outgoing, incomingAnalysis, firstLine, lastLine)
+                        val plan = MeloXAutoMixTransitionScorer.plan(settings, outgoing, incomingAnalysis, firstLine, lastLine) { detail ->
+                            Log.i(TAG, "AutoMix decision: pair=$sourceId->$targetId $detail")
+                        }
                             ?: error(
                                 "analysis rejected: outgoing=${"%.3f".format(outgoing.confidence)}/" +
                                     "${"%.1f".format(outgoing.bpm)} BPM, incoming=" +
@@ -3045,7 +3074,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     Log.i(
                         TAG,
                         "AutoMix analysis ready: source=$sourceId, start=${plan.outgoingStartMs}, " +
-                            "mode=${if (plan.beatIndependent) "acoustic" else "grid"}, " +
+                            "mode=${plan.analysisMode}, " +
                             "confidence=${outgoing.confidence}/${incoming.confidence}, minimum=${settings.minimumConfidence}, " +
                             "incoming=${plan.incomingStartMs}, duration=${plan.durationMs}, bpm=${outgoing.bpm}/${incoming.bpm}, rates=${plan.outgoingEndRate}/${plan.incomingStartRate}",
                     )
@@ -3084,8 +3113,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         Log.i(TAG, "AutoMix handoff: entryMs=$mixIncomingStartPositionMs, overlapMs=$mixDurationMs, " +
             "positionMs=${incoming.currentPosition}, profile=${mixPlan.profile}")
         resetAutoMixEqualizers()
-        old.volume = 0f
-        incoming.volume = mixBaseVolume
+        old.setDeckGain(0f)
+        incoming.setDeckGain(1f)
         incoming.setPlaybackSpeed(1f)
         val managesAudioFocus = shouldManageAudioFocus()
         incoming.setAudioAttributes(audioAttributes, managesAudioFocus)
@@ -3126,7 +3155,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         runCatching { old.setAudioAttributes(audioAttributes, false) }
         runCatching { old.setHandleAudioBecomingNoisy(false) }
         runCatching { old.setPlaybackSpeed(1f) }
-        runCatching { old.volume = 0f }
+        runCatching { old.setDeckGain(0f) }
         runCatching { applyLocalArtworkMetadata(incoming) }
         incoming.currentMediaItem?.mediaId?.let(::scheduleSmartQueueNext)
     }
@@ -3376,7 +3405,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             synchronized(autoMixStateLock) {
                 mixSessionOnIncoming = false
                 if (mixStartedAt > 0L && active != null) {
-                    runCatching { active.volume = mixBaseVolume }
+                    runCatching { active.setDeckGain(1f) }
                     runCatching { active.setPlaybackSpeed(1f) }
                 }
                 incomingPlayer?.run {
@@ -3384,9 +3413,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     runCatching { pause() }
                     runCatching { stop() }
                     runCatching { clearMediaItems() }
-                    runCatching { volume = 0f }
+                    runCatching { setDeckGain(0f) }
                     runCatching { setPlaybackSpeed(1f) }
-                    if (releaseStandby) runCatching { release() }
+                    if (releaseStandby) {
+                        deckTargets.remove(this)
+                        runCatching { release() }
+                    }
                 }
                 if (releaseStandby) incomingPlayer = null
                 preparedMixSourceId = null
