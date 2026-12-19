@@ -7,6 +7,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -77,28 +79,31 @@ class NeteaseLibraryCache internal constructor(
 
     internal suspend fun loadOrRefreshExplore(
         key: String,
+        forceRefresh: Boolean = false,
         load: suspend () -> List<NeteasePlaylistSummary>,
     ): List<NeteasePlaylistSummary> = withContext(Dispatchers.IO) {
-        // 多个分类可能同时进入画面。持锁后再读取磁盘缓存，让分类区块和网格页复用同一次请求结果。
-        exploreRequests.withLock {
-            val file = exploreFile(key)
-            val age = System.currentTimeMillis() - file.lastModified()
+        val file = exploreFile(key)
+        // 等同一分类的写入完成后复查缓存；其他分类可并行，不在全局锁内等网络。
+        val lock = exploreLocks[file.hashCode().and(Int.MAX_VALUE) % exploreLocks.size]
+        lock.withLock {
             val cached = loadExplore(key)
-            if (cached != null && age in 0 until EXPLORE_FRESH_WINDOW_MS) return@withLock cached
-            // 限流期间，同一缓存目录的其他分类优先使用旧缓存，退避时间用单调时钟计算。
-            if (rateLimitedExploreDirectory == directory &&
-                System.nanoTime() - rateLimitedExploreAt < EXPLORE_RETRY_DELAY_NANOS
-            ) {
-                return@withLock cached ?: throw IOException("网易云操作频繁，请稍候再试")
+            val age = System.currentTimeMillis() - file.lastModified()
+            if (!forceRefresh && cached != null && age in 0 until EXPLORE_FRESH_WINDOW_MS) {
+                return@withLock cached
             }
-            val playlists = try {
-                load()
-            } catch (error: IOException) {
-                if (error is NeteaseLibraryRequestException && (error.code == 405 || error.code == 429)) {
-                    rateLimitedExploreDirectory = directory
-                    rateLimitedExploreAt = System.nanoTime()
+            val playlists = exploreCapacity.withPermit {
+                // 等待并发槽的请求也须复查退避；手动刷新只跳过新鲜期，不跳过限流。
+                if (isExploreLimited(directory)) {
+                    return@withLock cached ?: throw IOException("网易云操作频繁，请稍候再试")
                 }
-                return@withLock cached ?: throw error
+                try {
+                    load()
+                } catch (error: IOException) {
+                    if (error is NeteaseLibraryRequestException && (error.code == 405 || error.code == 429)) {
+                        limitExplore(directory)
+                    }
+                    return@withLock cached ?: throw error
+                }
             }
             try {
                 writeJson(file) { JSONObject().put("playlists", encodePlaylists(playlists)) }
@@ -184,9 +189,22 @@ class NeteaseLibraryCache internal constructor(
         private val refreshedLibraries = mutableSetOf<Long>()
         private val refreshedPlaylists = mutableSetOf<Long>()
         private val refreshedHomes = mutableSetOf<String>()
-        private val exploreRequests = Mutex()
-        private var rateLimitedExploreDirectory: File? = null
-        private var rateLimitedExploreAt = 0L
+        private val exploreLocks = Array(64) { Mutex() }
+        private val exploreCapacity = Semaphore(2)
+        private val rateLimitedAt = mutableMapOf<File, Long>()
+
+        @Synchronized
+        private fun isExploreLimited(directory: File): Boolean {
+            val now = System.nanoTime()
+            rateLimitedAt.entries.removeAll { now - it.value >= EXPLORE_RETRY_DELAY_NANOS }
+            return directory in rateLimitedAt
+        }
+
+        @Synchronized
+        private fun limitExplore(directory: File) { rateLimitedAt[directory] = System.nanoTime() }
+
+        internal fun exploreKey(category: String, account: String): String =
+            if (category == "推荐歌单") "$category:${safeCacheKey(account)}" else category
 
         // Cold-start refresh gate: returns true only for the first automatic refresh
         // in this process AND only when the on-disk cache is stale. This stops the app

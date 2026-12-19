@@ -1214,7 +1214,9 @@ fun MeloXApp(
             client.intelligenceModeSongs(seed.id, playlistId)
         }.getOrNull().orEmpty()
         // 等待推荐结果期间，用户可能已经开始播放，避免覆盖刚建立的队列。
-        if (!playbackState.hasMedia) PlaybackCommands.playAll(context, songs, heartMode = true)
+        if (playbackState.controllerReady && !playbackState.hasMedia && songs.isNotEmpty()) {
+            PlaybackCommands.playAll(context, songs, heartMode = true)
+        }
     }
 
     var previousSelectedTab by rememberSaveable { mutableStateOf(selectedTab) }

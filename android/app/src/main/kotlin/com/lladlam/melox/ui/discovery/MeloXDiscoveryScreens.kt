@@ -2076,14 +2076,23 @@ private fun HomeQuickActionCard(
 @Composable
 fun MeloXExploreScreen(source: MusicSource = MusicSource.Netease) {
     if (source == MusicSource.Netease) {
-        NeteaseExploreDataScreen()
+        val session = rememberNeteaseSessionStore()
+        androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+            session.reloadFromStorage()
+        }
+        val cookie = session.cookie
+        val recommendationKey = remember(cookie) {
+            NeteaseLibraryCache.exploreKey("推荐歌单", NeteaseSessionStore.parseCookie(cookie)["MUSIC_U"].orEmpty())
+        }
+        // 切号时同时丢弃分类区块、已打开的详情和仍在等待的请求。
+        androidx.compose.runtime.key(recommendationKey) { NeteaseExploreDataScreen(cookie, recommendationKey) }
     } else {
         ProviderExploreDataScreen(source)
     }
 }
 
 @Composable
-private fun NeteaseExploreDataScreen() {
+private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) {
     val onDetailSelected = rememberMeloXDetailSelection()
     val context = LocalContext.current.applicationContext
     val cache = remember(context) { NeteaseLibraryCache(context) }
@@ -2093,9 +2102,9 @@ private fun NeteaseExploreDataScreen() {
             (item != "播客" || MeloXSettingsRuntime.podcastsEnabled)
     }
     var category by rememberSaveable { mutableStateOf(visibleCategories.first()) }
-    var collections by rememberRetainedPageState(category) { mutableStateOf<List<DiscoveryCollection>>(emptyList()) }
+    var collections by rememberRetainedPageState(category, recommendationKey) { mutableStateOf<List<DiscoveryCollection>>(emptyList()) }
     var refreshing by remember { mutableStateOf(false) }
-    var refreshGeneration by remember { mutableStateOf(0) }
+    var refreshGeneration by remember(category, sonify) { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedCollection by rememberSaveable(stateSaver = DiscoveryCollectionSaver) { mutableStateOf<DiscoveryCollection?>(null) }
     // 见 NeteaseHomeDataScreen：内容保留到退出过渡结束，返回时封面才能 morph 回卡片。
@@ -2103,14 +2112,12 @@ private fun NeteaseExploreDataScreen() {
 
     suspend fun load(
         category: String,
+        forceRefresh: Boolean = false,
         showCached: ((List<NeteasePlaylistSummary>) -> Unit)? = null,
     ): List<NeteasePlaylistSummary> {
-        val cookie = NeteaseSessionStore.readCookie(context)
-        // 推荐歌单因账号而异，按账号隔离缓存。其他分类共用各自的公共缓存。
-        val accountKey = NeteaseSessionStore.parseCookie(cookie)["MUSIC_U"]
-        val key = if (category == "推荐歌单") "$category:${accountKey.orEmpty()}" else category
+        val key = if (category == "推荐歌单") recommendationKey else category
         if (showCached != null) cache.loadExplore(key)?.let(showCached)
-        return cache.loadOrRefreshExplore(key) {
+        return cache.loadOrRefreshExplore(key, forceRefresh) {
             NeteaseLibraryClient({ cookie }).explorePlaylists(category)
         }
     }
@@ -2125,7 +2132,7 @@ private fun NeteaseExploreDataScreen() {
         error = null
         refreshing = true
         try {
-            val playlists = load(requested) { cached ->
+            val playlists = load(requested, forceRefresh = refreshGeneration > 0) { cached ->
                 collections = cached.map { DiscoveryCollection.Netease(it) }
             }
             collections = playlists.map { DiscoveryCollection.Netease(it) }

@@ -38,6 +38,9 @@ internal fun selectSavedQueueEntry(
     return entries.indexOfFirst { it.index >= savedIndex }.coerceAtLeast(0) to 0L
 }
 
+internal fun JSONObject.savedQueueField(key: String): String? =
+    optString(key).takeUnless { it.isBlank() || it == "null" }
+
 internal object MeloXPlaybackQueueStore {
     private const val PREFS = "melox_playback_queue"
     private const val QUEUE = "queue"
@@ -108,9 +111,9 @@ internal object MeloXPlaybackQueueStore {
         val items = buildList {
             for (index in 0 until array.length()) {
                 val value = array.optJSONObject(index) ?: continue
-                val id = value.optString("id").takeIf(String::isNotBlank) ?: continue
-                val storedUri = value.optString("uri").takeIf(String::isNotBlank)
-                val entryId = value.optString("entryId").takeIf(String::isNotBlank)
+                val id = value.savedQueueField("id") ?: continue
+                val storedUri = value.savedQueueField("uri") ?: continue
+                val entryId = value.savedQueueField("entryId")
                 val extras = Bundle().apply {
                     value.optString("origin").takeIf(String::isNotBlank)?.let {
                         putString(PlaybackCommands.QUEUE_ORIGIN_KEY, it)
@@ -128,19 +131,15 @@ internal object MeloXPlaybackQueueStore {
                 add(
                     MediaItem.Builder()
                         .setMediaId(id)
-                        .apply {
-                            storedUri?.let {
-                                setUri(
-                                    ProviderPlaybackResolver.routeSavedLocalUri(
-                                        Uri.parse(it),
-                                        PlaybackTrackIdentity.decodeWithExtras(
-                                            id, extras.getString(PlaybackTrackIdentity.SourceExtra),
-                                            extras.getString(PlaybackTrackIdentity.ResourceIdExtra),
-                                        ),
-                                    ),
-                                )
-                            }
-                        }
+                        .setUri(
+                            ProviderPlaybackResolver.routeSavedLocalUri(
+                                Uri.parse(storedUri),
+                                PlaybackTrackIdentity.decodeWithExtras(
+                                    id, extras.getString(PlaybackTrackIdentity.SourceExtra),
+                                    extras.getString(PlaybackTrackIdentity.ResourceIdExtra),
+                                ),
+                            ),
+                        )
                         .setMediaMetadata(
                             MediaMetadata.Builder()
                                 .setTitle(value.optString("title"))

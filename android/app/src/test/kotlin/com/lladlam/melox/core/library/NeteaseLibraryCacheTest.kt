@@ -163,8 +163,8 @@ class NeteaseLibraryCacheTest {
             requests++
             return first
         }
-        val section = async { cache.loadOrRefreshExplore("华语", ::fetch) }
-        val grid = async { NeteaseLibraryCache(dir).loadOrRefreshExplore("华语", ::fetch) }
+        val section = async { cache.loadOrRefreshExplore("华语", load = ::fetch) }
+        val grid = async { NeteaseLibraryCache(dir).loadOrRefreshExplore("华语", load = ::fetch) }
         assertEquals(first, section.await())
         assertEquals(first, grid.await())
         assertEquals(1, requests)
@@ -191,6 +191,32 @@ class NeteaseLibraryCacheTest {
             NeteaseLibraryCache(dir).loadOrRefreshExplore("欧美") { error("rate limit should stop the request") }
         }.exceptionOrNull()
         assertTrue(failure is java.io.IOException)
+    }
+
+    @Test
+    fun manualRefreshSkipsFreshnessButNotBackoff() = runBlocking {
+        val dir = tempDir()
+        try {
+            val cache = NeteaseLibraryCache(dir)
+            val first = listOf(NeteasePlaylistSummary(1, "first", null, 1, creatorName = "creator"))
+            val second = listOf(first.single().copy(id = 2))
+            cache.loadOrRefreshExplore("华语") { first }
+            assertEquals(second, cache.loadOrRefreshExplore("华语", forceRefresh = true) { second })
+            assertEquals(second, cache.loadOrRefreshExplore("华语", forceRefresh = true) {
+                throw NeteaseLibraryRequestException(429, "too many")
+            })
+            assertEquals(second, cache.loadOrRefreshExplore("华语", forceRefresh = true) { error("no retry") })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun recommendationsDoNotCrossAccountsAndPublicCategoriesAreShared() {
+        val first = NeteaseLibraryCache.exploreKey("推荐歌单", "first-account")
+        assertTrue("first-account" !in first)
+        assertTrue(first != NeteaseLibraryCache.exploreKey("推荐歌单", "second-account"))
+        assertEquals("全部", NeteaseLibraryCache.exploreKey("全部", "first-account"))
     }
 
     private companion object {
