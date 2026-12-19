@@ -257,7 +257,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                                     require(scope?.optString("type") == "track" && input.opt("id") == scope.optString("id")) { "PERMISSION_DENIED" }
                                     runBlocking { localMedia.recognize(scope.getString("id")) }
                                 } else if (operation == "media.durationMs") {
-                                    require(method == "resolvePlayback" && ++durationProbes <= 2) { "PERMISSION_DENIED" }
+                                    require((method == "resolvePlayback" || method == "resolveDownload") && ++durationProbes <= 2) { "PERMISSION_DENIED" }
                                     val url = input.opt("url") as? String ?: error("INVALID_ARGUMENT")
                                     PluginResultValidator.validateUrlSyntax(url)
                                     PluginMediaFormats.check(url)
