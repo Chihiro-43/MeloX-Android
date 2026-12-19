@@ -74,6 +74,11 @@ data class MeloXAutoMixSettings(
 
         const val DEFAULT_MINIMUM_CONFIDENCE = 0.23
 
+        internal fun readConfidence(read: (String, Float) -> Float): Double {
+            val stored = read("automix_minimum_confidence", DEFAULT_MINIMUM_CONFIDENCE.toFloat())
+            return if (stored.isFinite()) stored.toString().toDouble().coerceIn(0.2, 0.8) else DEFAULT_MINIMUM_CONFIDENCE
+        }
+
         /** -1 = 不限额；正数收敛到 10..500。 */
         private fun analysisLimit(stored: Int): Int =
             if (stored < 0) UNLIMITED_ANALYSIS else stored.coerceIn(10, 500)
@@ -94,8 +99,7 @@ data class MeloXAutoMixSettings(
                 tempoMatching = prefs.getBoolean("automix_tempo_matching", true),
                 maxTempoAdjustment = prefs.getFloat("automix_max_tempo_adjustment", 0.10f).toDouble().coerceIn(0.01, 0.10),
                 skipQuietOpening = prefs.getBoolean("automix_skip_quiet_opening", true),
-                minimumConfidence = prefs.getFloat("automix_minimum_confidence", DEFAULT_MINIMUM_CONFIDENCE.toFloat())
-                    .toDouble().coerceIn(0.2, 0.8),
+                minimumConfidence = readConfidence(prefs::getFloat),
                 analyzeStreaming = prefs.getBoolean("automix_analyze_streaming", true),
                 smartQueueAnalysisLimit = analysisLimit(prefs.getInt("automix_smart_queue_analysis_limit", 60)),
                 fallback = enumValue("automix_fallback", MeloXAutoMixFallback.Crossfade, MeloXAutoMixFallback.entries.toTypedArray()),
@@ -122,6 +126,7 @@ data class MeloXAutoMixPlan(
     val incomingEndRate: Float = 1f,
     val usedSmartAnalysis: Boolean = false,
     val profile: AutoMixProfile? = null,
+    val beatIndependent: Boolean = false,
 ) {
     val performsTransition: Boolean get() = durationMs > 0L
 }

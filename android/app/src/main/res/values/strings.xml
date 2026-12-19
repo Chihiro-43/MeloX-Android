@@ -1449,7 +1449,7 @@
     <string name="settings_tail_cut">Maximum tail trim</string>
     <string name="settings_tail_keep">Play through the ending</string>
     <string name="settings_tail_cut_bars">%1$d bars early</string>
-    <string name="settings_min_confidence">Minimum analysis confidence</string>
+    <string name="settings_min_confidence">Minimum beat confidence</string>
     <string name="settings_crossfade_duration">Crossfade length</string>
     <string name="settings_seconds">%1$d seconds</string>
     <string name="settings_preload_lead">Preload lead time</string>

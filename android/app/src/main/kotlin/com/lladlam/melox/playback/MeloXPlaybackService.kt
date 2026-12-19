@@ -1141,8 +1141,17 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             if (item == null || id == null || "${id.sourceId.value}:${id.value}" != expected) {
                 null
             } else {
-                mediaPrefetcher.materialize(item).takeIf {
-                    com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack?.invoke(expected) == true
+                val lease = mediaPrefetcher.materialize(item)
+                try {
+                    if (com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack?.invoke(expected) == true) {
+                        lease
+                    } else {
+                        lease.close()
+                        null
+                    }
+                } catch (error: Throwable) {
+                    lease.close()
+                    throw error
                 }
             }
         }
@@ -1308,14 +1317,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         async(Dispatchers.IO) {
                             permits.withPermit {
                                 val failed = runCatching {
-                                    val file = mediaPrefetcher.materialize(item)
                                     MeloXAudioAnalysisLoad.begin()
                                     try {
-                                        val uri = android.net.Uri.fromFile(file)
-                                        autoMixAnalyzer.analyze(item.analysisSongId(), uri, 0L, Long.MAX_VALUE)
+                                        analyzeFullTrack(item, item.analysisSongId())
                                     } finally {
                                         MeloXAudioAnalysisLoad.end()
-                                        file.delete()
                                     }
                                 }.onFailure { Log.w(TAG, "Playlist analysis failed: ${item.mediaMetadata.title}", it) }.isFailure
                                 MeloXAudioAnalysisRuntime.advance(failed)
@@ -1425,13 +1431,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     autoMixAnalyzer.analyze(analysisSongId, directUri, -ANALYSIS_WINDOW_MS, ANALYSIS_WINDOW_MS)
                     return@runCatching
                 }
-                val file = mediaPrefetcher.materialize(item)
-                try {
-                    val uri = android.net.Uri.fromFile(file)
+                mediaPrefetcher.materialize(item).use { lease ->
+                    val uri = android.net.Uri.fromFile(lease.file)
                     autoMixAnalyzer.analyze(item.analysisSongId(), uri, 0L, ANALYSIS_WINDOW_MS)
                     autoMixAnalyzer.analyze(item.analysisSongId(), uri, -ANALYSIS_WINDOW_MS, ANALYSIS_WINDOW_MS)
-                } finally {
-                    file.delete()
                 }
             }.onSuccess { Log.i(TAG, "Background audio analysis ready: ${item.mediaId}") }
                 .onFailure { Log.w(TAG, "Background audio analysis failed: ${item.mediaId}, ${it.javaClass.simpleName}") }
@@ -1597,16 +1600,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         autoMixAnalyzer.persistentFullAnalysis(songId)?.let { return it }
         val directUri = autoMixLocalUri(item)
         if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE)
-        val file = mediaPrefetcher.materialize(item)
-        return try {
-            autoMixAnalyzer.analyze(
-                songId = songId,
-                uri = android.net.Uri.fromFile(file),
-                windowStartMs = 0L,
-                windowDurationMs = Long.MAX_VALUE,
-            )
-        } finally {
-            file.delete()
+        return mediaPrefetcher.materialize(item).use { lease ->
+            autoMixAnalyzer.analyze(songId, android.net.Uri.fromFile(lease.file), 0L, Long.MAX_VALUE)
         }
     }
 
@@ -3050,6 +3045,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     Log.i(
                         TAG,
                         "AutoMix analysis ready: source=$sourceId, start=${plan.outgoingStartMs}, " +
+                            "mode=${if (plan.beatIndependent) "acoustic" else "grid"}, " +
+                            "confidence=${outgoing.confidence}/${incoming.confidence}, minimum=${settings.minimumConfidence}, " +
                             "incoming=${plan.incomingStartMs}, duration=${plan.durationMs}, bpm=${outgoing.bpm}/${incoming.bpm}, rates=${plan.outgoingEndRate}/${plan.incomingStartRate}",
                     )
                 } else {
@@ -3063,6 +3060,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         is androidx.media3.datasource.HttpDataSource.HttpDataSourceException ->
                             if (error.message == "Malformed URL") "Malformed URL" else "HTTP error ${error.reason}"
                         is kotlinx.coroutines.TimeoutCancellationException -> "timeout"
+                        is kotlinx.coroutines.CancellationException -> "cancelled"
                         is java.io.IOException -> "audio I/O"
                         else -> error.message?.takeIf { it.startsWith("analysis rejected: outgoing=") }
                             ?: error.javaClass.simpleName

@@ -18,6 +18,7 @@ internal class MeloXMediaPrefetcher(
 ) {
     init {
         analysisDirectory.mkdirs()
+        files.clearIdle(analysisDirectory)
     }
 
     suspend fun cache(mediaItem: MediaItem, allowed: () -> Boolean) {
@@ -47,15 +48,12 @@ internal class MeloXMediaPrefetcher(
         }
     }
 
-    suspend fun materialize(mediaItem: MediaItem): File {
-        currentCoroutineContext().ensureActive()
+    suspend fun materialize(mediaItem: MediaItem): AnalysisFile {
         val target = analysisFile(mediaItem)
-        if (target.isFile && target.length() > 0L && !bypassMediaCache(dataSpec(mediaItem).uri)) {
-            target.setLastModified(System.currentTimeMillis())
-            return target
-        }
-        // Unique staging file: playlist analysis and AutoMix may materialize the
-        // same item concurrently; a shared ".part" lets them delete each other.
+        return files.acquire(target) { download(mediaItem, target) }
+    }
+
+    private suspend fun download(mediaItem: MediaItem, target: File) {
         val temporary = File.createTempFile("${target.name}.", ".part", target.parentFile)
         val source = analysisSources.createDataSource()
         try {
@@ -81,12 +79,10 @@ internal class MeloXMediaPrefetcher(
         } finally {
             temporary.delete()
         }
-        trimAnalysisFiles(keep = 6)
-        return target
     }
 
     fun clearAnalysisFiles() {
-        analysisDirectory.listFiles()?.forEach(File::delete)
+        files.clearIdle(analysisDirectory)
     }
 
     private fun dataSpec(mediaItem: MediaItem): DataSpec {
@@ -108,11 +104,7 @@ internal class MeloXMediaPrefetcher(
         return File(analysisDirectory, "${identity.hashCode().toUInt().toString(16)}.media")
     }
 
-    private fun trimAnalysisFiles(keep: Int) {
-        analysisDirectory.listFiles()
-            ?.filter { it.isFile && it.extension == "media" }
-            ?.sortedByDescending(File::lastModified)
-            ?.drop(keep)
-            ?.forEach(File::delete)
+    private companion object {
+        val files = AnalysisFiles()
     }
 }

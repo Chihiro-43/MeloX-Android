@@ -325,6 +325,36 @@ class MeloXAutoMixTest {
         }
     }
 
+    @Test fun loggedPairUsesMeasuredAudioWithoutBeatGridAtSavedThreshold() {
+        val default = MeloXAutoMixSettings.readConfidence { key, value ->
+            assertEquals("automix_minimum_confidence", key)
+            value
+        }
+        assertEquals(.23, default, 0.0)
+        val saved = MeloXAutoMixSettings.readConfidence { _, _ -> .42f }
+        assertEquals(.42, saved, 0.0)
+        val settings = MeloXAutoMixSettings(minimumConfidence = saved)
+        val out = analysis(60_000, 150.0, false).copy(confidence = .303, blockPowers = FloatArray(600) { .01f })
+        val next = analysis(60_000, 107.4, true).copy(confidence = .349, blockPowers = FloatArray(600) { .001f })
+        val plan = requireNotNull(MeloXAutoMixTransitionScorer.plan(settings, out, next))
+        assertTrue(plan.beatIndependent && plan.usedSmartAnalysis)
+        assertTrue(plan.durationMs in 1500L..4000L)
+        assertEquals(0L, plan.incomingStartMs)
+        assertEquals(60_000 - MeloXAutoMixPlanner.HANDOFF_GUARD_MS, plan.outgoingStartMs + plan.durationMs)
+        assertEquals(1f, plan.incomingStartRate)
+        assertEquals(1f, plan.outgoingEndRate)
+        val profile = requireNotNull(plan.profile)
+        assertTrue(profile.differenceDb > 9 && profile.center < .5 && profile.mid > 0)
+        assertEquals(plan, MeloXAutoMixTransitionScorer.plan(settings, out.copy(bpm = 109.0, beatTimesMs = longArrayOf()), next))
+        val grid = requireNotNull(MeloXAutoMixTransitionScorer.plan(settings.copy(minimumConfidence = default), out, next))
+        assertTrue(!grid.beatIndependent && grid.incomingStartRate == 1f && grid.outgoingEndRate == 1f)
+        assertEquals(null, MeloXAutoMixTransitionScorer.plan(settings, out, next.copy(blockPowers = FloatArray(600))))
+        assertEquals(null, MeloXAutoMixTransitionScorer.plan(settings.copy(fallback = MeloXAutoMixFallback.Normal), out, next))
+        val short = requireNotNull(MeloXAutoMixTransitionScorer.plan(settings.copy(fallback = MeloXAutoMixFallback.ShortCrossfade),
+            out, next.copy(silentLeadMs = 25_000), firstLineMs = 2_200))
+        assertTrue(short.durationMs <= 2500 && short.incomingStartMs == 1950L)
+    }
+
     private fun analysis(durationMs: Long, bpm: Double, rising: Boolean): MeloXAutoMixTrackAnalysis {
         val frames = (0L..durationMs step 250L).map { time ->
             val normalized = time.toFloat() / durationMs

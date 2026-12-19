@@ -10,7 +10,6 @@ import android.os.Process
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.LinkedHashMap
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -18,7 +17,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
@@ -83,6 +82,9 @@ object MeloXAutoMixDiagnostics {
         active.decrementAndGet(); completed.incrementAndGet(); cacheEntries = entries
         lastStatus = "歌曲 $songId 分析完成 · %.1f BPM".format(bpm)
     }
+    internal fun cancelled(songId: Long) {
+        active.decrementAndGet(); lastStatus = "歌曲 $songId 分析已取消"
+    }
     internal fun failed(songId: Long, message: String) {
         active.decrementAndGet(); failed.incrementAndGet(); lastStatus = "歌曲 $songId 分析失败 · $message"
     }
@@ -100,7 +102,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
             eldest: MutableMap.MutableEntry<String, MeloXAutoMixTrackAnalysis>?,
         ): Boolean = size > MAX_CACHE_ENTRIES
     }
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Result<MeloXAutoMixTrackAnalysis>>>()
+    private val inFlight = AnalysisFlight<String, MeloXAutoMixTrackAnalysis>()
     // Allow the outgoing and incoming analysis to progress together while
     // preventing unrelated visual analysis from spawning an unbounded decoder set.
     private val decodePermits = Semaphore(2)
@@ -126,28 +128,26 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                 MeloXAutoMixDiagnostics.cacheHit(songId, cacheSize())
                 return@withContext it
             }
-            val pending = CompletableDeferred<Result<MeloXAutoMixTrackAnalysis>>()
-            val existing = inFlight.putIfAbsent(key, pending)
-            if (existing != null) return@withContext existing.await().getOrThrow()
-            MeloXAutoMixDiagnostics.started(songId)
-            try {
-                val result = decodePermits.withPermit {
-                    cached(key) ?: decode(uri, windowStartMs, windowDurationMs).also {
-                        putCached(key, it)
-                        if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
-                            persistentStore.put(persistentKey, it)
+            inFlight.run(key) {
+                MeloXAutoMixDiagnostics.started(songId)
+                try {
+                    val result = decodePermits.withPermit {
+                        cached(key) ?: decode(uri, windowStartMs, windowDurationMs).also {
+                            putCached(key, it)
+                            if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
+                                persistentStore.put(persistentKey, it)
+                            }
                         }
                     }
+                    MeloXAutoMixDiagnostics.completed(songId, result.bpm, cacheSize())
+                    result
+                } catch (error: CancellationException) {
+                    MeloXAutoMixDiagnostics.cancelled(songId)
+                    throw error
+                } catch (error: Throwable) {
+                    MeloXAutoMixDiagnostics.failed(songId, error.message ?: error::class.java.simpleName)
+                    throw error
                 }
-                pending.complete(Result.success(result))
-                MeloXAutoMixDiagnostics.completed(songId, result.bpm, cacheSize())
-                result
-            } catch (error: Throwable) {
-                pending.complete(Result.failure(error))
-                MeloXAutoMixDiagnostics.failed(songId, error.message ?: error::class.java.simpleName)
-                throw error
-            } finally {
-                inFlight.remove(key, pending)
             }
         }
 
@@ -513,13 +513,7 @@ object MeloXAutoMixTransitionScorer {
         lastLineEndMs: Long? = null,
     ): MeloXAutoMixPlan? {
         val confidence = min(outgoing.confidence, incoming.confidence)
-        if (!confidence.isFinite() || confidence < settings.minimumConfidence ||
-            !outgoing.bpm.isFinite() || outgoing.bpm <= 0 || !incoming.bpm.isFinite() || incoming.bpm <= 0
-        ) return null
-        val rates = tempoRates(outgoing.bpm, incoming.bpm, settings)
-        val outgoingBeatMs = 60_000.0 / outgoing.bpm
-        val incomingBeatMs = 60_000.0 / rates.alignedIncomingBpm
-        val requestedDurationMs = (settings.transitionBars * 4 * (outgoingBeatMs + incomingBeatMs) / 2.0).toLong()
+        if (!confidence.isFinite()) return null
         if (outgoing.frames.isEmpty() || incoming.frames.isEmpty()) return null
         val firstLine = firstLineMs?.takeIf { it in 0 until incoming.durationMs }
         val lastLine = lastLineEndMs?.coerceIn(0L, outgoing.durationMs.coerceAtLeast(0L))
@@ -529,6 +523,13 @@ object MeloXAutoMixTransitionScorer {
         )
         val firstVoice = firstLine?.minus(entry)
         val earlyLine = firstVoice != null && firstVoice <= 3_000L
+        if (confidence < settings.minimumConfidence || !outgoing.bpm.isFinite() || outgoing.bpm <= 0 ||
+            !incoming.bpm.isFinite() || incoming.bpm <= 0
+        ) return acousticPlan(settings, outgoing, incoming, entry, firstVoice, lastLine, earlyLine)
+        val rates = tempoRates(outgoing.bpm, incoming.bpm, settings)
+        val outgoingBeatMs = 60_000.0 / outgoing.bpm
+        val incomingBeatMs = 60_000.0 / rates.alignedIncomingBpm
+        val requestedDurationMs = (settings.transitionBars * 4 * (outgoingBeatMs + incomingBeatMs) / 2.0).toLong()
         val tailBudget = (settings.tailCutBars * 4 * outgoingBeatMs).toLong().coerceAtLeast(0L)
         val quietTail = (outgoing.durationMs - max(outgoing.lastAudibleMs, lastLine ?: 0L) - 250L).coerceAtLeast(0L)
         val end = outgoing.durationMs - max(MeloXAutoMixPlanner.HANDOFF_GUARD_MS, min(tailBudget, quietTail))
@@ -598,6 +599,43 @@ object MeloXAutoMixTransitionScorer {
             profile = AutoMixProfile.forPair(outgoing, incoming,
                 start + contentOffset(duration, 1f, rates.outgoingEnd, .5),
                 entry + contentOffset(duration, rates.incomingStart, 1f, .5), earlyLine),
+        )
+    }
+
+    // No grid, BPM-derived tail cut or speed change. Require independent local evidence.
+    private fun acousticPlan(
+        settings: MeloXAutoMixSettings, out: MeloXAutoMixTrackAnalysis, next: MeloXAutoMixTrackAnalysis,
+        entry: Long, firstVoice: Long?, lastLine: Long?, earlyLine: Boolean,
+    ): MeloXAutoMixPlan? {
+        if (settings.fallback == MeloXAutoMixFallback.Normal) return null
+        val end = out.durationMs - MeloXAutoMixPlanner.HANDOFF_GUARD_MS
+        val minimum = MeloXAutoMixPlanner.MIN_DURATION_MS
+        val cap = when {
+            earlyLine -> 2_500L
+            settings.fallback == MeloXAutoMixFallback.ShortCrossfade -> 3_000L
+            else -> min(4_000L, settings.fixedDurationMs)
+        }
+        val limit = minOf(cap, end - 500, next.durationMs - entry - 500,
+            firstVoice?.let { max(minimum, it - 200) } ?: cap,
+            lastLine?.let { max(minimum, end - it) } ?: cap)
+        if (limit < minimum) return null
+        fun measured(track: MeloXAutoMixTrackAnalysis, t: Long): Boolean {
+            val f = track.frameAt(t) ?: return false
+            return t / 100 < track.blockPowers.size && track.blockPowers.mixLevel(t) != null &&
+                f.energy.isFinite() && f.energy > 0f && f.lowRatio.isFinite() && f.midRatio.isFinite() && f.highRatio.isFinite()
+        }
+        val duration = (limit downTo max(minimum, limit * 2 / 3) step 100L)
+            .filter { measured(out, end - it + it / 2) && measured(next, entry + it / 2) }
+            .minByOrNull {
+                val start = end - it
+                0.30 * (limit - it) / limit + .30 * (1 - boundaryStrength(out, start)) +
+                    .40 * overlapPenalty(start, entry, it, 1f, 1f, out, next)
+            } ?: return null
+        val start = end - duration
+        return MeloXAutoMixPlan(
+            durationMs = duration, outgoingStartMs = start, incomingStartMs = entry,
+            usedSmartAnalysis = true, beatIndependent = true,
+            profile = AutoMixProfile.forPair(out, next, start + duration / 2, entry + duration / 2, earlyLine),
         )
     }
 
