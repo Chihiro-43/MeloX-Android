@@ -16,9 +16,18 @@ Apple Music 风格的开源 Android 音乐播放器。用一个播放器听网�
 
 ## 安装与上手
 
-- **下载：** 请从 [GitHub Releases](https://github.com/MeloX-Third/MeloX-Android/releases/latest) 选正式版。已发布的 [0.8.0](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.0) 已重新打包，`arm64-v8a` 约 **28 MB**，`armeabi-v7a` 约 **26 MB**。
+- **下载：** [0.8.1 正式版](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.1)（`versionCode 33`）。大多数手机选择 `arm64-v8a`，32 位 ARM 设备选择 `armeabi-v7a`。
 - **先听歌：** 打开后可先跳过登录；想同步网易云收藏和歌单，再登录对应账号。其他音源可按需在「设置 → 音乐服务」配置，部分服务需要单独登录或导入插件。
 - **从旧版升级：** 同签名的正式版可覆盖安装。不要用 `dev-latest` 开发版覆盖正式版，两者签名不同。遇到安装或播放问题，先看 [帮助文档](https://md.lladlam.top/)。
+
+## 0.8.1 更新亮点
+
+- **歌单迁移**：在设置中把歌单复制到其他已登录的音乐服务。未匹配的歌曲会跳过，原歌单不变。
+- **AutoMix**：保留下一首前奏，根据节拍、乐句和响度调整转场。分析请求标准音质，播放仍按所选音质协商。
+- **播放器**：开合中途可反向拖动，改善队列恢复，修复歌单「更多」闪退。B 站视频封面默认关闭，仅前台播放，可单独限制为非计费网络。
+- **共享歌词**：支持逐行投稿，手动上传前可确认当前版本，也可标记错版或撤回。
+
+[中英文发行说明与 SHA-256](docs/releases/0.8.1.md) · [更新日志](CHANGELOG.md)
 
 ## 你能用它做什么
 

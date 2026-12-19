@@ -174,10 +174,9 @@ android {
         applicationId = "com.lladlam.melox.android"
         minSdk = 24
         targetSdk = 37
-        // `meloxBuildRev` 是 0.8.0 正式线的重发序号；versionCode 必须同步递增
-        // 才能覆盖安装（rev=1 → 31，rev=2 → 32；本次发版为 32）。
-        versionCode = 30 + buildRevision.get()
-        versionName = "0.8.0"
+        // 0.8.0 v2 已占用 32；0.8.1 从 33 起，每次重发递增。
+        versionCode = 32 + buildRevision.get()
+        versionName = "0.8.1"
         testInstrumentationRunner = providers.gradleProperty("meloxTestInstrumentationRunner")
             .getOrElse("com.lladlam.melox.core.autosync.AutoSyncDeviceRunner")
         externalNativeBuild {
