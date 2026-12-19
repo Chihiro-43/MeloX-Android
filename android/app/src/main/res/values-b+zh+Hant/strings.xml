@@ -38,4 +38,7 @@
     <string name="settings_lyrics_withdraw_confirm_ok">確認撤回</string>
     <string name="settings_lyrics_withdraw_confirm_wait">確認撤回 (%1$d)</string>
     <string name="player_quality_unknown">音質未知</string>
+    <string name="mv_cover_title">B 站影片封面（實驗性）</string>
+    <string name="mv_cover_note">只在非計費 Wi-Fi 下，將歌名和歌手傳送至 B 站匹配影片。封面保留原曲聲音，點擊 MV 使用影片原聲觀看完整版。</string>
+    <string name="mv_unavailable">影片暫不可用，已返回原曲。</string>
 </resources>

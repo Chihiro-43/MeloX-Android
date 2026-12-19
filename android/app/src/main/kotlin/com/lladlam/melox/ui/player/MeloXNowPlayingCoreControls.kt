@@ -45,11 +45,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,15 +103,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lladlam.melox.core.audio.MusicQuality
-import com.lladlam.melox.core.audio.MusicQualityPreferences
-import com.lladlam.melox.core.audio.MusicQualityRuntime
-import com.lladlam.melox.core.audio.resolveDisplayedQuality
-import com.lladlam.melox.core.download.MeloXDownloadStore
-import com.lladlam.melox.core.music.model.MusicSource
-import com.lladlam.melox.playback.PlaybackTrackIdentity
-import com.lladlam.melox.playback.CrossProviderPlaybackRuntime
-import com.lladlam.melox.playback.ProviderPlaybackQualityRuntime
 import com.lladlam.melox.ui.glass.meloXLiquidButton
 import com.lladlam.melox.ui.glass.MeloXPlaybackModeGlyph
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -144,12 +135,8 @@ internal const val MeloXCarHeadUnitSelectorHeight = 45
 /**
  * 播放器**场景内控件是否可交互**（暂停 / 上一首 / 下一首 / 音量条…）。
  *
- * 由 `MeloXIOSNowPlayingSharedHost` 在**展开/收起过渡进行中**提供 `false`。
- * 背景（2026-10-03 用户报障「下拉返回的缩小播放器里的按钮还是能被点击（如暂停、音量）」）：
- * 过渡期场景半可见地铺在屏幕上，这些控件**看着还在、且能点到**。
- * 根节点的 `pointerInput` 拦截器虽已改用 `PointerEventPass.Initial` 先吞事件，但
- * `Modifier.clickable` / `Slider` 对「已被消费的 down」在部分版本下仍会响应
- * ⇒ 这里再做一层**显式 enabled 门控**兜底，双保险。
+ * 展开时，Canvas 上已经显示的控件通过对应的逻辑坐标接收点击。
+ * 收起 / 拖动时继续禁用，避免缩小过程碰到暂停或音量。
  *
  * 默认 `true`：未提供时行为与原来完全一致。
  */
@@ -642,64 +629,7 @@ private fun SceneQualityChip(
     onShowQuality: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current.applicationContext
-    val downloads = remember(context) { MeloXDownloadStore.get(context) }
-    val identity = remember(state.mediaId) { state.mediaId?.let(PlaybackTrackIdentity::decode) }
-    val neteaseSongId = identity
-        ?.takeIf { it.sourceId.builtIn == MusicSource.Netease }
-        ?.value
-        ?.toLongOrNull()
-    val downloaded = neteaseSongId?.let(downloads::recordFor)
-    var selected by remember(context, state.mediaId) {
-        mutableStateOf(
-            MusicQualityPreferences.read(context).also { MusicQualityRuntime.selected = it },
-        )
-    }
-    var neteaseActual by remember(state.mediaId) {
-        mutableStateOf(MusicQualityRuntime.actualFor(neteaseSongId))
-    }
-    var actualUnknown by remember(state.mediaId) {
-        mutableStateOf(MusicQualityRuntime.actualIsUnknown(neteaseSongId))
-    }
-    var providerActual by remember(state.mediaId) {
-        mutableStateOf(ProviderPlaybackQualityRuntime.actualFor(identity))
-    }
-    var fallbackSource by remember(state.mediaId) {
-        mutableStateOf(CrossProviderPlaybackRuntime.sourceFor(neteaseSongId))
-    }
-
-    LaunchedEffect(state.mediaId) {
-        while (true) {
-            selected = MusicQualityRuntime.selected
-            if (identity?.sourceId?.builtIn == MusicSource.Netease) {
-                neteaseActual = MusicQualityRuntime.actualFor(neteaseSongId)
-                actualUnknown = MusicQualityRuntime.actualIsUnknown(neteaseSongId)
-                fallbackSource = CrossProviderPlaybackRuntime.sourceFor(neteaseSongId)
-            } else {
-                providerActual = ProviderPlaybackQualityRuntime.actualFor(identity)
-                fallbackSource = null
-            }
-            // Quality changes are user-driven and infrequent; polling at frame-
-            // like cadence needlessly recomposed the entire controls column.
-            delay(750L)
-        }
-    }
-
-    // ★ 2026-12-13（适配上游 0.8.0）：原来这里是一段 when，把「已下载 > 实际音质 > 选中」
-    //   的优先级手写在 UI 里，且 provider 档位靠本文件私有的 `sceneTitle()` 映射文案。
-    //   上游把这两件事都收进 `core/audio/MusicQuality.kt::resolveDisplayedQuality`，
-    //   UI 只负责取标题。
-    //   ⚠ 可见变化：`AudioQualityTier` 的文案改走 `MusicQuality.title` ——
-    //     Immersive「臻品/环绕」→「沉浸环绕声」、Master「臻品母带」→「超清母带」（上游改名）。
-    val qualityTitle = resolveDisplayedQuality(
-        downloaded = downloaded?.quality,
-        actualFor = neteaseActual,
-        providerActual = providerActual,
-        selected = selected,
-        actualUnknown = actualUnknown,
-        downloadedSource = downloaded != null,
-    )?.title ?: stringResource(R.string.player_quality_unknown)
-    val displayTitle = fallbackSource?.let { "${it.displayName} · $qualityTitle" } ?: qualityTitle
+    val displayTitle = playbackQualityDisplay(state).chipTitle
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(

@@ -826,11 +826,14 @@ private fun MeloXAppleMusicLyricsPanel(
     val interludes = remember(lines, interludeMotionMs) { sourceLyricInterludes(lines, interludeMotionMs) }
     val interludeByLyricIndex = remember(interludes) { interludes.associateBy { it.followingLyricIndex } }
     var activeInterludeIndex by remember(document) { mutableIntStateOf(-1) }
+    val waitingFocus = if (MeloXSettingsRuntime.lyricInterludeCountdownEnabled) {
+        interludes.getOrNull(activeInterludeIndex)?.followingLyricIndex
+    } else null
 
     // High-frequency clock only for Canvas word animation. Line focus changes
     // are computed in a separate event-driven loop so compositional work only
     // happens at lyric boundaries.
-    LaunchedEffect(state.isPlaying, mediaId, document, refreshRate, MeloXAppVisibility.isForeground) {
+    LaunchedEffect(state.isPlaying, mediaId, document, refreshRate, interludes, MeloXAppVisibility.isForeground) {
         var lastFrameNanos = 0L
         val minimumFrameNanos = 1_000_000_000L / refreshRate.coerceIn(30, 120)
         while (true) {
@@ -900,19 +903,9 @@ private fun MeloXAppleMusicLyricsPanel(
                 anchorPositionMs
             }
             val effectivePosition = position + lineAdvanceMs
-            val activeInterlude = if (
-                MeloXSettingsRuntime.lyricInterludeCountdownEnabled
-            ) interludes.getOrNull(activeInterludeIndex) else null
-            val nextIndex = if (
-                MeloXSettingsRuntime.lyricInterludeCountdownEnabled &&
-                activeInterlude != null &&
-                position >= activeInterlude.startTimeMs + interludeMotionMs &&
-                position < activeInterlude.followingLyricTimeMs
-            ) {
-                activeInterlude.followingLyricIndex
-            } else {
-                renderedDocument.highlightedIndex(effectivePosition, LyricHighlightStrategy.FirstSyllableOrLineStart) ?: -1
-            }
+            val nextIndex = renderedDocument.highlightedIndex(
+                effectivePosition, LyricHighlightStrategy.FirstSyllableOrLineStart,
+            ) ?: -1
             if (nextIndex != highlightedIndex) highlightedIndex = nextIndex
             val nextColorIndex = renderedDocument.highlightedIndex(
                 effectivePosition + MeloXSettingsRuntime.lyricFocusColorLeadMs,
@@ -931,9 +924,7 @@ private fun MeloXAppleMusicLyricsPanel(
                     ?.minus(effectivePosition)
                 val timedWait = LyricTimelineProcessor.nextEventTimeMs(renderedDocument, timedPosition)
                     ?.minus(timedPosition)
-                val openingWait = activeInterlude?.let { it.startTimeMs + interludeMotionMs - position }
-                    ?.takeIf { it > 0L }
-                val waitMs = listOfNotNull(lineWait, timedWait, openingWait).minOrNull()?.coerceIn(16L, 500L) ?: 250L
+                val waitMs = listOfNotNull(lineWait, timedWait).minOrNull()?.coerceIn(16L, 500L) ?: 250L
                 withTimeoutOrNull(waitMs) { lineIndexSeekSignal.receive() }
                 if (!state.isPlaying) delay(200L)
             }
@@ -1278,14 +1269,16 @@ private fun MeloXAppleMusicLyricsPanel(
             return -desiredItemTop.roundToInt()
         }
 
-        val playbackFocusIndex = activeTimedLineIndexes.minOrNull() ?: highlightedIndex
+        // The countdown is the first child of the following row. Move to it on
+        // the same position tick that starts growing the gap, not after it opens.
+        val playbackFocusIndex = waitingFocus ?: activeTimedLineIndexes.minOrNull() ?: highlightedIndex
 
         // ★ 拖动进度条（scrub）时：由专用 LaunchedEffect 即时把歌词滚动到预览位置对应的那一行
         //   （Apple Music 原版行为）。正常播放时本块不介入（scrubPositionMs == null）。
         LaunchedEffect(scrubPositionMs, viewportHeightPx, document, lines) {
             val scrub = scrubPositionMs ?: return@LaunchedEffect
             if (viewportHeightPx <= 0 || isBrowsingLyrics) return@LaunchedEffect
-            val idx = renderedDocument?.highlightedIndex(
+            val idx = waitingFocus ?: renderedDocument?.highlightedIndex(
                 scrub + lineAdvanceMs,
                 LyricHighlightStrategy.FirstSyllableOrLineStart,
             ) ?: -1
@@ -1434,7 +1427,7 @@ private fun MeloXAppleMusicLyricsPanel(
             val remainingMs = sourceRemainingFocusDurationMs(nextIndex, effectivePosition, lines)
 
             val fullCascadeMs = max(baseDurationMs.toFloat(), MeloXSettingsRuntime.lyricCascadeDurationMs)
-            val cascadeDurationMs = lyricFollowDurationMs(
+            val cascadeDurationMs = if (waitingFocus != null) interludeMotionMs.coerceAtLeast(1L).toFloat() else lyricFollowDurationMs(
                 fullCascadeMs, remainingMs, MeloXSettingsRuntime.lyricMinimumScrollDurationMs,
             )
 
@@ -2617,15 +2610,16 @@ private fun MeloXLyricInterludeCountdown(
         val elapsed = (now - interlude.startTimeMs).coerceAtLeast(0L)
         val duration = (interlude.countdownEndTimeMs - interlude.startTimeMs).coerceAtLeast(1L)
         val progress = elapsed.toFloat() / duration
-        val radius = min(5.dp.toPx(), size.height / 2.48f)
-        val gap = 18.dp.toPx()
+        // Allow for the 1.575 peak and the last dot's extra 18% accent.
+        val radius = minOf(5.dp.toPx(), size.height / 3.72f, size.width / 12.4f)
+        val gap = 4.2f * radius
         val breathing = lyricInterludeBreathingScale(elapsed, reduceMotion)
         repeat(3) { index ->
             val brightness = lyricInterludeDotBrightness(progress, index)
             drawCircle(
                 color = lerp(Color(0xFF999999), Color.White, brightness).copy(alpha = opacity),
                 radius = radius * breathing * (if (!reduceMotion && index == 2) 1f + brightness * .18f else 1f),
-                center = Offset(6.2.dp.toPx() + index * gap, size.height / 2f),
+                center = Offset(2f * radius + index * gap, size.height / 2f),
             )
         }
     }

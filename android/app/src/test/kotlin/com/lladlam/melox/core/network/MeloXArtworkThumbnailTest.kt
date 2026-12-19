@@ -6,6 +6,20 @@ import org.junit.Test
 
 class MeloXArtworkThumbnailTest {
     @Test
+    fun heroAndListHaveDistinctUrlsWithoutChangingSignedOrLocalSources() {
+        val base = "https://p1.music.126.net/cover.jpg"
+        val hero = "$base?param=1024y1024"
+        assertEquals(base, originalCoverUrl(hero))
+        assertEquals("$base?param=160y160", thumbnailUrl(hero, 128))
+        assertEquals("$base?param=480y480", thumbnailUrl(hero, 950))
+        val signed = "$hero&token=abc"
+        assertEquals(signed, originalCoverUrl(signed))
+        assertNull(thumbnailUrl(signed, 100))
+        assertEquals("content://media/1", originalArtwork("content://media/1"))
+        assertEquals("melox-plugin-image://cover", originalArtwork("melox-plugin-image://cover"))
+    }
+
+    @Test
     fun choosesProviderSizedVariants() {
         assertEquals("https://p1.music.126.net/cover.jpg?param=160y160",
             thumbnailUrl("https://p1.music.126.net/cover.jpg?param=500y500", 120))

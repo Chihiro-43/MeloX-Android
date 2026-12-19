@@ -13,6 +13,7 @@
  */
 package com.lladlam.melox.ui.sonify.library
 
+import com.lladlam.melox.core.network.originalArtwork
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -239,6 +240,7 @@ internal fun SonifyArtwork(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 3.5.dp,
     contentDescription: String? = null,
+    fullCover: Boolean = false,
 ) {
     Box(
         modifier
@@ -247,7 +249,7 @@ internal fun SonifyArtwork(
     ) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
-            model = thumbnailArtwork(url),
+                model = if (fullCover) originalArtwork(url) else thumbnailArtwork(url),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

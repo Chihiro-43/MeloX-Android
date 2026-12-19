@@ -150,7 +150,7 @@ object PlaybackCommands {
         val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
         MusicQualityRuntime.selected = quality
         MusicQualityRuntime.clear()
-        CrossProviderPlaybackRuntime.clear()
+        ProviderPlaybackQualityRuntime.clear()
         val token = SessionToken(
             appContext,
             ComponentName(appContext, MeloXPlaybackService::class.java),
@@ -391,9 +391,10 @@ object PlaybackCommands {
         } else {
             quality
         }
+        // Editing an inactive preset must not restart playback or discard its negotiated facts.
+        if (effective == MusicQualityRuntime.selected) return
         MusicQualityRuntime.selected = effective
-        MusicQualityRuntime.clear()
-        CrossProviderPlaybackRuntime.clear()
+        ProviderPlaybackQualityRuntime.clear()
 
         val controller = activeController ?: return
         val currentIndex = controller.currentMediaItemIndex.coerceAtLeast(0)
@@ -408,6 +409,7 @@ object PlaybackCommands {
                     NeteasePlaybackResolver.uriForSong(
                         songId = songId,
                         quality = effective,
+                        entryId = item.mediaMetadata.extras?.getString(QUEUE_ENTRY_ID_KEY),
                         title = item.mediaMetadata.title?.toString(),
                         artist = item.mediaMetadata.artist?.toString(),
                         durationMs = item.mediaMetadata.extras
@@ -615,6 +617,7 @@ object PlaybackCommands {
             .setUri(
                 NeteasePlaybackResolver.uriForSong(
                     songId = id,
+                    entryId = metadata.extras?.getString(QUEUE_ENTRY_ID_KEY),
                     quality = quality,
                     title = name,
                     artist = artists,

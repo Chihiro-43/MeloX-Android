@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.library
 
+import com.lladlam.melox.core.network.originalArtwork
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.lladlam.melox.playback.PlaybackTrackIdentity
 import com.lladlam.melox.ui.player.LocalMeloXPlaybackState
@@ -4851,7 +4852,7 @@ private fun MeloXStandardPlaylistHero(
                     ),
             ) {
                 AsyncImage(
-                    model = thumbnailArtwork(playlist.coverUrl),
+                    model = originalArtwork(playlist.coverUrl),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     // 位图就绪（成功/失败都算）→ 通知上层可以开始展开动画。

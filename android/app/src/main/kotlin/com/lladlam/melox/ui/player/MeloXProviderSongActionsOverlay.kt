@@ -278,7 +278,24 @@ internal fun MeloXProviderSongActionsOverlay(
 
     // 主页面条目（与旧 Main 分支逐条对应；token→MeloXSymbol；喜爱/音源收藏状态换 Star；
     //   去掉「前往专辑 / 前往歌手」——歌名菜单已承载）。
+    val videoMenu = state?.coverVideo?.takeIf { pluginSlot == PluginUiSlot.PlayerMenu }?.takeIf { it.showMenu }
+    var videoAfterClose by remember(videoMenu) { mutableStateOf<VideoMenuAction?>(null) }
+    LaunchedEffect(visible) { if (visible) videoAfterClose = null }
     val mainActions: List<ProviderMoreAction> = buildList {
+        videoMenu?.let { session ->
+            if (session.canPlayFull) add(ProviderMoreAction(stringResource(R.string.mv_play), MeloXSymbol.Play) {
+                videoAfterClose = VideoMenuAction.Play
+                onDismiss()
+            })
+            if (session.canChange) add(ProviderMoreAction(stringResource(R.string.mv_change), MeloXSymbol.Refresh) {
+                videoAfterClose = VideoMenuAction.Change
+                onDismiss()
+            })
+            add(ProviderMoreAction(stringResource(if (session.static) R.string.mv_resume else R.string.mv_still), MeloXSymbol.Play) {
+                session.toggleStill()
+                onDismiss()
+            })
+        }
         onShowSkyline?.let { openSkyline ->
             add(ProviderMoreAction(stringResource(R.string.player_skyline_lyrics), MeloXSymbol.Lyrics) {
                 openSkyline()
@@ -458,7 +475,11 @@ internal fun MeloXProviderSongActionsOverlay(
         onDismiss = onDismiss,
         itemCount = mainActions.size,
         onReopen = onReopen,
-        onClosed = { subPageGate = true },
+        onClosed = {
+            subPageGate = true
+            videoMenu?.afterMenuClosed(videoAfterClose)
+            videoAfterClose = null
+        },
     ) { menuBackdrop, _ ->
         mainActions.forEach { action ->
             MeloXQuickMenuRow(

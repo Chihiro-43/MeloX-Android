@@ -46,7 +46,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
@@ -237,7 +236,6 @@ fun MeiloxMiniPlayer(
     backdrop: Backdrop = LocalGlassBackdrop.current,
     compactProgress: State<Float>,
     onClick: () -> Unit,
-    onCoverBoundsChanged: ((Rect) -> Unit)? = null,
     onMoreClick: () -> Unit = {},
     onLyricsClick: () -> Unit = onClick,
     onQueueClick: () -> Unit = {},
@@ -266,7 +264,6 @@ fun MeiloxMiniPlayer(
             onMoreClick = onMoreClick,
             onLyricsClick = onLyricsClick,
             onQueueClick = onQueueClick,
-            onCoverBoundsChanged = onCoverBoundsChanged,
             gestureModifier = gestureModifier,
         )
         return
@@ -286,7 +283,7 @@ fun MeiloxMiniPlayer(
     }
     if (appearance == null) {
         MeiloxMiniPlayerContent(
-            contentModifier, backdrop, compactProgress, onClick, onCoverBoundsChanged,
+            contentModifier, backdrop, compactProgress, onClick,
             onMoreClick, onLyricsClick, onQueueClick, gestureModifier, onErrorClick,
             kyantBackdrop,
         )
@@ -299,7 +296,7 @@ fun MeiloxMiniPlayer(
                 LocalGlassColors provides defaultGlassColors(appearance, MaterialTheme.colorScheme.primary),
             ) {
                 MeiloxMiniPlayerContent(
-                    contentModifier, backdrop, compactProgress, onClick, onCoverBoundsChanged,
+                    contentModifier, backdrop, compactProgress, onClick,
                     onMoreClick, onLyricsClick, onQueueClick, gestureModifier, onErrorClick,
                     kyantBackdrop,
                 )
@@ -317,7 +314,6 @@ private fun MeiloxMiniPlayerContent(
     backdrop: Backdrop,
     compactProgress: State<Float>,
     onClick: () -> Unit,
-    onCoverBoundsChanged: ((Rect) -> Unit)?,
     onMoreClick: () -> Unit,
     onLyricsClick: () -> Unit,
     onQueueClick: () -> Unit,
@@ -511,7 +507,6 @@ private fun MeiloxMiniPlayerContent(
                         // ⚠ 判据见上方 `failureMatchesCurrent`：只认「当前这一首」的报告。
                         error = error || failureMatchesCurrent,
                         onErrorClick = onErrorClick,
-                        onCoverBoundsChanged = onCoverBoundsChanged,
                         modifier = Modifier.padding(horizontal = 2.dp),
                         // 封面尺寸两态独立（用户 2026-11-28 定稿）：
                         //   展开态 29dp / 收缩态 30dp（展开比收缩小 1dp）。
@@ -832,7 +827,6 @@ fun MeiloxMiniMediaInfo(
     error: Boolean,
     modifier: Modifier = Modifier,
     onErrorClick: (() -> Unit)? = null,
-    onCoverBoundsChanged: ((Rect) -> Unit)? = null,
     coverSize: Dp = 28.dp,
     /**
      * 非 null 时优先使用：尺寸在**布局期**求值（见 [meloXDeferredSquareSize]）。
@@ -885,22 +879,32 @@ fun MeiloxMiniMediaInfo(
                 label = "MiniCoverTransition",
                 modifier = coverSizeModifier
                     .onGloballyPositioned { coordinates ->
-                        val bounds = coordinates.boundsInRoot()
                         sheet?.miniArtworkCoordinates = coordinates
                         sheet?.miniLayoutBounds(coordinates)?.let { layoutBounds ->
                             sheet.miniArtworkBounds = layoutBounds
                         }
-                        onCoverBoundsChanged?.invoke(bounds)
                     }
-                    .drawWithContent { if (sheet?.sharesArtwork != true) drawContent() }
+                    .drawWithContent { if (artwork == null || sheet?.sharesArtwork != true) drawContent() }
                     .clip(ContinuousRoundedRectangle(MiniPlayerArtworkCornerRadius)),
             ) { cover ->
-                if (cover != null) Image(
-                    painter = cover.second,
-                    contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (cover != null) {
+                    Image(
+                        painter = cover.second,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center) {
+                        MeloXSymbolIcon(
+                            symbol = MeloXSymbol.MusicNote,
+                            modifier = Modifier.size(17.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            iconSize = 17.sp,
+                        )
+                    }
+                }
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = error,
@@ -1207,7 +1211,6 @@ internal fun MeiloxLandscapeMiniBar(
     onMoreClick: () -> Unit = {},
     onLyricsClick: () -> Unit = onClick,
     onQueueClick: () -> Unit = {},
-    onCoverBoundsChanged: ((Rect) -> Unit)? = null,
     gestureModifier: Modifier = Modifier,
 ) {
     val playerConnection = LocalMeiloxPlayerConnection.current ?: return
@@ -1427,7 +1430,6 @@ internal fun MeiloxLandscapeMiniBar(
                             mediaMetadata = it,
                             error = false,
                             onErrorClick = null,
-                            onCoverBoundsChanged = onCoverBoundsChanged,
                             coverSize = MeloXLandscapeMiniCoverSize,
                             modifier = Modifier.padding(horizontal = 4.dp),
                             // 字号：meilox 横屏 15/14sp 是 64dp 栏 + 46dp 封面的比例；

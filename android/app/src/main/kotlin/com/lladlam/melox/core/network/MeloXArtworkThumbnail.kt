@@ -13,15 +13,42 @@ internal fun thumbnailArtwork(model: Any?): Any? = when (model) {
 }
 
 private data class ThumbnailArtwork(val url: String)
+internal data class KuwoFullCover(val url: String)
+private data class OriginalArtwork(val url: String)
+
+/** Full cover surfaces opt out; ordinary URL requests default to CDN thumbnails. */
+internal fun originalArtwork(model: Any?): Any? =
+    if (model is String && (model.startsWith("https://") || model.startsWith("http://"))) {
+        OriginalArtwork(model)
+    } else model
+
+internal fun originalCoverUrl(source: String): String {
+    val url = source.toHttpUrlOrNull() ?: return source
+    if (!url.host.endsWith(".music.126.net") || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+        url.queryParameterNames.any { it.lowercase() in SignedParameters } ||
+        !NeteaseSize.matches(url.queryParameter("param").orEmpty())
+    ) return source
+    return url.newBuilder().removeAllQueryParameters("param").build().toString()
+}
 
 internal object MeloXArtworkThumbnailInterceptor : Interceptor {
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
-        val artwork = chain.request.data as? ThumbnailArtwork ?: return chain.proceed()
+        val source = when (val data = chain.request.data) {
+            is OriginalArtwork -> return chain.withRequest(
+                chain.request.newBuilder().data(
+                    if (data.url.toHttpUrlOrNull()?.host?.matches(KuwoHost) == true) KuwoFullCover(data.url)
+                    else originalCoverUrl(data.url),
+                ).build(),
+            ).proceed()
+            is ThumbnailArtwork -> data.url
+            is String -> if (data.startsWith("https://") || data.startsWith("http://")) data else return chain.proceed()
+            else -> return chain.proceed()
+        }
         val width = (chain.size.width as? Dimension.Pixels)?.px ?: 0
         val height = (chain.size.height as? Dimension.Pixels)?.px ?: 0
-        val originalRequest = chain.request.newBuilder().data(artwork.url).build()
+        val originalRequest = if (chain.request.data is String) chain.request else chain.request.newBuilder().data(source).build()
         val original = chain.withRequest(originalRequest)
-        val thumbnail = thumbnailUrl(artwork.url, maxOf(width, height)) ?: return original.proceed()
+        val thumbnail = thumbnailUrl(source, maxOf(width, height)) ?: return original.proceed()
         val result = chain.withRequest(originalRequest.newBuilder().data(thumbnail).build()).proceed()
         return if (result is ErrorResult) original.proceed() else result
     }
@@ -59,7 +86,7 @@ internal fun thumbnailUrl(original: String, requestedPx: Int): String? {
             builder.encodedPath(path.replaceRange(match.range, "/${size}x${size}bb."))
         }
         host == "imge.kugou.com" && path.startsWith("/stdmusic/") -> {
-            val target = if (requestedPx in 1..150) 150 else return null
+            val target = if (requestedPx in 1..150) 150 else 400
             val match = KugouSize.find(path) ?: return null
             if (match.groupValues[1].toInt() <= target) return null
             builder.encodedPath(path.replaceRange(match.range, "/stdmusic/$target/"))
@@ -87,7 +114,7 @@ internal fun thumbnailUrl(original: String, requestedPx: Int): String? {
     return builder.build().toString()
 }
 
-private val SignedParameters = setOf("auth_key", "signature", "sign", "token", "expires", "x-amz-signature")
+private val SignedParameters = setOf("auth_key", "signature", "sign", "token", "expires", "x-amz-signature", "x-oss-signature", "x-goog-signature", "authkey", "sig")
 private val NeteaseSize = Regex("""(\d{1,5})y(\d{1,5})""")
 private val QQHosts = setOf("y.qq.com", "y.gtimg.cn")
 private val QQSize = Regex("""R(\d{2,4})x\d{2,4}(?=M)""")

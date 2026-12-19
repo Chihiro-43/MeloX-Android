@@ -1872,4 +1872,25 @@
     <string name="player_quality_unknown">Unknown quality</string>
     <string name="qishui_qr_hint">Scan with the Douyin or Qishui app, then tap confirm on your phone.</string>
     <string name="qishui_qr_refused">Authorization was cancelled. Refresh the code and try again.</string>
+    <string name="mv_cover_title">Bilibili video cover (beta)</string>
+    <string name="mv_cover_note">With fullscreen artwork and video covers enabled, MeloX sends the title and artist to Bilibili to find a video. The cover keeps the song audio. Use More to play the full MV with its own sound.</string>
+    <string name="mv_unmetered_title">MV on unmetered Wi-Fi only</string>
+    <string name="mv_unmetered_note">Covers and full videos require verified, unmetered Wi-Fi. Turning this off allows metered Wi-Fi and hotspots. Data charges may apply.</string>
+    <string name="mv_metered_note">Metered Wi-Fi and hotspots are allowed. Data charges may apply. Videos still require verified Wi-Fi and do not use cellular data directly.</string>
+    <string name="mv_wifi_metered">MV · Metered Wi-Fi</string>
+    <string name="mv_wifi_unvalidated">MV · Waiting for internet access</string>
+    <string name="mv_offline">MV · Offline</string>
+    <string name="mv_network_retry">MV · Network check failed. Tap to retry</string>
+    <string name="player_quality_unreported">Quality not specified by source</string>
+    <string name="player_quality_channels_count">%1$d channels</string>
+    <string name="player_quality_requested">Requested quality: %1$s</string>
+    <string name="mv_unavailable">Video unavailable. Returning to the song.</string>
+    <string name="mv_wifi_needed">MV · Wi-Fi required</string>
+    <string name="mv_no_match">MV · No match</string>
+    <string name="mv_play">Play full MV</string>
+    <string name="mv_change">Change video</string>
+    <string name="mv_still">Use still artwork</string>
+    <string name="mv_resume">Resume video cover</string>
+    <string name="mv_pick">MV · Choose</string>
+    <string name="mv_pick_title">Choose a video · timing may differ</string>
 </resources>

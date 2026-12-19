@@ -86,6 +86,9 @@ class ProviderPlaybackResolver(
          * 缓存，否则重解析会立刻从 `BilibiliPlaybackResolver.resolved` 拿回同一条死链。
          */
         val fallbackRequest: CrossProviderFallbackRequest? = null,
+        val actual: AudioQualityTier? = null,
+        val bitrate: Int? = null,
+        val format: String? = null,
     )
 
     private val resolvedUris = PlaybackResolutionCache<ResolveKey, ResolvedRequest>(
@@ -118,7 +121,7 @@ class ProviderPlaybackResolver(
                 }
             }
         }
-        val resolved = resolveProviderRequest(uri)
+        val resolved = resolveProviderRequest(uri, forPlayback = true)
         return dataSpec.buildUpon()
             .setUri(resolved.uri)
             .setHttpRequestHeaders(dataSpec.httpRequestHeaders + resolved.headers)
@@ -223,7 +226,7 @@ class ProviderPlaybackResolver(
         } ?: return null
         if (!stillCurrent() || result.credentialReference != null ||
             result.expiresAtEpochMs?.let { it <= System.currentTimeMillis() } == true) return null
-        result.actualQuality?.let { ProviderPlaybackQualityRuntime.recordActual(id, quality, it) }
+        ProviderPlaybackQualityRuntime.recordActual(id, quality, result.actualQuality, result.bitrate, result.format)
         val headers = result.requestHeaders + ("User-Agent" to QishuiApiClient.WebAgent)
         return dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(headers)
             .setCustomData(PluginMediaRequest(plugin, providers, generation, remainsApproved = ::stillCurrent,
@@ -262,9 +265,10 @@ class ProviderPlaybackResolver(
             uri.getQueryParameter(TrackArtistsQuery).orEmpty().split('\u001f').filter { it.isNotBlank() }
                 .map { com.lladlam.melox.core.music.model.MusicArtistRef(name = it) },
             durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull())
+        val requested = currentQuality(uri)
         val resolution = runBlocking(Dispatchers.IO) {
             kotlinx.coroutines.withTimeout(PROVIDER_RESOLVE_TIMEOUT_MS) {
-                provider.resolvePlayback(track, currentQuality(uri))
+                provider.resolvePlayback(track, requested)
             }
         }
         if (providers.generation != generation || providers[source] !== provider ||
@@ -276,6 +280,9 @@ class ProviderPlaybackResolver(
             is PlaybackResolution.Preview -> resolution.url to emptyMap()
             else -> throw IOException("Plugin audio unavailable: ${resolution.javaClass.simpleName}")
         }
+        val playable = resolution as? PlaybackResolution.Playable
+        ProviderPlaybackQualityRuntime.recordActual(legacyDownload ?: track.id, requested,
+            playable?.actualQuality, playable?.bitrate, playable?.format)
         return dataSpec.buildUpon().setUri(url).setHttpRequestHeaders(headers)
             .setCustomData(PluginMediaRequest(provider, providers, generation, (resolution as? PlaybackResolution.Playable)?.credentialReference == "active",
                 reResolve = { resolveDynamicRequest(dataSpec, source, provider, legacyDownload) },
@@ -351,7 +358,7 @@ class ProviderPlaybackResolver(
         Log.i(TAG, "Invalidated cached provider URL for ${uri.path}")
     }
 
-    private fun resolveProviderRequest(uri: Uri): ResolvedRequest {
+    private fun resolveProviderRequest(uri: Uri, forPlayback: Boolean = false): ResolvedRequest {
         val source = parseSource(uri)
             ?: throw IOException("Invalid MeloX provider source: $uri")
         val resourceValue = uri.pathSegments.getOrNull(1)
@@ -361,6 +368,7 @@ class ProviderPlaybackResolver(
         val id = MusicResourceId(source, resourceValue)
         // 本地绑定/已下载文件拥有最高优先级，绕过在线 URL 缓存，绑定与解绑均即时生效。
         localSourceProvider(id)?.let { local ->
+            if (forPlayback) ProviderPlaybackQualityRuntime.clear(id)
             return ResolvedRequest(local, emptyMap())
         }
         if (!providerPlaybackEnabled(source)) {
@@ -368,7 +376,7 @@ class ProviderPlaybackResolver(
         }
         val quality = currentQuality(uri)
         val key = ResolveKey(uri.toString(), authKeyProvider(source), quality, fallbackIdentity())
-        return resolvedUris.getOrResolve(key) resolve@{
+        val opened = resolvedUris.getOrResolve(key) resolve@{
             val track = MusicTrack(
                 id = id,
                 title = uri.getQueryParameter(TrackTitleQuery).orEmpty(),
@@ -399,7 +407,7 @@ class ProviderPlaybackResolver(
             } else null
             if (lx != null) {
                 Log.i(TAG, "Resolve success source=${source.storageValue} stage=lx script=${lx.sourceId}")
-                val result = ResolvedRequest(Uri.parse(lx.url), lx.requestHeaders)
+                val result = ResolvedRequest(Uri.parse(lx.url), lx.requestHeaders, actual = lx.actualQuality)
                 return@resolve result
             }
 
@@ -483,6 +491,7 @@ class ProviderPlaybackResolver(
                             winner.headers,
                             expiresAtEpochMs = System.currentTimeMillis() + THIRD_PARTY_URL_TTL_MS,
                             fallbackRequest = request,
+                            bitrate = winner.bitrateKbps.takeIf { it in 1..2_000_000 }?.times(1000),
                         )
                     }
                 }
@@ -499,22 +508,9 @@ class ProviderPlaybackResolver(
                 }.onFailure { Log.w(TAG, "Playback fallback failed", it) }
                     .getOrNull()
                 if (fallback != null) {
-                    fallback.crossProvider?.let { cross ->
-                        ProviderPlaybackQualityRuntime.recordActual(
-                            id = id,
-                            requested = quality,
-                            actual = cross.actualQuality,
-                        )
-                    }
-                    fallback.thirdParty?.actualQuality?.let { actual ->
-                        ProviderPlaybackQualityRuntime.recordActual(
-                            id = id,
-                            requested = quality,
-                            actual = actual,
-                        )
-                    }
                     return ResolvedRequest(
                         uri = Uri.parse(fallback.url),
+                        actual = fallback.crossProvider?.actualQuality ?: fallback.thirdParty?.actualQuality,
                         headers = fallback.requestHeaders,
                         expiresAtEpochMs = fallback.expiresAtEpochMs,
                     )
@@ -559,12 +555,10 @@ class ProviderPlaybackResolver(
             }
             when (resolution) {
                 is PlaybackResolution.Playable -> {
-                    ProviderPlaybackQualityRuntime.recordActual(
-                        id = id,
-                        requested = quality,
-                        actual = resolution.actualQuality ?: resolution.requestedQuality,
+                    ResolvedRequest(
+                        Uri.parse(resolution.url), resolution.requestHeaders, resolution.expiresAtEpochMs,
+                        actual = resolution.actualQuality, bitrate = resolution.bitrate, format = resolution.format,
                     )
-                    ResolvedRequest(Uri.parse(resolution.url), resolution.requestHeaders, resolution.expiresAtEpochMs)
                 }
                 // 平台只给试听片段（汽水非会员常见 30 秒）：先按设置从其他平台换完整音频，
                 // 换不到（或「从其他平台获取不可用资源」关闭）才退回试听，并提示用户这是片段。
@@ -581,13 +575,9 @@ class ProviderPlaybackResolver(
                         ),
                     )
                     if (whole != null) {
-                        ProviderPlaybackQualityRuntime.recordActual(
-                            id = id,
-                            requested = quality,
-                            actual = whole.actualQuality,
-                        )
                         ResolvedRequest(
                             uri = Uri.parse(whole.url),
+                            actual = whole.actualQuality,
                             headers = whole.requestHeaders,
                             expiresAtEpochMs = whole.expiresAtEpochMs,
                         )
@@ -630,6 +620,8 @@ class ProviderPlaybackResolver(
                 )
             }
         }
+        if (forPlayback) ProviderPlaybackQualityRuntime.recordActual(id, quality, opened.actual, opened.bitrate, opened.format)
+        return opened
     }
 
     /**

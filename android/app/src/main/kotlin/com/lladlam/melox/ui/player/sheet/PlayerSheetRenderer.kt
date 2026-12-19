@@ -1,6 +1,7 @@
 package com.lladlam.melox.ui.player.sheet
 
 
+import android.view.MotionEvent
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -91,6 +92,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.lladlam.melox.ui.player.meloXPortraitCoverEdgeFade
+import com.lladlam.melox.ui.player.VideoArtworkFrame
+import com.lladlam.melox.ui.player.drawVideoArtwork
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.capsule.Continuity
 import com.kyant.capsule.continuities.G1Continuity
@@ -129,6 +133,9 @@ internal class PlayerSheetLayers(
     //   转场期只在第一帧 record，之后复用该纹理 ⇒ 每帧只剩一次 drawLayer。
     //   转场结束（isTransitioning=false）时复位，保证下次转场重新录一帧最新内容。
     var fullContentFrozen by mutableStateOf(false)
+    // Written only by the renderer, read only at DOWN. No frame-by-frame recomposition.
+    var inputFrame: PlayerInputFrame? = null
+    var interactingDuringOpen by mutableStateOf(false)
     // 🔬 2026-12-03：「转场是否真的在动」的锚点。用**上一帧的几何**做比较，
     //   而不是 `progress ∈ (0.01,0.99)` —— 实测后者在真实转场里几乎不成立
     //   （探针：22 次 record 里只有 5 次 inFlight=true），导致 freeze 开关本来就没生效。
@@ -154,11 +161,26 @@ internal class PlayerSheetLayers(
     private var releaseJob: Job? = null
 
     fun expand() {
-        if (!isTransitioning && state.isCollapsed) state.expand(playerSheetSpring())
+        if (state.isDragging || state.isExpanded || (state.targetAnchor == expandedAnchor && state.progress > 0f)) return
+        cancelReleaseForInterrupt()
+        state.expand(playerSheetSpring())
+    }
+
+    // The title composable can leave composition during collapse. Finish on the
+    // sheet's scope, and discard the destination if the user takes control again.
+    private var navigation: Job? = null
+    fun collapseThenNavigate(open: () -> Unit) {
+        if (!state.isExpanded || navigation?.isActive == true) return
+        collapse()
+        navigation = scope.launch {
+            if (state.awaitDetailHandoff { isTransitioning }) open()
+        }
     }
 
     fun collapse() {
-        if (!isTransitioning && state.isExpanded) state.collapse(playerSheetSpring())
+        if (state.isDragging || state.targetAnchor != expandedAnchor) return
+        cancelReleaseForInterrupt()
+        state.collapse(playerSheetSpring())
     }
 
     /** 基线行为：**只有**从完全展开态起拖才做关闭准备（上拉打开路径原样不动）。 */
@@ -237,42 +259,19 @@ internal class PlayerSheetLayers(
         release.reset()
     }
 
-    /**
-     * 用户中途接管时，取消正在播放的松手回弹动画。
-     *
-     * 背景：`PlayerSheetRelease` 用**自己的**两根弹簧（`morph` / `top`）驱动外壳几何，
-     * 与 `GlasmioBottomSheetState` 的 value 动画是两套并行时间线。
-     * 如果用户在新的 `beginDrag()` 之前不把它停掉，它会继续把 `release.frame` 推向旧目标，
-     * 与用户刚拖出的 value 争夺 `cachedMotionFrame` 的所有权 ⇒ 表现为
-     * 「打断后卡一手 / 几何回弹一下再跟手」。
-     *
-     * ⇒ 打断时立刻取消，并 `release.reset()`（清空 `start` ⇒ `release.frame` 返回 null），
-     *   让 `cachedMotionFrame` 回落到 `motionPath.frame(state.progress, …)` 这条由 value
-     *   驱动的路径上。因为 `state.beginDrag()` 是从**当前** `value` 接管的，
-     *   两条路径在切换那一帧的几何一致，所以不会有跳变。
-     */
+    // Continue a released drag from its visible bounds, easing out its offset at either endpoint.
+    private var interruptedFrame by mutableStateOf<PlayerSheetMotionFrame?>(null)
+
     fun cancelReleaseForInterrupt() {
-        sink.reset()
-        // 背景页过冲同样要清：否则打断后它停在半路的值上，背景页永久残留放大。
-        pageOvershoot.reset()
-        if (!release.isRunning) return
-        releaseJob?.cancel()
-        release.reset()
+        val current = release.frame
+        cancelClosingChannels()
+        if (current != null && current.morphProgress > 0f && current.morphProgress < 1f) {
+            // Transfer the visible size (not the old finger position) into the new motion.
+            interruptedFrame = current
+            state.snapTo(state.collapsedBound + (state.expandedBound - state.collapsedBound) * current.morphProgress)
+        }
     }
 
-    /**
-     * 🔴🔴 2026-12-14：**程序化打开**（点击迷你栏 / `onReopen` / 播放可见性恢复）接管外壳几何。
-     *
-     * 为什么不能复用 [cancelReleaseForInterrupt]：那里有 `if (!release.isRunning) return`
-     * —— 手势起手时够用（那时回弹必然在跑），但**回弹落定之后** `isRunning` 已翻 false
-     * 而 `start` 仍非 null（`settle()` 的 finally 只清 `isRunning`），`release.frame`
-     * 依旧非 null。打开入口必须无条件清掉，否则几何所有权仍归上一轮关闭。
-     *
-     * 同时清 [PlayerSheetSink]：「上拉迷你栏 → 中途下拉 → 松手」留下的下沉位移
-     * （外壳整体下移 + 下缘拉长）与打开方向相反，不清就会把刚展开的外壳往下拽。
-     *
-     * ⚠ 只在**打开方向**调用。关闭方向的手势路径保持 [cancelReleaseForInterrupt] 原样。
-     */
     fun cancelClosingChannels() {
         sink.reset()
         pageOvershoot.reset()
@@ -312,7 +311,16 @@ internal class PlayerSheetLayers(
             val released = release.frame?.takeIf {
                 release.returning || state.targetAnchor != expandedAnchor
             }
-            released ?: motionPath.frame(state.progress, ::baseMotionFrame)
+            released ?: run {
+                val p = state.progress
+                val normal = motionPath.frame(p, ::baseMotionFrame)
+                val anchor = interruptedFrame
+                if (anchor == null) normal else {
+                    val at = anchor.morphProgress
+                    val weight = if (p < at) p / at else (1f - p) / (1f - at)
+                    normal + (anchor - baseMotionFrame(at, false)) * weight.coerceIn(0f, 1f)
+                }
+            }
         }
         // 过冲形变已整体删除（meilox 的 state 不产生越界几何）。
         // 外壳几何只有两个来源：`PlayerSheetRelease`（松手回弹，仅 top 纵向位置有 ζ=0.9 回弹）
@@ -473,7 +481,10 @@ internal class PlayerSheetLayers(
     var artworkShadowElevation by mutableStateOf<() -> Dp>({ 16.dp })
     var artworkBackgroundColor by mutableStateOf(Color.Transparent)
     var artworkSourceAvailable by mutableStateOf(false)
+    var resolvedCover by mutableStateOf<ResolvedPlayerCover?>(null)
+    var videoFrame by mutableStateOf<VideoArtworkFrame?>(null)
     var sharedArtworkEnabled by mutableStateOf(true)
+    var portraitFade by mutableStateOf(0f)
     // ★★★ 2026-12-11 十九修（用户口径）：「下拉时，圆角不要变，保持直角；
     //   渐隐带不要动，给一种冻结感」。
     //
@@ -700,12 +711,18 @@ internal class PlayerSheetLayers(
     // Ownership only changes when eligibility changes. Its geometry may read the
     // press-release progress, but endpoint display lists need no per-frame invalidation.
     private val artworkOwnership = derivedStateOf(structuralEqualityPolicy()) {
-        isTransitioning && !portraitCoverOwnedByHost && playerSharesArtwork(
+        isTransitioning && (portraitFade > 0f || !portraitCoverOwnedByHost) && playerSharesArtwork(
             true, sharedArtworkEnabled, artworkSourceAvailable,
             sourceArtwork, targetArtwork, hostBounds,
         )
     }
     val sharesArtwork get() = artworkOwnership.value
+
+    fun flyingArtworkBounds(progress: Float): Rect {
+        val artwork = playerContainerAnchoredArtworkRect(sourceArtwork, targetArtwork, sourceContainer, hostBounds, progress)
+        return (if (portraitFade > 0f) playerImmersiveFlightRect(artwork, progress) else artwork)
+            .translate(motionOffset)
+    }
 
     private fun openingBounds(capturedBounds: Rect?, currentBounds: Rect): Rect = playerMiniTransitionBounds(
         capturedBounds ?: currentBounds,
@@ -771,8 +788,13 @@ internal class PlayerSheetLayers(
     }
 
     fun updateFrozenBounds() {
+        if (!isTransitioning || !state.acceptsPlayerInput) {
+            inputFrame = null
+            interactingDuringOpen = false
+        }
         if (!isTransitioning) {
             closingDrag = false
+            interruptedFrame = null
             release.reset()
             motionPath.reset(state.isExpanded, state.progress)
             if (transitionCaptureActive) motionGeometryVersion++
@@ -799,6 +821,7 @@ internal class PlayerSheetLayers(
             if (state.isExpanded) pressRelease.update(1f)
         } else {
             if (!transitionCaptureActive) {
+                fullContentFrozen = false
                 transitionCaptureActive = true
                 recordedTransitionLayers.clear()
             }
@@ -873,7 +896,9 @@ internal fun Modifier.recordPlayerContent(
     if (freezeDuringTransition && isFull && !moving) {
         layers.fullContentFrozen = false
     }
-    val frozenSkip = freezeDuringTransition && isFull && moving &&
+    // Keep the fast recorded path until the first real interaction; then the user's
+    // press highlight, pause state and slider feedback must be visible immediately.
+    val frozenSkip = freezeDuringTransition && isFull && moving && !layers.interactingDuringOpen &&
         layers.fullContentFrozen && layer.size.width > 0
     if (!frozenSkip && ((warmWhileVisible && visible) ||
             (warmWhileHidden && !visible && !layers.isTransitioning) || layers.shouldCapture(layer))) {
@@ -898,6 +923,7 @@ internal fun Modifier.playerArtwork(
     cornerRadius: () -> Dp = { 12.dp },
     circle: Boolean = false,
     shared: Boolean = true,
+    portraitFade: Float = 0f,
     shadowElevation: () -> Dp = { 16.dp },
     backgroundColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     geometry: (() -> PlayerArtworkGeometry)? = null,
@@ -906,6 +932,7 @@ internal fun Modifier.playerArtwork(
     val layers = LocalPlayerSheet.current ?: return this
     SideEffect {
         layers.sharedArtworkEnabled = shared
+        layers.portraitFade = portraitFade
         layers.artworkCornerRadius = cornerRadius
         layers.circularArtwork = circle
         layers.artworkShadowElevation = shadowElevation
@@ -915,6 +942,7 @@ internal fun Modifier.playerArtwork(
     }
     DisposableEffect(layers) {
         onDispose {
+            layers.portraitFade = 0f
             layers.fullArtworkGeometry = null
             layers.artworkPlaybackScale = null
             layers.fullArtworkCoordinates = null
@@ -961,6 +989,94 @@ private fun Modifier.observePressHighlight(layers: PlayerSheetLayers): Modifier 
         }
 }
 
+// Opening is not a dismiss gesture. Only the area outside the visible content
+// needs a custom drag recognizer. Inside, dispatch to the actual player controls.
+internal class OpeningTouch(
+    private val layers: PlayerSheetLayers,
+    private val view: android.view.View,
+) {
+    private val config = android.view.ViewConfiguration.get(view.context)
+    private val slop = config.scaledTouchSlop.toFloat()
+    private val limit = config.scaledMaximumFlingVelocity.toFloat()
+    private val state get() = layers.state
+    val opening get() = state.acceptsPlayerInput && (!state.isExpanded || layers.isTransitioning || layers.inputFrame != null)
+    private val origin = IntArray(2)
+    // A single offset for the entire stream: never let spring motion become finger
+    // motion or shift the UP off a button. Preserve physical drag distances/velocity.
+    var playerOffset: Offset? = null
+        private set
+    private var tracker: android.view.VelocityTracker? = null
+    private var x = 0f
+    private var y = 0f
+    private var last = 0f
+    private var drag = false
+    private var blocked = false
+
+    fun cancel() {
+        playerOffset = null
+        tracker?.recycle()
+        tracker = null
+        if (drag && state.isDragging) {
+            state.cancelDrag()
+            layers.endDrag(0f)
+        }
+        drag = false
+    }
+
+    fun dispatch(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            cancel()
+            if (!opening) return false
+            view.getLocationInWindow(origin)
+            playerOffset = layers.inputFrame?.pressOffset(Offset(e.x - origin[0], e.y - origin[1]))
+            if (playerOffset != null) {
+                layers.interactingDuringOpen = true
+                android.util.Log.i("MeloXSheet", "opening: route=player p=${layers.motionProgress}")
+                return false
+            }
+            tracker = android.view.VelocityTracker.obtain()
+            x = e.x
+            y = e.y
+            last = y
+            blocked = false
+            android.util.Log.i("MeloXSheet", "opening: route=uncovered p=${layers.motionProgress}")
+        }
+        val velocity = tracker ?: return false
+        velocity.addMovement(e)
+        if (e.pointerCount > 1 || (!drag && state.targetAnchor != expandedAnchor)) blocked = true
+        val dy = e.y - y
+        val dx = e.x - x
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> if (!blocked) {
+                if (!drag && kotlin.math.abs(dy) > maxOf(slop, kotlin.math.abs(dx)) && (!state.isExpanded || dy > 0)) {
+                    layers.cancelReleaseForInterrupt()
+                    layers.prepareTransition()
+                    layers.beginClosingDrag()
+                    state.beginDrag()
+                    drag = true
+                    last = y + kotlin.math.sign(dy) * slop
+                }
+                if (drag && state.isDragging) {
+                    state.dispatchRawDelta(e.y - last)
+                    last = e.y
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> cancel()
+            MotionEvent.ACTION_UP -> {
+                if (!blocked && drag && state.isDragging) {
+                    velocity.computeCurrentVelocity(1000, limit)
+                    layers.releasePressHighlight()
+                    state.performFling(-velocity.yVelocity, null)
+                    layers.endDrag(velocity.yVelocity)
+                    drag = false
+                }
+                cancel()
+            }
+        }
+        return true
+    }
+}
+
 @Composable
 internal fun Modifier.sheetGestures(
     state: GlasmioBottomSheetState,
@@ -979,7 +1095,9 @@ internal fun Modifier.sheetGestures(
         .pointerInput(state, layers.metadataSwipeActive) {
     if (layers.metadataSwipeActive) return@pointerInput
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (down.isConsumed) return@awaitEachGesture
+        awaitPointerEvent(PointerEventPass.Main)
         var firstDelta = 0f
         val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
             // A horizontal child keeps events available to native glass feedback.
@@ -1079,11 +1197,14 @@ internal fun Modifier.sheetGestures(
 private fun Modifier.clipPlayerRecordingHost(
     layers: PlayerSheetLayers,
     expandedCornerRadius: Float,
+    logicalPlayerInput: Boolean = false,
 ): Modifier {
     val origin = remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { origin.value = it.positionInRoot() }
         .graphicsLayer {
-            clip = layers.isTransitioning
+            // Canvas already clips the drawn frame. An opening press was hit-tested
+            // against it in window space; don't clip its mapped local coordinates again.
+            clip = layers.isTransitioning && !logicalPlayerInput
             if (clip) {
                 val bounds = layers.containerBounds
                     .translate(-origin.value)
@@ -1236,9 +1357,7 @@ fun BottomSheet(
     //     `active` 本身保持严格（它同时门控 Canvas 重放与转场玻璃，放宽会双影/多画）。
     //   ⚠ 不会吞掉迷你栏上的点击：`sheetGestures` 只在**越过 touch slop** 时才 consume，
     //     未达 slop 的点击照常落到下层的播放 / 下一首 / 展开点击。
-    val gestureActive by remember(layers, state) {
-        derivedStateOf { layers.isTransitioning || !state.isExpanded }
-    }
+    val playerInput by remember(state) { derivedStateOf { state.acceptsPlayerInput } }
     val expanded by remember(layers) { derivedStateOf { state.isExpanded && !layers.isTransitioning } }
     val collapsed by remember(state) { derivedStateOf { state.isCollapsed } }
     val dismissed by remember(state) { derivedStateOf { state.isDismissed } }
@@ -1374,7 +1493,14 @@ fun BottomSheet(
                     //   根因不在本判据，而在 GlasmioBottomSheetState.isTransitioning 被 fork 多加
                     //   了 `|| value < collapsedBound - 0.5.dp`（已还原）。判据回到原版后，
                     //   dismissed→collapsed 期间 active=false ⇒ 本体逐帧绘制 ⇒ 丝滑上移。
-                    .recordPlayerContent(layers, layers.miniHost) { !active && !expanded },
+                    // While transitioning the mini row is drawn by the shared canvas.
+                    // Bring back only its real glass under that row before settling.
+                    .graphicsLayer {
+                        alpha = if (active) miniGlassHandoff(layers.motionProgress) else 1f
+                    }
+                    .recordPlayerContent(layers, layers.miniHost) {
+                        !expanded && (!active || layers.motionProgress < .085f)
+                    },
             ) {
                 // Bind input to the glass itself so its empty margins stay transparent
                 // to navigation hits without clipping press deformation or shadows.
@@ -1483,12 +1609,8 @@ fun BottomSheet(
                     // 原来 alpha 会是 0，背景整块不画，外扩再多也看不见（「没扩」的根因）。
                     val bgVisible = active || expanded || layers.sinkRunning ||
                         layers.pageOvershootRunning
-                    val tailFade =
-                        if (active && !expanded && layers.closingDirection) {
-                            val t = ((layers.motionProgress - 0.02f) / (0.15f - 0.02f)).coerceIn(0f, 1f)
-                            t * t * (3f - 2f * t)
-                        } else 1f
-                    alpha = if (bgVisible) tailFade else 0f
+                    // Both directions already use the same playerBackgroundAlpha in MeloXApp.
+                    alpha = if (bgVisible) 1f else 0f
                 }
                 .clipPlayerBackground(layers, expandedCornerRadius)
                 .clearAndSetSemantics { },
@@ -1564,9 +1686,9 @@ fun BottomSheet(
                 //   但其 constraints 恒定故无此问题；fork 因外层布局差异逐帧变。
                 Box(
                     Modifier.fillMaxSize()
-                        .clipPlayerRecordingHost(layers, expandedCornerRadius)
+                        .clipPlayerRecordingHost(layers, expandedCornerRadius, logicalPlayerInput = playerInput)
                         .sheetGestures(state, layers, onHorizontalSwipe)
-                        .then(if (!expanded) Modifier.clearAndSetSemantics { } else Modifier)
+                        .then(if (!playerInput) Modifier.clearAndSetSemantics { } else Modifier)
                         .recordPlayerContent(
                             layers, layers.fullContent,
                             warmWhileHidden = true,
@@ -1673,33 +1795,30 @@ fun BottomSheet(
 
                     val fullAlpha = playerContentAlpha(p)
                     if (fullAlpha > 0f && layers.fullContent.size.width > 0) {
+                        val contentBounds = playerFullContentRect(globalBounds, layers.hostBounds)
+                        layers.inputFrame = if (playerInput) PlayerInputFrame(
+                            layers.hostBounds, globalBounds, contentBounds,
+                            if (layers.sharesArtwork) layers.flyingArtworkBounds(p) else null,
+                            if (layers.sharesArtwork) layers.targetArtwork else null,
+                        ) else null
                         layers.fullContent.compositingStrategy = CompositingStrategy.ModulateAlpha
                         layers.fullContent.alpha = fullAlpha
                         withTransform({
                             translate(bounds.left, bounds.top)
-                            val contentBounds = playerFullContentRect(globalBounds, layers.hostBounds)
                             val contentScale = if (layers.fixedSizeContent) 1f
                                 else contentBounds.width / size.width.coerceAtLeast(1f)
                             scale(contentScale, contentScale, Offset.Zero)
                         }) { drawLayer(layers.fullContent) }
-                    }
+                    } else layers.inputFrame = null
                 }
             }
         }
-        if (active) {
-            // Only the empty input surface is remeasured. Its bounds and continuous corners
-            // follow the drawn shell; the full-sized snapshot/background hosts keep their dimensions.
-            // ⛔ 2026-11-27 试过把这里的判据放宽成 `gestureActive`（= 非展开稳态），
-            //   想让收起态也有 sheet 手势层 —— **实测会截断迷你栏的点击**：
-            //   Compose 的 hit test 在同一个父节点下按 z 序从最上层往下搜，一旦某个兄弟
-            //   子节点命中（本 Box 挂有 `pointerInput`）就不再继续往下，而
-            //   `MeloXIOSMiniPlayer` 的点击恰在下层 ⇒ 迷你栏整块点不开（连展开都失效）。
-            //   ⇒ 保持只门控在转场期；迷你栏的上拉手势另行处理（见 `collapsedContent`
-            //     那处把 `sheetGestures` 交给真实迷你栏节点的说明）。
+        // Never place a gesture target above the opening controls or the closing page.
+        // The original stream remains with the sheet that started the drag.
+        if (state.isDragging) {
             Box(Modifier
                 .layout { measurable, constraints ->
-                    val bounds = layers.containerBounds
-                        .translate(-layers.hostBounds.topLeft)
+                    val bounds = layers.containerBounds.translate(-layers.hostBounds.topLeft)
                     val placeable = measurable.measure(Constraints.fixed(
                         bounds.width.roundToInt().coerceAtLeast(0),
                         bounds.height.roundToInt().coerceAtLeast(0),
@@ -1723,6 +1842,12 @@ fun BottomSheet(
     }
 }
 
+internal class ResolvedPlayerCover(
+    val url: String,
+    val painter: androidx.compose.ui.graphics.painter.Painter,
+    val readiness: () -> Float,
+)
+
 @Composable
 internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
     val artwork = LocalPlayerArtwork.current
@@ -1734,8 +1859,7 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
     if (painter == null) return
 
     // A stable, non-zero image host exists before the first transition frame.
-    // The same Coil painter supplies mini/full/overlay rendering without another
-    // request, bitmap copy or endpoint draw-time recording.
+    // Thumbnail and full cover are reused here without another network request.
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .drawWithContent {
@@ -1772,11 +1896,7 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                     val progress = layers.motionProgress
                     alpha = playerArtworkOpacity(layers.targetArtworkOpacity, progress)
                     val target = layers.targetArtwork
-                    val artworkBounds = playerContainerAnchoredArtworkRect(
-                        layers.sourceArtwork, target,
-                        layers.sourceContainer, layers.hostBounds, progress,
-                    )
-                    val bounds = artworkBounds.translate(-layers.hostBounds.topLeft + layers.motionOffset)
+                    val bounds = layers.flyingArtworkBounds(progress).translate(-layers.hostBounds.topLeft)
                     val imageWidth = size.width.coerceAtLeast(1f)
                     val logicalTargetWidth = layers.targetArtworkLayoutSize.width.coerceAtLeast(1)
                     val visualScaleX = bounds.width / imageWidth
@@ -1797,8 +1917,15 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                     shape = ContinuousRoundedRectangle(radius.toDp(), continuity = continuity)
                     clip = true
                     shadowElevation = layers.artworkShadowElevation().toPx() * progress *
-                        imageWidth / logicalTargetWidth
+                        imageWidth / logicalTargetWidth * (1f - layers.portraitFade)
                 }
+                .then(
+                    if (layers.portraitFade > 0f && layers.sharesArtwork) {
+                        Modifier.meloXPortraitCoverEdgeFade {
+                            layers.portraitFade * playerPortraitFlightFade(layers.motionProgress)
+                        }
+                    } else Modifier,
+                )
                 .drawBehind {
                     // Loading/error painters can be empty. Preserve the endpoint's
                     // surface frame instead of depending on a capture to fill it.
@@ -1811,6 +1938,27 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            // Use the player's already decoded full image. Blend on the same clipped
+            // geometry in both directions; a late network result also fades in.
+            val detail = layers.resolvedCover
+            if (detail != null && detail.url == artwork.first) {
+                Image(
+                    painter = detail.painter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        alpha = playerArtworkDetailAlpha(layers.motionProgress) * detail.readiness()
+                    },
+                )
+            }
+            // Once the shared layer owns the cover the resident node is hidden.
+            // Continue the very same video fade here, above the already loaded still.
+            Canvas(Modifier.fillMaxSize()) {
+                val video = layers.videoFrame
+                if (layers.sharesArtwork && video != null && video.url == artwork.first) {
+                    drawVideoArtwork(video, layers.motionProgress)
+                }
+            }
             AutoMixIncomingArtwork { layers.motionProgress }
         }
     }

@@ -76,12 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.R
-import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.audio.MusicQuality
-import com.lladlam.melox.core.audio.MusicQualityPreferences
-import com.lladlam.melox.core.audio.MusicQualityRuntime
-import com.lladlam.melox.core.audio.resolveDisplayedQuality
-import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.audio.SongAudioAvailability
 import com.lladlam.melox.ui.glass.meloXLiquidButton
@@ -94,10 +89,6 @@ import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import com.lladlam.melox.ui.settings.MeloXPlayerBackgroundMode
 import com.lladlam.melox.ui.animation.MeloXMotion
 import com.lladlam.melox.playback.PlaybackCommands
-import com.lladlam.melox.playback.CrossProviderPlaybackRuntime
-import com.lladlam.melox.playback.PlaybackTrackIdentity
-import com.lladlam.melox.playback.ProviderPlaybackQualityRuntime
-import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
 
 private const val PLAYER_CONTROLS_HEIGHT = 279
@@ -388,6 +379,7 @@ private fun MeloXArtworkPageV3(
             ) {
                 if (drawArtwork) {
                     Artwork(
+                        fullCover = true,
                         url = state.artworkUrl,
                         modifier = Modifier
                             .fillMaxSize()
@@ -608,59 +600,17 @@ private fun MeloXQualityChipV3(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current.applicationContext
-    val qualityClient = remember(context) {
-        NeteaseQualityClient(
-            cookieProvider = { NeteaseSessionStore.readCookie(context) },
-        )
-    }
     var expanded by remember { mutableStateOf(false) }
-    var selected by remember(context) {
-        mutableStateOf(
-            MusicQualityPreferences.read(context).also { MusicQualityRuntime.selected = it },
-        )
+    val display = playbackQualityDisplay(state)
+    val selected = display.requested
+    val displayTitle = display.chipTitle
+    var availability by remember(state.mediaId) { mutableStateOf(SongAudioAvailability.Unknown) }
+    LaunchedEffect(expanded, state.mediaId) {
+        if (!expanded || display.downloaded || availability.isKnown) return@LaunchedEffect
+        val id = state.mediaId?.toLongOrNull() ?: return@LaunchedEffect
+        availability = NeteaseQualityClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+            .audioAvailability(id)
     }
-    val identity = state.mediaId?.let(PlaybackTrackIdentity::decode)
-    val neteaseSongId = identity?.takeIf { it.sourceId.builtIn == MusicSource.Netease }?.value?.toLongOrNull()
-    var actualUnknown by remember(state.mediaId) {
-        mutableStateOf(MusicQualityRuntime.actualIsUnknown(neteaseSongId))
-    }
-    var actual by remember(state.mediaId) {
-        mutableStateOf(MusicQualityRuntime.actualFor(neteaseSongId))
-    }
-    var fallbackSource by remember(state.mediaId) {
-        mutableStateOf(CrossProviderPlaybackRuntime.sourceFor(neteaseSongId))
-    }
-    var availability by remember(state.mediaId) {
-        mutableStateOf(SongAudioAvailability.Unknown)
-    }
-
-    LaunchedEffect(state.mediaId) {
-        val songId = neteaseSongId ?: return@LaunchedEffect
-        availability = runCatching { qualityClient.audioAvailability(songId) }
-            .getOrDefault(SongAudioAvailability.Unknown)
-    }
-    LaunchedEffect(state.mediaId, selected) {
-        val songId = neteaseSongId ?: return@LaunchedEffect
-        while (true) {
-            actual = MusicQualityRuntime.actualFor(songId)
-            actualUnknown = MusicQualityRuntime.actualIsUnknown(songId)
-            fallbackSource = CrossProviderPlaybackRuntime.sourceFor(songId)
-            delay(750L)
-        }
-    }
-
-    val downloaded = neteaseSongId?.let { MeloXDownloadStore.get(context).recordFor(it) }
-    val providerActual = identity
-        ?.let(ProviderPlaybackQualityRuntime::actualFor)
-    val qualityTitle = resolveDisplayedQuality(
-        downloaded = downloaded?.quality,
-        actualFor = actual,
-        providerActual = providerActual,
-        selected = selected,
-        actualUnknown = actualUnknown,
-        downloadedSource = downloaded != null,
-    )?.title ?: stringResource(R.string.player_quality_unknown)
-    val displayTitle = fallbackSource?.let { "${it.displayName} · $qualityTitle" } ?: qualityTitle
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -738,8 +688,6 @@ private fun MeloXQualityChipV3(
                         )
                     },
                     onClick = {
-                        selected = quality
-                        actual = null
                         expanded = false
                         PlaybackCommands.changeQuality(context, quality)
                     },

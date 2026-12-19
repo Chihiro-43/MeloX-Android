@@ -1,6 +1,7 @@
 package com.lladlam.melox.ui.player.sheet
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.painter.Painter
 
@@ -27,8 +28,8 @@ import androidx.compose.ui.graphics.painter.Painter
 /** 迷你栏材质明暗覆盖（null = 跟随系统玻璃配色）。meilox `MiniPlayer.kt:96` 逐字。 */
 internal val LocalMiniPlayerAppearance = staticCompositionLocalOf<Boolean?> { null }
 
-/** 当前封面（id + Painter），供 sheet 封面 overlay 取图。meilox `Player.kt:67` 逐字。 */
-internal val LocalPlayerArtwork = staticCompositionLocalOf<Pair<String, Painter>?> { null }
+/** Only recompose artwork readers when the thumbnail finishes, not the whole player. */
+internal val LocalPlayerArtwork = compositionLocalOf<Pair<String, Painter>?> { null }
 
 /**
  * AutoMix「下一首封面提前淡入」装饰层 —— **空实现**。

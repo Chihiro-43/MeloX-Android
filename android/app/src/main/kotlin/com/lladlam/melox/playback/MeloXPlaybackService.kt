@@ -564,7 +564,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                // 跳转可能发生在两次定期保存之间，立即记录当前位置供下次启动恢复。
                 com.lladlam.melox.usb.MeloXUsbAudioSession.onSeek()
+                player?.let(::persistQueuePositionIfEnabled)
             }
             if (!lanPreparing && reason == Player.DISCONTINUITY_REASON_SEEK) MeloXLanRuntime.onTogetherSeek()
         }
@@ -599,6 +601,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
             } else {
                 cancelStallWatchdog()
+                player?.takeIf { !it.playWhenReady }?.let(::persistQueuePositionIfEnabled)
             }
             if (lanBarrier && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 player?.let { lanPlayback = buildLanPlayback(it) }
@@ -994,6 +997,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     override fun onCreate() {
         super.onCreate()
+        clockOwner = java.lang.ref.WeakReference(this)
         MeloXPlaybackModePreferences.initialize(this)
         val httpFactory = com.lladlam.melox.core.network.MeloXCountedDataSourceFactory(
             OkHttpDataSource.Factory(com.lladlam.melox.core.network.MeloXHttpClient.thirdPartyAndMedia)
@@ -1238,9 +1242,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
             }
         }
+        // 在首个 MediaController 连接前完成播放队列和进度的恢复。
+        restorePersistedQueue(active)
         lanPlayback = buildLanPlayback(active)
         handler.post(lanStateRunnable)
-        handler.post { restorePersistedQueue(active) }
         handler.postDelayed(queuePersistRunnable, QUEUE_PERSIST_INTERVAL_MS)
         createLyricsNotificationChannel()
         handler.post(modeMonitor)
@@ -3461,6 +3466,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     override fun onDestroy() {
+        if (clockOwner?.get() === this) clockOwner = null
         MeloXSettingsPreferences.unregisterChangeListener(this, notificationPreferenceListener)
         MeloXCastAudioTap.setStateChangeListener(null)
         if (screenStateReceiverRegistered) {
@@ -3562,10 +3568,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun persistQueuePositionIfEnabled(active: ExoPlayer) {
         if (!MeloXSettingsPreferences.boolean(this, "playback_save_queue", true)) return
-        if (active.mediaItemCount == 0) return
+        val item = active.currentMediaItem ?: return
         MeloXPlaybackQueueStore.savePosition(
             this,
             active.currentMediaItemIndex.coerceAtLeast(0),
+            item,
             active.currentPosition.coerceAtLeast(0L),
         )
     }
@@ -3878,6 +3885,19 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     companion object {
+        private var clockOwner: java.lang.ref.WeakReference<MeloXPlaybackService>? = null
+        internal data class DeckClock(val position: Long, val duration: Long, val running: Boolean)
+
+        // Main-thread snapshot only. Never return a player or use an outgoing deck
+        // while the session is switching to a different queue entry.
+        internal fun deckClock(id: String?, index: Int): DeckClock? {
+            if (id.isNullOrBlank() || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return null
+            val deck = clockOwner?.get()?.player ?: return null
+            if (deck.applicationLooper != android.os.Looper.myLooper() || deck.currentMediaItemIndex != index ||
+                deck.currentMediaItem?.mediaId != id || deck.playbackState != Player.STATE_READY) return null
+            return DeckClock(deck.currentPosition.coerceAtLeast(0L), deck.duration, deck.isPlaying)
+        }
+
         const val ACTION_ANALYZE_PLAYLIST = "com.lladlam.melox.action.ANALYZE_PLAYLIST"
         const val ACTION_PREVIOUS = "com.lladlam.melox.action.PREVIOUS"
         const val ACTION_NEXT = "com.lladlam.melox.action.NEXT"

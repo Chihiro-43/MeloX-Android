@@ -92,16 +92,18 @@ internal class MeloXMediaPrefetcher(
         val configuration = requireNotNull(mediaItem.localConfiguration) {
             "AutoMix: media item has no local configuration"
         }
+        val uri = NeteasePlaybackResolver.withQueueSelection(configuration.uri, entryId = null)
         return DataSpec.Builder()
-            .setUri(configuration.uri)
-            .setKey(configuration.customCacheKey ?: configuration.uri.toString())
+            .setUri(uri)
+            .setKey(configuration.customCacheKey ?: uri.toString())
             .setFlags(DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION)
             .build()
     }
 
     private fun analysisFile(mediaItem: MediaItem): File {
         val configuration = requireNotNull(mediaItem.localConfiguration)
-        val identity = "${mediaItem.mediaId}|${configuration.uri}|${configuration.customCacheKey.orEmpty()}"
+        val uri = NeteasePlaybackResolver.withQueueSelection(configuration.uri, entryId = null)
+        val identity = "${mediaItem.mediaId}|$uri|${configuration.customCacheKey.orEmpty()}"
         return File(analysisDirectory, "${identity.hashCode().toUInt().toString(16)}.media")
     }
 

@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.player
 
+import com.lladlam.melox.core.network.originalArtwork
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 
@@ -62,6 +63,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import com.lladlam.melox.ui.player.sheet.LocalPlayerSheet
+import com.lladlam.melox.ui.player.sheet.LocalPlayerArtwork
+import com.lladlam.melox.ui.player.sheet.ResolvedPlayerCover
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -97,6 +102,7 @@ import com.lladlam.melox.playback.MeloXPlaybackNotice
 import com.lladlam.melox.playback.MeloXAutoMixTransitionRuntime
 import com.lladlam.melox.playback.MeloXPlaybackModeRuntime
 import com.lladlam.melox.playback.PlaybackCommands
+import com.lladlam.melox.playback.NeteasePlaybackResolver
 import com.lladlam.melox.playback.PlaybackTrackIdentity
 import com.lladlam.melox.core.music.model.MusicArtistRef
 import com.lladlam.melox.core.music.model.MusicAlbumRef
@@ -197,6 +203,8 @@ data class MeloXQueueEntry(
 
 @Stable
 class MeloXPlaybackUiState internal constructor(private val appContext: Context) {
+    internal var coverVideo by mutableStateOf(CoverVideoSession())
+        private set
     var showOutputPicker by mutableStateOf(false)
     /**
      * 播放页（或音频输出面板）是否**正在被用户看到** —— 由 UI 层写入。
@@ -285,6 +293,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     var onPlaybackVisibilityChanged: ((Boolean) -> Unit)? = null
 
     internal var originalQueueIndex by mutableIntStateOf(-1)
+        private set
+    internal var qualityEntryId by mutableStateOf<String?>(null)
+        private set
+    internal var trackAudio by mutableStateOf<PlaybackTrackAudio?>(null)
         private set
     var mediaId by mutableStateOf<String?>(null)
         private set
@@ -413,6 +425,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     val hasMedia: Boolean
         get() = mediaId != null
 
+    // 首次同步前和同步后确实没有曲目时，hasMedia 都是 false。就绪状态用于区分这两种情况。
+    internal var controllerReady by mutableStateOf(false)
+        private set
+
     val repeatModeTitle: String
         get() = when (repeatMode) {
             Player.REPEAT_MODE_ALL -> appContext.getString(R.string.player_repeat_all)
@@ -466,12 +482,14 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         // 这里不再自行 `setMediaItems`——否则会和 Service 的恢复竞争，把整条队列
         // 覆盖成 1 首 / 或卡在 `mediaItemCount>0` 短路掉全量恢复。
         refresh(rebuildQueue = true)
+        controllerReady = true
         // 🔴 2026-12-09：controller 绑定首帧即同步一次（对齐 meilox DisposableEffect 里的
         //   syncPlayerVisibility() 立即调用），让冷启动时已恢复的队列在最早时机弹出。
         onPlaybackVisibilityChanged?.invoke(newController.currentMediaItem != null)
     }
 
     internal fun unbind(releaseController: Boolean = true) {
+        controllerReady = false
         cancelPendingMediaClear()
         cancelPendingQueueRebuild()
         val previous = controller
@@ -488,12 +506,11 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      * 供 [nextArtworkUrl] 使用（★ 2026-10-26）。抽成函数是为了避免两处各写一遍
      * 三级回退后、某天只改了一处导致"预取的图和实际显示的不是同一张"。
      */
-    private fun artworkUrlOf(item: MediaItem?): String? {
-        if (item == null) return null
-        val metadata = item.mediaMetadata
+    private fun artworkUrlOf(item: MediaItem?, metadata: MediaMetadata? = item?.mediaMetadata): String? {
+        if (item == null || metadata == null) return null
         return item.mediaId.toLongOrNull()?.let(downloadStore::localArtworkUri)?.toString()
-            ?: metadata.artworkUri?.toString()
-            ?: metadata.extras?.getString(PlaybackTrackIdentity.ArtworkExtra)
+            ?: metadata.artworkUri?.toString()?.takeIf(String::isNotBlank)
+            ?: (metadata.extras ?: item.mediaMetadata.extras)?.getString(PlaybackTrackIdentity.ArtworkExtra)
                 ?.takeIf(String::isNotBlank)
     }
 
@@ -535,6 +552,15 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         val providerSource = PlaybackTrackIdentity.fromMediaItem(item)?.sourceId?.builtIn
 
         originalQueueIndex = itemExtras?.getInt(PlaybackCommands.QUEUE_ORIGINAL_INDEX_KEY, -1) ?: -1
+        val sameTrack = mediaId == item.mediaId
+        if (!sameTrack) {
+            coverVideo = CoverVideoSession()
+            pendingSeek = null
+            durationMs = 0L
+            clockMismatchLogged = false
+        }
+        qualityEntryId = itemExtras?.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY)
+        trackAudio = player.selectedAudio()
         mediaId = item.mediaId
         val originalTitle = extras?.getString("melox.system.original_title")
         val originalArtist = extras?.getString("melox.system.original_artist")
@@ -552,10 +578,8 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         title = recovered.second
         album = metadata.albumTitle?.toString().orEmpty()
             .ifBlank { extras?.getString(PlaybackTrackIdentity.AlbumExtra).orEmpty() }
-        val currentSongId = item?.mediaId?.toLongOrNull()
-        artworkUrl = currentSongId?.let(downloadStore::localArtworkUri)?.toString()
-            ?: metadata.artworkUri?.toString()
-            ?: extras?.getString(PlaybackTrackIdentity.ArtworkExtra)?.takeIf(String::isNotBlank)
+        // A transient metadata refresh can omit artwork. Never carry it across a track boundary.
+        artworkUrl = artworkUrlOf(item, metadata) ?: artworkUrl?.takeIf { sameTrack }
         // ★ 2026-10-26：下一首封面（仅供播放页预取，见 [nextArtworkUrl] 的 kdoc）。
         val nextIndex = player.currentMediaItemIndex + 1
         nextArtworkUrl = if (nextIndex < player.mediaItemCount) {
@@ -564,16 +588,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             null
         }
         isPlaying = player.isPlaybackActiveForUi()
-        positionMs = reconcilePosition(item.mediaId, player.currentPosition)
-        durationMs = player.duration
-            .takeUnless { it == C.TIME_UNSET || it < 0L }
-            ?: durationMs
-        // ★★ 2026-12-06（用户「进播放页一直最小最大抽搐 / 关了音量条也出现」）：
-        //   真凶是**进度条**不是音量条 —— buffering 期 player.duration 会在 C.TIME_UNSET
-        //   与实际值之间反复（refreshProgress 每 500ms 写一次），旧实现 `?: 0L` 把它回退 0
-        //   ⇒ durationMs 0↔实际值跳动 ⇒ sourceProgress 在 0 ↔ position/duration 高频抽搐。
-        //   修法：UNSET 时**保留旧值**（`?: durationMs`）。切歌时新歌 position=0 ⇒ 进度自然
-        //   归零；新 duration 到位后自动刷新，右侧时长最多短暂残留旧歌值（远好于抽搐）。
+        updateClock(player, item)
         // ⚠ 本地推荐记录**不在**这里落库了（2026-09-28 修「无音源的歌被记进历史」）：
         //   `refresh()` 在 `onMediaItemTransition` 的同批事件里就被调用，此时只说明
         //   「切过去了」，数据源还没打开 —— 一首无音源的 VIP 歌同样会走到这里，于是
@@ -643,6 +658,20 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         refresh(rebuildQueue = true)
     }
 
+    private var clockMismatchLogged = false
+    private fun updateClock(player: MediaController, item: androidx.media3.common.MediaItem) {
+        val deck = if (DlnaSession.active) null else MeloXPlaybackService.deckClock(item.mediaId, player.currentMediaItemIndex)
+        val reported = player.currentPosition
+        if (!clockMismatchLogged && deck != null && pendingSeek == null && kotlin.math.abs(deck.position - reported) > 1200L) {
+            clockMismatchLogged = true
+            android.util.Log.i("MeloXClock", "controller=$reported deck=${deck.position} running=${deck.running}")
+        }
+        positionMs = reconcilePosition(item.mediaId, deck?.position ?: reported)
+        durationMs = stableSongDuration(deck?.duration, player.duration, durationMs,
+            com.lladlam.melox.playback.normalizedQueueDurationMs(
+                item.mediaMetadata.extras?.getLong(PlaybackTrackIdentity.DurationMsExtra, 0L)))
+    }
+
     /**
      * The playback clock is the only state that needs polling. Queue and metadata
      * updates arrive through Player.Events; rebuilding them here made every clock
@@ -650,20 +679,13 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      */
     internal fun refreshProgress() {
         val player = controller ?: return
-        if (player.currentMediaItem == null) return
-        isPlaying = player.isPlaybackActiveForUi()
-        positionMs = player.currentPosition.coerceAtLeast(0L)
-        // ★★ 2026-12-06（同 refresh：防「进度条 0↔满格抽搐」）：本函数每 500ms 跑一次，
-        //   旧实现把 duration 的 C.TIME_UNSET 回退 0 ⇒ 缓冲期 durationMs 在 0↔实际值间反复
-        //   ⇒ 进度条高频最小/最大跳变。只在有效值时更新。
-        val reportedDuration = player.duration
-        if (reportedDuration != C.TIME_UNSET && reportedDuration >= 0L) {
-            durationMs = reportedDuration
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId != mediaId) {
+            refresh()
+            return
         }
-        positionMs = reconcilePosition(player.currentMediaItem?.mediaId, player.currentPosition)
-        durationMs = player.duration
-            .takeUnless { it == C.TIME_UNSET || it < 0L }
-            ?: 0L
+        isPlaying = player.isPlaybackActiveForUi()
+        updateClock(player, item)
         applyDlnaState()
         // 「播过这首」的落库点：**只在真的在播时**才记（无音源的歌 `isPlaying`
         // 恒 false，永远进不来 ⇒ 不会被算进本地推荐记录）。
@@ -753,7 +775,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         cancelPendingMediaClear()
         MeloXPlaybackModeRuntime.heartModeActive = false
         originalQueueIndex = -1
+        coverVideo = CoverVideoSession()
         mediaId = null
+        qualityEntryId = null
+        trackAudio = null
         title = ""
         artist = ""
         album = ""
@@ -822,6 +847,28 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         }
     }
 
+    internal fun coverClock(): Pair<Long, Boolean> {
+        val local = controller
+        return if (!DlnaSession.active && local != null && local.currentMediaItem?.mediaId == mediaId) {
+            val deck = MeloXPlaybackService.deckClock(mediaId, local.currentMediaItemIndex)
+            if (deck != null) deck.position to deck.running else local.currentPosition.coerceAtLeast(0L) to local.isPlaying
+        } else positionMs to isPlaying
+    }
+
+    // Pause only the matching local item. Resume only our own pause, never a replacement queue.
+    internal fun pauseForFullMv(id: String): (() -> Unit)? {
+        val local = controller ?: return null
+        if (DlnaSession.active || local.currentMediaItem?.mediaId != id || isInTransition) return null
+        val resume = local.isPlaybackActiveForUi()
+        val index = local.currentMediaItemIndex
+        if (resume) local.pause()
+        return {
+            if (resume && controller === local && !DlnaSession.active && local.currentMediaItem?.mediaId == id &&
+                local.currentMediaItemIndex == index && !local.playWhenReady && local.isConnected
+            ) local.play()
+        }
+    }
+
     fun togglePlayPause() {
         if (DlnaSession.active) { DlnaSession.toggle(); return }
         controller?.let { player ->
@@ -849,13 +896,21 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         return resolved.positionMs
     }
 
+    private fun goToPrevious(player: MediaController) {
+        val target = player.previousMediaItemIndex
+        if (target == C.INDEX_UNSET) return
+        pendingSeek = null
+        if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM)) player.seekTo(target, 0L)
+        else player.seekToPreviousMediaItem()
+    }
+
     fun previous() {
         if (DlnaSession.active) { DlnaSession.previous(); return }
         controller?.let { player ->
             if (MeloXSettingsRuntime.previousRestartsAfterFiveSeconds && positionMs >= 5_000L) {
                 seekTo(0L)
             } else {
-                player.seekToPreviousMediaItem()
+                goToPrevious(player)
             }
         }
     }
@@ -864,7 +919,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     fun previousTrack() {
         if (DlnaSession.active) { DlnaSession.previous(); return }
         controller?.let { player ->
-            if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+            goToPrevious(player)
         }
     }
 
@@ -1308,6 +1363,11 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         putString(PlaybackCommands.QUEUE_ENTRY_ID_KEY, java.util.UUID.randomUUID().toString())
     }
     val copied = item.buildUpon()
+        .apply {
+            item.localConfiguration?.uri?.takeIf { NeteasePlaybackResolver.isSongUri(it) }?.let {
+                setUri(NeteasePlaybackResolver.withQueueSelection(it, extras.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY)))
+            }
+        }
         .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build())
         .build()
     PlaybackCommands.prioritizeManualQueue(player)
@@ -1708,6 +1768,7 @@ private fun MeloXArtworkPage(state: MeloXPlaybackUiState) {
 
         Artwork(
             url = state.artworkUrl,
+            fullCover = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
@@ -2090,6 +2151,9 @@ internal fun Artwork(
     modifier: Modifier,
     model: Any? = url,
     targetSizePx: IntSize? = null,
+    fullCover: Boolean = false,
+    shareDetail: Boolean = false,
+    videoLayer: (@Composable () -> Unit)? = null,
 ) {
     Box(
         modifier = modifier.background(Color.White.copy(alpha = 0.07f)),
@@ -2097,21 +2161,25 @@ internal fun Artwork(
     ) {
         if (model != null && (model !is String || model.isNotBlank())) {
             val context = LocalContext.current
-            val request = remember(model, targetSizePx) {
+            val request = remember(model, targetSizePx, fullCover) {
                 if (model is coil3.request.ImageRequest) {
                     model
                 } else {
-                    coil3.request.ImageRequest.Builder(context).data(model).apply {
+                    coil3.request.ImageRequest.Builder(context).data(if (fullCover) originalArtwork(model) else model).apply {
                         if (targetSizePx != null) size(targetSizePx.width, targetSizePx.height)
                     }.build()
                 }
             }
-            AsyncImage(
-                model = request,
-                contentDescription = stringResource(R.string.player_artwork),
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
+            if (shareDetail && !url.isNullOrBlank()) {
+                androidx.compose.runtime.key(url) { PlayerCoverWithPreview(url, request) }
+            } else {
+                AsyncImage(
+                    model = request,
+                    contentDescription = stringResource(R.string.player_artwork),
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
         } else {
             MeloXSymbolIcon(
                 symbol = MeloXSymbol.MusicNote,
@@ -2121,8 +2189,50 @@ internal fun Artwork(
                 contentDescription = stringResource(R.string.player_artwork_default),
             )
         }
+        videoLayer?.invoke()
     }
 }
+
+@Composable
+private fun PlayerCoverWithPreview(url: String, request: coil3.request.ImageRequest) {
+    val layers = LocalPlayerSheet.current
+    val preview = LocalPlayerArtwork.current?.takeIf { it.first == url }?.second
+    var detail by remember { mutableStateOf<ResolvedPlayerCover?>(null) }
+    val readiness = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(detail != null) {
+        if (detail != null) readiness.animateTo(1f, tween(150))
+    }
+    DisposableEffect(layers, detail) {
+        val cover = detail
+        if (cover != null) layers?.resolvedCover = cover
+        onDispose {
+            if (layers?.resolvedCover === cover) layers?.resolvedCover = null
+        }
+    }
+    if (preview != null) {
+        androidx.compose.foundation.Image(
+            painter = preview,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (readiness.value < 1f) 1f else 0f
+            },
+        )
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = stringResource(R.string.player_artwork),
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = readiness.value },
+        placeholder = detail?.painter,
+        onSuccess = { result ->
+            if (result.painter !== detail?.painter) {
+                detail = ResolvedPlayerCover(url, result.painter) { readiness.value }
+            }
+        },
+    )
+}
+
 
 private fun formatDuration(milliseconds: Long): String {
     val seconds = milliseconds.coerceAtLeast(0L) / 1_000L

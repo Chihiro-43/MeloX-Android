@@ -163,9 +163,6 @@ internal fun MeloXIOSNowPlayingScene(
     page: MeloXNowPlayingPage,
     transitionSourcePage: MeloXNowPlayingPage,
     onDismiss: () -> Unit,
-    // 🔴 2026-12-16：从播放页跳艺人 / 专辑 / 歌单详情时走**瞬时**收起（无 spring），
-    //   避免收起动画期间歌名在页面淡入时按原位置残留。默认空 ⇒ 其它调用点零变化。
-    onDismissNow: () -> Unit = {},
     onPageChanged: (MeloXNowPlayingPage) -> Unit,
     onShowActions: () -> Unit,
     onShowQuality: () -> Unit,
@@ -235,7 +232,6 @@ internal fun MeloXIOSNowPlayingScene(
 ) {
     CompositionLocalProvider(
         LocalMeloXPlayerCollapse provides onDismiss,
-        LocalMeloXPlayerCollapseNow provides onDismissNow,
     ) {
     val favorite = rememberTrackFavorite(state)
     // ★ 拖动进度条 → 歌词在对应进度跟随滚动（Apple Music 原版行为）。竖屏 scrubber 写入、
@@ -1047,48 +1043,20 @@ internal fun MeloXIOSNowPlayingScene(
             exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
                 slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 8 },
         ) {
-            val controlsSurface = if (page != MeloXNowPlayingPage.Artwork) {
-                Modifier
-                    .fillMaxWidth()
-                    .height(MeloXNowPlayingControlsHeight.dp)
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .height(MeloXNowPlayingControlsHeight.dp)
-            }
+            val controlsSurface = Modifier.fillMaxWidth().height(MeloXNowPlayingControlsHeight.dp)
             // ★ 2026-10-25：塌缩期间不挂 `np-controls` 形变 —— 避免它与「迷你栏↔全屏」的收起
             //   morph 抢同一个共享元素键、被中途取消后吊在 overlay 里（控件飞走/消失）。
             Box(modifier = controlsSurface.then(if (closingPlayer.value) Modifier else sharedTransitionScope.npMorphElement("np-controls", avScope))) {
-                if (page != MeloXNowPlayingPage.Artwork) {
+                if (page != MeloXNowPlayingPage.Artwork || pageAnimating) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .graphicsLayer { alpha = artworkPageProgress.value.coerceIn(0f, 1f) }
                             .meloXBackdropBlur(
                                 shape = RectangleShape,
-                                // ★ 2026-10-22（用户：「歌单进入动画还是卡，尤其是底栏在歌单封面的
-                                //   上面时最卡」）：这块面板是**全屏宽 × 279dp**，24dp 高斯每帧都在
-                                //   整块面积上跑一遍 —— 它是整个播放页里唯一一块这个量级的实时模糊，
-                                //   也是用户把"卡"指认到「底栏」的直接原因。
-                                //
-                                //   运动期间模糊降档：转屏期间彻底关到 0dp（整屏在转、控制栏在淡入淡出，
-                                //   0dp 与满档完全看不出），页间切换降到 10dp；落定立刻回到 24dp。
-                                //   那段运动里人眼锁的是移动中的封面 / 队列行 / 翻转的布局，
-                                //   模糊档位差看不出来，但高斯离屏 pass 直接省掉；转屏时这份收益**乘二**
-                                //   （两块同场）。静止态一个像素都不变 —— 这条只吃布尔判据
-                                //   （`orientationAnimating` / `pageAnimating`），不动任何曲线、时长与几何。
-                                // 转屏期间彻底关模糊(0dp)：整屏在转、控制栏在淡入淡出，0dp 与降档值
-                                // 完全看不出；落定瞬时回 24dp(与既有降档→满档突变等价)。削掉这块
-                                // 全屏玻璃的离屏高斯 pass —— 转屏时竖横两套同场，收益乘二。
-                                // ★ 2026-12-02（对齐 meilox 流畅度）：原判据只有转屏/页切换，
-                                //   **不含「从迷你栏打开播放页」的 shell 转场**。这块「全屏宽 ×
-                                //   279dp 的 24dp 实时高斯」在转场头几帧每帧跑满档离屏高斯 pass，
-                                //   正是「点开播放页开头顿一下」的直接来源（本文件 854-856 行注释
-                                //   早已把它指认为「用户把卡指认到『底栏』的直接原因」）。
-                                //   转场期整屏在缩放/位移，0dp 与 24dp 肉眼无差（与转屏同一口径）；
-                                //   落定瞬时回 24dp。削掉这块转场期的全屏高斯 pass。
+                                // Keep one blur kernel; blend it with the same clock as the artwork.
                                 blurRadius = when {
                                     orientationAnimating || shellTransitioning.value -> 0.dp
-                                    pageAnimating -> MeloXControlsBlurRadiusWhilePaging
                                     else -> MeloXControlsBlurRadius
                                 },
                             )
@@ -3151,16 +3119,6 @@ private fun ArtworkDetailsWithoutArtwork(
  * 静止态观感 —— 只有「页间切换运动期间」才允许临时降档，见下一项。
  */
 private val MeloXControlsBlurRadius = 24.dp
-
-/**
- * 底栏控制区背景模糊的**页间切换运动档**（2026-10-22）。
- *
- * 只在 `pageTransition.isRunning` 期间生效，落定立刻回到 [MeloXControlsBlurRadius]。
- * 依据：那三条页面过渡是 `spring(0.7, 300)`（欠阻尼），实际运动跨度约 1s，
- * 期间这块 279dp 的全宽模糊要每帧重算一整秒。运动画面上 10dp 与 24dp 是同一块
- * 磨砂，但高斯降采样链少一级。
- */
-private val MeloXControlsBlurRadiusWhilePaging = 10.dp
 
 private fun isDirectLyricsQueueTransition(
     source: MeloXNowPlayingPage,

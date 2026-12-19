@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.search
 
+import com.lladlam.melox.core.network.originalArtwork
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 import com.lladlam.melox.ui.state.rememberRetainedPageState
@@ -2470,7 +2471,10 @@ private fun SearchCollectionDetail(
             item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(
-                        thumbnailArtwork(destination.artworkUrl),
+                        when (destination.kind) {
+                            MeloXSearchKind.Albums, MeloXSearchKind.Playlists -> originalArtwork(destination.artworkUrl)
+                            else -> thumbnailArtwork(destination.artworkUrl)
+                        },
                         null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(210.dp).clip(if (destination.kind == MeloXSearchKind.Artists) CircleShape else RoundedCornerShape(15.dp)),

@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +77,8 @@ import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as glasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop as rememberGlasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition as glasmioTrackBackdropPosition
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * Apple Music "New" feed: every discovery category is a section with a
@@ -94,7 +97,26 @@ internal fun SonifyExploreFeed(
     val data = remember { mutableStateMapOf<String, List<NeteasePlaylistSummary>>() }
     val loading = remember { mutableStateMapOf<String, Boolean>() }
     val errors = remember { mutableStateMapOf<String, String?>() }
+    val scope = rememberCoroutineScope()
     var moreCategory by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // 分类卡片和「查看更多」共用加载状态。切换页面时可复用同一分类的请求和结果。
+    fun requestCategory(category: String) {
+        if (data.containsKey(category) || loading[category] == true) return
+        loading[category] = true
+        errors.remove(category)
+        scope.launch {
+            try {
+                data[category] = load(category)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                errors[category] = failure.message ?: "加载失败"
+            } finally {
+                loading[category] = false
+            }
+        }
+    }
 
     BackHandler(enabled = moreCategory != null) { moreCategory = null }
     val pageBackground = MaterialTheme.colorScheme.background
@@ -127,8 +149,7 @@ internal fun SonifyExploreFeed(
                 error = errors[selectedCategory],
                 onBack = { moreCategory = null },
                 onCollection = onCollection,
-                load = load,
-                onLoaded = { data[selectedCategory] = it },
+                onLoad = { requestCategory(selectedCategory) },
             )
         } else {
             Box(Modifier.fillMaxSize().background(pageBackground)) {
@@ -174,15 +195,7 @@ internal fun SonifyExploreFeed(
                                         sourceArtworkHiddenKey = sourceArtworkHiddenKey,
                                         onCardBounds = onCardBounds,
                                         onMore = { moreCategory = category },
-                                        onLoad = {
-                                            if (data.containsKey(category) || loading[category] == true) return@ExploreCategorySection
-                                            loading[category] = true
-                                            errors.remove(category)
-                                            runCatching { load(category) }
-                                                .onSuccess { data[category] = it }
-                                                .onFailure { errors[category] = it.message ?: "加载失败" }
-                                            loading[category] = false
-                                        },
+                                        onLoad = { requestCategory(category) },
                                     )
                                 }
                             }
@@ -211,7 +224,7 @@ private fun ExploreCategorySection(
     error: String?,
     onCollection: (DiscoveryCollection) -> Unit,
     onMore: () -> Unit,
-    onLoad: suspend () -> Unit,
+    onLoad: () -> Unit,
     // 2026-12-16：卡片展开（见 ExploreHeroCard 同名参数）。
     sourceArtworkHiddenKey: String? = null,
     onCardBounds: ((DiscoveryCollection, Rect) -> Unit)? = null,
@@ -354,14 +367,9 @@ private fun SonifyExploreCategoryPage(
     error: String?,
     onBack: () -> Unit,
     onCollection: (DiscoveryCollection) -> Unit,
-    load: suspend (String) -> List<NeteasePlaylistSummary>,
-    onLoaded: (List<NeteasePlaylistSummary>) -> Unit,
+    onLoad: () -> Unit,
 ) {
-    LaunchedEffect(category) {
-        if (items.isEmpty()) {
-            runCatching { load(category) }.onSuccess(onLoaded)
-        }
-    }
+    LaunchedEffect(category) { onLoad() }
     // 🔴 2026-11-18（Apple 外观接入 glasmio 渐进模糊）：分类子页与 feed 同构。
     //   返回行 + 大标题移入网格头部（随内容滚走），顶部留玻璃 scrim（折叠后
     //   小标题 + 返回键淡入）。状态栏避让走 contentPadding，滚动内容穿入状态栏

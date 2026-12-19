@@ -746,7 +746,8 @@ internal fun MeloXFlowingLightBackdrop(
             val paletteFading = !MeloXSettingsRuntime.reduceMotion &&
                 paletteFadeStartNanos != 0L &&
                 frameNanos - paletteFadeStartNanos < PaletteFadeNanos
-            val morphActive = MeloXUiMotionRuntime.anySurfaceMotion
+            val morphActive = MeloXUiMotionRuntime.shellTransition ||
+                MeloXUiMotionRuntime.orientationTransition || MeloXUiMotionRuntime.cardExpand
             val frozenNow = morphActive || MeloXUiMotionRuntime.scrollActive
             if (!paletteFading && frozenNow && hasRendered) {
                 lastRenderNanos = frameNanos
@@ -1023,50 +1024,8 @@ internal fun MeloXFlowingLightBackdrop(
     val bgDensity = LocalDensity.current
     val bgLayoutDirection = LocalLayoutDirection.current
     Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
-        // 🔴🔴 2026-11-29（120Hz 实测，参照 meilox `MeshGradientRenderer.draw` 的
-        //   `recordedRevision != revision` 才重录 的口径）：
-        //
-        //   morph 期间 `phase` 已经被上面的循环**冻结**（见 `frozenNow` 分支），
-        //   也就是这层的内容本来就不会变。但 Canvas 仍然每帧把全屏 1440×3168 的
-        //   AGSL 求值/上采样**重新执行一遍** —— 这正是整屏 `Drawing` 7.2ms/帧的主项之一
-        //   （`verify/data/se_trace/warm01`）。实测：完全关掉本背景，暖态 eff_fps
-        //   103 → 112.7（+9.7fps），说明这笔钱是白付的。
-        //
-        //   ⇒ 内容没变就不画：`graphicsLayer()` 已经持有上一帧的纹理，跳过绘制等于
-        //     直接复用 ⇒ 合成时只是把已有纹理贴上去，不再做任何全屏求值。
-        //     语义等价于 meilox 的 `reuseContent`（转场期回放已捕获图层）。
-        //
-        //   ⛔⛔ 2026-11-29 18:5x **必须**带 `hasRenderedOnce` 这道门槛（用户报
-        //     「换歌后背景整块纯黑」）：
-        //     渲染循环是 `LaunchedEffect(isPlaying, artworkUrl, ...)`，**换歌就会重启**，
-        //     而它的 `hasRendered` 是循环内局部变量 ⇒ 重启后回到 false，
-        //     意味着此刻 `meshImage` 可能是刚被换掉的空位图。
-        //     若这里无条件跳过，画布就停在**上一首的旧纹理或空纹理**上（实测 s0.png
-        //     顶部背景带 RGB=(1,1,1) 纯黑）。⇒ 只有「本轮确实出过真实帧」才允许跳过。
-        if (backdropAnimated && MeloXUiMotionRuntime.anySurfaceMotion && hasRenderedOnce) {
-            // 跳过重绘 = 复用 `graphicsLayer` 里的上一帧纹理。
-            // ⚠ 但**不 return**，仍先铺那一层平均色兜底：若上一帧纹理万一失效/被回收，
-            //   这一层保证画布不是空白也不是透明黑（见下方长注释）。
-            drawRect(color = targetPalette.average)
-            return@Canvas
-        }
-        // 🛡🛡 2026-11-29 **绝不露出透明黑**（用户：「能不能加固一下，我怕再次出现黑色背景」）。
-        //
-        //   透明黑 = 位图从未 setPixels（ARGB 全 0）。历史上它出现过三次，每次都是
-        //     「渲染循环还没出第一帧，画布已经先画了」的时序问题：
-        //       ① 冷启首次组合 ⇒ morph 期间冻在空位图上（`hasRendered` 门槛治过一次）；
-        //       ② 换歌 + 暂停 ⇒ 循环被 `!isPlaying` 挡住，新图一帧都没画；
-        //       ③ 跳过重绘 + 纹理空（本文件的 `hasRenderedOnce`）。
-        //   前两条靠「判据」防，但判据总会有漏网的时序。⇒ 这里再加一道**无条件兜底**：
-        //   先铺一层当前歌的**平均色**（`targetPalette.average` 是组合期同步可得的，
-        //   不依赖位图/解码），真实内容再叠上去。
-        //   于是任何路径下最差也只是「纯色平均色」，而不是黑块 —— 而平均色正是流光
-        //   的整体色调，观感上等同于背景「还没开始流动」。
-        //
-        //   ⚠ 2026-11-30（K20 Pro 实测）：这一层**只在还没出过真实帧时**才画。
-        //   理由：GPU 路径的 shader 输出是 `half4(..., 1.0)` 全不透明，稳态下这一层
-        //   100% 被覆盖 ⇒ 属于纯浪费；而它是一次全屏填充，实测 `record` 里占相当比例
-        //   （骁龙 855：有背景 record 9.6ms vs 无背景 0.6ms）。首帧仍然保留，黑屏防护不减。
+        // A Canvas invalidation replaces the display list. Even when simulation is paused,
+        // replay the mesh and its contrast gradient instead of replacing both with a flat fill.
         if (!hasRenderedOnce) drawRect(color = targetPalette.average)
         val shader = gpuShader
         val brush = gpuBrush

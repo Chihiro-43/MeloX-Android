@@ -10,7 +10,12 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.Window
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
@@ -46,80 +51,110 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  *     再当背板 1:1 画进弹窗的玻璃局部坐标里。这样材质吃到的是真实页面，
  *     折射/通透才有东西可折。
  */
-val LocalPlayerGlassSnapshot = staticCompositionLocalOf<State<ImageBitmap?>> {
-    mutableStateOf(null)
+internal val LocalPlayerGlassSnapshot = staticCompositionLocalOf<PlayerGlassFeed?> { null }
+
+internal data class GlassFrame(val image: ImageBitmap, val size: IntSize, val origin: Offset)
+
+/** One producer per source window. Invalidate glass draws, not the entire player composition. */
+internal class PlayerGlassFeed {
+    private val listeners = mutableSetOf<() -> Unit>()
+    private val current = mutableStateOf<GlassFrame?>(null)
+    private val ready = androidx.compose.runtime.derivedStateOf { current.value != null }
+    val available get() = ready.value
+    val frame get() = current.value
+    fun publish(frame: GlassFrame?) {
+        current.value = frame
+        listeners.toList().forEach { it() }
+    }
+    fun observe(observer: () -> Unit): () -> Unit {
+        listeners += observer
+        return { listeners -= observer }
+    }
 }
 
-/**
- * 把整窗快照画到玻璃的局部坐标里。
- *
- * 坐标：弹窗里玻璃节点 `positionInWindow()` + 弹窗自身在屏幕上的原点 = 屏幕像素坐标，
- * 而 `PixelCopy` 出来的位图就是屏幕像素（窗口铺满整屏、原点 (0,0)）⇒ 平移即 1:1 对齐。
- */
-class MeloXSnapshotBackdrop(
-    private val image: () -> ImageBitmap?,
-    private val windowOrigin: () -> Offset,
-) : Backdrop {
+@Composable
+internal fun rememberPlayerGlassFeed(active: Boolean): PlayerGlassFeed {
+    val view = LocalView.current
+    val feed = remember(view) { PlayerGlassFeed() }
+    val foreground = com.lladlam.melox.MeloXAppVisibility.isForeground
+    LaunchedEffect(feed, active, foreground) {
+        if (!foreground || android.os.Build.VERSION.SDK_INT < 26) {
+            feed.publish(null)
+            return@LaunchedEffect
+        }
+        if (active) {
+            // Only actual glass popups may trigger a readback; ordinary taps and swipes never do.
+            val started = android.os.SystemClock.uptimeMillis()
+            while (true) {
+                capturePlayerGlassSnapshot(view)?.let(feed::publish)
+                // Keep the morph responsive, then reduce readback traffic on a stationary menu.
+                delay(if (android.os.SystemClock.uptimeMillis() - started < 700L) 64L else 200L)
+            }
+        } else if (feed.available) {
+            delay(480L) // Keep the last good frame through the closing morph.
+            feed.publish(null)
+        }
+    }
+    return feed
+}
 
+/** Never start a cross-window morph on an empty texture; bound the wait on unsupported windows. */
+@Composable
+internal fun playerGlassReady(visible: Boolean, feed: PlayerGlassFeed? = LocalPlayerGlassSnapshot.current): Boolean {
+    if (!visible || feed == null || android.os.Build.VERSION.SDK_INT < 26) return visible
+    val fallback = remember(feed) { mutableStateOf(false) }
+    val ready = feed.available
+    LaunchedEffect(feed, ready) {
+        if (!ready) { delay(80L); fallback.value = true }
+    }
+    return ready || fallback.value
+}
+
+@Composable
+internal fun rememberPlayerSnapshotBackdrop(feed: PlayerGlassFeed? = LocalPlayerGlassSnapshot.current): Backdrop? {
+    if (feed == null || !feed.available) return null
+    return remember(feed) { MeloXSnapshotBackdrop(feed) }
+}
+
+private class MeloXSnapshotBackdrop(private val feed: PlayerGlassFeed) : Backdrop {
     override val isCoordinatesDependent: Boolean get() = true
-
-    override fun observeSourceChanges(observer: () -> Unit): () -> Unit = {}
-
+    override fun observeSourceChanges(observer: () -> Unit) = feed.observe(observer)
     override fun DrawScope.drawBackdrop(
         density: Density,
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
     ) {
-        val bitmap = image() ?: return
-        val glass = coordinates ?: return
-        if (!glass.isAttached) return
-        val inWindow = glass.positionInWindow()
-        val origin = windowOrigin()
-        drawImage(
-            image = bitmap,
-            topLeft = Offset(-(origin.x + inWindow.x), -(origin.y + inWindow.y)),
-        )
+        val frame = feed.frame ?: return
+        val glass = coordinates?.takeIf { it.isAttached } ?: return
+        val delta = frame.origin - glass.localToScreen(Offset.Zero)
+        if (!delta.x.isFinite() || !delta.y.isFinite()) return
+        drawImage(frame.image, dstOffset = IntOffset(delta.x.roundToInt(), delta.y.roundToInt()), dstSize = frame.size)
     }
 }
 
-/** 弹窗里算「本窗口在屏幕上的原点」，供 [MeloXSnapshotBackdrop] 用。 */
-@Composable
-fun rememberGlassWindowOrigin(): () -> Offset {
-    val view = LocalView.current
-    return androidx.compose.runtime.remember(view) {
-        val buffer = IntArray(2)
-        return@remember {
-            view.getLocationOnScreen(buffer)
-            Offset(buffer[0].toFloat(), buffer[1].toFloat())
+@androidx.annotation.RequiresApi(26)
+private suspend fun capturePlayerGlassSnapshot(view: View): GlassFrame? {
+    val window = view.findWindow() ?: return null
+    val source = window.decorView
+    val width = source.width
+    val height = source.height
+    if (!source.isAttachedToWindow || width <= 0 || height <= 0) return null
+    val location = IntArray(2).also(source::getLocationOnScreen)
+    // Blur/refraction does not need a full-resolution screen readback. Bound either orientation.
+    val scale = minOf(1f, 768f / maxOf(width, height))
+    val bitmap = Bitmap.createBitmap((width * scale).roundToInt().coerceAtLeast(1),
+        (height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    val ok = suspendCancellableCoroutine { cont ->
+        try {
+            PixelCopy.request(window, bitmap, { result ->
+                if (cont.isActive) cont.resume(result == PixelCopy.SUCCESS) else bitmap.recycle()
+            }, Handler(Looper.getMainLooper()))
+        } catch (_: IllegalArgumentException) {
+            cont.resume(false) // Detached or not yet drawn.
         }
     }
-}
-
-/**
- * 在**源窗口**把当前整窗像素拍平成位图（含封面、背景模糊等一切合成结果）。
- *
- * 只用于「菜单打开」这种页面静止的时刻：PixelCopy 是 GPU 回读，别每帧调。
- * 位图实例保持不变 ⇒ Skia 纹理只上传一次，后续采样是零拷贝。
- */
-suspend fun capturePlayerGlassSnapshot(view: View): ImageBitmap? {
-    val window = view.findWindow() ?: return null
-    val width = view.width
-    val height = view.height
-    if (width <= 0 || height <= 0) return null
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val ok = suspendCancellableCoroutine { cont ->
-        PixelCopy.request(
-            window,
-            bitmap,
-            { result -> if (cont.isActive) cont.resume(result == PixelCopy.SUCCESS) },
-            Handler(Looper.getMainLooper()),
-        )
-    }
-    if (!ok) {
-        bitmap.recycle()
-        return null
-    }
-    return bitmap.asImageBitmap()
+    if (!ok) { bitmap.recycle(); return null }
+    return GlassFrame(bitmap.asImageBitmap(), IntSize(width, height), Offset(location[0].toFloat(), location[1].toFloat()))
 }
 
 private fun View.findWindow(): Window? {

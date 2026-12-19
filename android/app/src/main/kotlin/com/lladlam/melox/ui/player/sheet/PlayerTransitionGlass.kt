@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -467,6 +468,11 @@ internal fun PlayerTransitionGlass(
     //   玻璃来源（会推翻"迷你栏用底栏原生玻璃"的既定口径）。
     Canvas(
         Modifier.fillMaxSize()
+            .graphicsLayer {
+                // Do not keep the transition renderer at full blur until the last frame.
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                alpha = if (active) 1f - miniGlassHandoff(layers.motionProgress) else 1f
+            }
             .onGloballyPositioned { recording.coordinates = it },
     ) {
         val coordinates = recording.coordinates ?: return@Canvas

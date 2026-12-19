@@ -129,6 +129,7 @@ fun MeloXNowPlayingActionsSheet(
                     if (visible) onDismiss()
                 },
                 playbackState = state,
+                playerMenu = true,
                 onNavigateSearch = onNavigateSearch,
                 onShowSkyline = onShowSkyline,
                 onReopen = onReopen,

@@ -38,6 +38,8 @@ internal const val SONG_DETAIL_PAGE_SIZE = 100
 /** 服务端单次 song/detail 响应的歌曲数上限；用于区分截断与歌曲本身已失效。 */
 internal const val SONG_DETAIL_RESPONSE_CAP = 100
 
+internal class NeteaseLibraryRequestException(val code: Int, message: String) : IOException(message)
+
 /**
  * 响应填满服务端上限却仍少于请求数时，多余 id 是被截断而非歌曲不存在。
  * 小于上限的缺歌响应不重试，避免已删除歌曲造成无意义的递归请求。
@@ -750,7 +752,7 @@ class NeteaseLibraryClient(
         httpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
-                throw IOException("网易云请求失败：HTTP ${response.code}")
+                throw NeteaseLibraryRequestException(response.code, "网易云请求失败：HTTP ${response.code}")
             }
             if (body.isBlank()) throw IOException("网易云返回了空响应")
             val result = JSONObject(body)
@@ -759,7 +761,7 @@ class NeteaseLibraryClient(
                 val message = result.optString("message")
                     .ifBlank { result.optString("msg") }
                     .ifBlank { "请求失败" }
-                throw IOException("网易云请求失败（$code）：$message")
+                throw NeteaseLibraryRequestException(code, "网易云请求失败（$code）：$message")
             }
             return result
         }
