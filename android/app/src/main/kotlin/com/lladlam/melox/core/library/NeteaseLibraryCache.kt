@@ -3,8 +3,11 @@ package com.lladlam.melox.core.library
 import android.content.Context
 import com.lladlam.melox.core.model.SearchSong
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,14 +70,43 @@ class NeteaseLibraryCache internal constructor(
             .put("similarSongs", encodeSongs(content.similarSongs)).put("podcasts", encodeHomePodcasts(content.podcasts)) }
     }
 
-    suspend fun loadExplore(category: String): List<NeteasePlaylistSummary>? = readJson(
-        File(directory, "explore_${safeCacheKey(category)}.json"),
-    ) { value -> decodePlaylists(value.optJSONArray("playlists") ?: JSONArray()) }
+    private fun exploreFile(key: String) = File(directory, "explore_${safeCacheKey(key)}.json")
 
-    suspend fun saveExplore(category: String, playlists: List<NeteasePlaylistSummary>) {
-        writeJson(
-            File(directory, "explore_${safeCacheKey(category)}.json"),
-        ) { JSONObject().put("playlists", encodePlaylists(playlists)) }
+    suspend fun loadExplore(key: String): List<NeteasePlaylistSummary>? =
+        readJson(exploreFile(key)) { value -> decodePlaylists(value.getJSONArray("playlists")) }
+
+    internal suspend fun loadOrRefreshExplore(
+        key: String,
+        load: suspend () -> List<NeteasePlaylistSummary>,
+    ): List<NeteasePlaylistSummary> = withContext(Dispatchers.IO) {
+        // 多个分类可能同时进入画面。持锁后再读取磁盘缓存，让分类区块和网格页复用同一次请求结果。
+        exploreRequests.withLock {
+            val file = exploreFile(key)
+            val age = System.currentTimeMillis() - file.lastModified()
+            val cached = loadExplore(key)
+            if (cached != null && age in 0 until EXPLORE_FRESH_WINDOW_MS) return@withLock cached
+            // 限流期间，同一缓存目录的其他分类优先使用旧缓存，退避时间用单调时钟计算。
+            if (rateLimitedExploreDirectory == directory &&
+                System.nanoTime() - rateLimitedExploreAt < EXPLORE_RETRY_DELAY_NANOS
+            ) {
+                return@withLock cached ?: throw IOException("网易云操作频繁，请稍候再试")
+            }
+            val playlists = try {
+                load()
+            } catch (error: IOException) {
+                if (error is NeteaseLibraryRequestException && (error.code == 405 || error.code == 429)) {
+                    rateLimitedExploreDirectory = directory
+                    rateLimitedExploreAt = System.nanoTime()
+                }
+                return@withLock cached ?: throw error
+            }
+            try {
+                writeJson(file) { JSONObject().put("playlists", encodePlaylists(playlists)) }
+            } catch (error: IOException) {
+                android.util.Log.w("NeteaseLibraryCache", "Unable to save Explore results", error)
+            }
+            playlists
+        }
     }
 
     private suspend fun <T> readJson(file: File, decode: (JSONObject) -> T): T? =
@@ -152,7 +184,9 @@ class NeteaseLibraryCache internal constructor(
         private val refreshedLibraries = mutableSetOf<Long>()
         private val refreshedPlaylists = mutableSetOf<Long>()
         private val refreshedHomes = mutableSetOf<String>()
-        private val refreshedExplore = mutableSetOf<String>()
+        private val exploreRequests = Mutex()
+        private var rateLimitedExploreDirectory: File? = null
+        private var rateLimitedExploreAt = 0L
 
         // Cold-start refresh gate: returns true only for the first automatic refresh
         // in this process AND only when the on-disk cache is stale. This stops the app
@@ -178,12 +212,6 @@ class NeteaseLibraryCache internal constructor(
             return isCacheStale(File(directory, "home_${safeCacheKey(cacheKey)}.json"))
         }
 
-        @Synchronized
-        fun beginExploreColdStartRefresh(category: String, directory: File): Boolean {
-            if (!rememberRefreshKey(refreshedExplore, category)) return false
-            return isCacheStale(File(directory, "explore_${safeCacheKey(category)}.json"))
-        }
-
         /** Bounds the process-lifetime refresh gates; old entries may refresh once more. */
         private fun <T> rememberRefreshKey(keys: MutableSet<T>, key: T): Boolean {
             if (keys.size >= MAX_REFRESH_KEYS) keys.clear()
@@ -194,6 +222,8 @@ class NeteaseLibraryCache internal constructor(
             !(file.isFile && System.currentTimeMillis() - file.lastModified() < FRESH_WINDOW_MS)
 
         private const val FRESH_WINDOW_MS = 30L * 60L * 1000L
+        private const val EXPLORE_FRESH_WINDOW_MS = 6L * 60L * 60L * 1000L
+        private const val EXPLORE_RETRY_DELAY_NANOS = 60L * 1_000_000_000L
         private const val MAX_CACHE_FILES = 128
         private const val MAX_CACHE_BYTES = 32L * 1024L * 1024L
         private const val MAX_PLAYLIST_CACHE_FILES = 48

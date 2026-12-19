@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.library
 
 import com.lladlam.melox.core.model.SearchSong
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -149,6 +150,47 @@ class NeteaseLibraryCacheTest {
         cache.saveSnapshot(1L, NeteaseLibrarySnapshot(listOf(summary), listOf(song(1)), emptyList(), 1L))
         val loaded = cache.loadSnapshot(1L)!!
         assertEquals(5, loaded.playlists.first().specialType)
+    }
+
+    @Test
+    fun exploreSharesFirstResponseAndRefreshesAfterSixHours() = runBlocking {
+        val dir = tempDir()
+        val cache = NeteaseLibraryCache(dir)
+        var requests = 0
+        val first = listOf(NeteasePlaylistSummary(1, "first", null, 1, creatorName = "creator"))
+        val updated = listOf(NeteasePlaylistSummary(2, "updated", null, 1, creatorName = "creator"))
+        suspend fun fetch(): List<NeteasePlaylistSummary> {
+            requests++
+            return first
+        }
+        val section = async { cache.loadOrRefreshExplore("华语", ::fetch) }
+        val grid = async { NeteaseLibraryCache(dir).loadOrRefreshExplore("华语", ::fetch) }
+        assertEquals(first, section.await())
+        assertEquals(first, grid.await())
+        assertEquals(1, requests)
+
+        val file = dir.listFiles()!!.single()
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 5L * 60L * 60L * 1000L))
+        assertEquals(first, cache.loadOrRefreshExplore("华语") { error("fresh cache should not refresh") })
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 7L * 60L * 60L * 1000L))
+        assertEquals(updated, cache.loadOrRefreshExplore("华语") { updated })
+    }
+
+    @Test
+    fun exploreRateLimitServesStaleDataAndStopsOtherRequests() = runBlocking {
+        val dir = tempDir()
+        val cache = NeteaseLibraryCache(dir)
+        val saved = listOf(NeteasePlaylistSummary(1, "saved", null, 1, creatorName = "creator"))
+        cache.loadOrRefreshExplore("全部") { saved }
+        val file = dir.listFiles()!!.single()
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 7L * 60L * 60L * 1000L))
+        assertEquals(saved, cache.loadOrRefreshExplore("全部") {
+            throw NeteaseLibraryRequestException(405, "操作频繁")
+        })
+        val failure = runCatching {
+            NeteaseLibraryCache(dir).loadOrRefreshExplore("欧美") { error("rate limit should stop the request") }
+        }.exceptionOrNull()
+        assertTrue(failure is java.io.IOException)
     }
 
     private companion object {

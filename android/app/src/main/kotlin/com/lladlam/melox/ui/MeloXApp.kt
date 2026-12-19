@@ -1194,9 +1194,12 @@ fun MeloXApp(
         onboardingPage,
         MeloXSettingsRuntime.startsHeartModeOnLaunch,
         playbackState.hasMedia,
+        playbackState.controllerReady,
         playbackConnectionEnabled,
     ) {
-        if (!playbackConnectionEnabled || selectedSource != MusicSource.Netease || heartModeLaunchAttempted ||
+        // 等控制器同步完恢复的曲目，再决定是否自动开启心动模式。
+        if (!playbackConnectionEnabled || !playbackState.controllerReady ||
+            selectedSource != MusicSource.Netease || heartModeLaunchAttempted ||
             onboardingPage >= 0 || playbackState.hasMedia ||
             !MeloXSettingsRuntime.startsHeartModeOnLaunch || !neteaseSession.isLoggedIn
         ) return@LaunchedEffect
@@ -1210,7 +1213,8 @@ fun MeloXApp(
             val playlistId = snapshot.likedPlaylistId ?: error("没有找到“我喜欢的音乐”歌单")
             client.intelligenceModeSongs(seed.id, playlistId)
         }.getOrNull().orEmpty()
-        PlaybackCommands.playAll(context, songs, heartMode = true)
+        // 等待推荐结果期间，用户可能已经开始播放，避免覆盖刚建立的队列。
+        if (!playbackState.hasMedia) PlaybackCommands.playAll(context, songs, heartMode = true)
     }
 
     var previousSelectedTab by rememberSaveable { mutableStateOf(selectedTab) }

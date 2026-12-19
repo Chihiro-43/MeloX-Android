@@ -2087,8 +2087,7 @@ private fun NeteaseExploreDataScreen() {
     val onDetailSelected = rememberMeloXDetailSelection()
     val context = LocalContext.current.applicationContext
     val cache = remember(context) { NeteaseLibraryCache(context) }
-    val client = remember(context) { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(context) }) }
-    val scope = rememberCoroutineScope()
+    val sonify = MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify
     val visibleCategories = Categories.filter { item ->
         (item != "精品歌单" || MeloXSettingsRuntime.showHighQualityPlaylists) &&
             (item != "播客" || MeloXSettingsRuntime.podcastsEnabled)
@@ -2096,31 +2095,47 @@ private fun NeteaseExploreDataScreen() {
     var category by rememberSaveable { mutableStateOf(visibleCategories.first()) }
     var collections by rememberRetainedPageState(category) { mutableStateOf<List<DiscoveryCollection>>(emptyList()) }
     var refreshing by remember { mutableStateOf(false) }
+    var refreshGeneration by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedCollection by rememberSaveable(stateSaver = DiscoveryCollectionSaver) { mutableStateOf<DiscoveryCollection?>(null) }
     // 见 NeteaseHomeDataScreen：内容保留到退出过渡结束，返回时封面才能 morph 回卡片。
     var overlayCollection by remember { mutableStateOf(selectedCollection) }
 
-    fun refresh() {
-        if (category == "播客" || refreshing) return
-        val requested = category
-        scope.launch {
-            refreshing = true
-            runCatching { client.explorePlaylists(requested) }
-                .onSuccess {
-                    if (category == requested) collections = it.map { playlist -> DiscoveryCollection.Netease(playlist) }
-                    cache.saveExplore(requested, it)
-                    error = null
-                }
-                .onFailure { error = it.message ?: "发现页加载失败" }
-            refreshing = false
+    suspend fun load(
+        category: String,
+        showCached: ((List<NeteasePlaylistSummary>) -> Unit)? = null,
+    ): List<NeteasePlaylistSummary> {
+        val cookie = NeteaseSessionStore.readCookie(context)
+        // 推荐歌单因账号而异，按账号隔离缓存。其他分类共用各自的公共缓存。
+        val accountKey = NeteaseSessionStore.parseCookie(cookie)["MUSIC_U"]
+        val key = if (category == "推荐歌单") "$category:${accountKey.orEmpty()}" else category
+        if (showCached != null) cache.loadExplore(key)?.let(showCached)
+        return cache.loadOrRefreshExplore(key) {
+            NeteaseLibraryClient({ cookie }).explorePlaylists(category)
         }
     }
 
-    LaunchedEffect(category) {
-        if (category == "播客") return@LaunchedEffect
-        if (collections.isEmpty()) collections = cache.loadExplore(category).orEmpty().map { DiscoveryCollection.Netease(it) }
-        if (collections.isEmpty() || NeteaseLibraryCache.beginExploreColdStartRefresh(category, cache.cacheDir)) refresh()
+    LaunchedEffect(category, refreshGeneration, sonify) {
+        if (sonify) return@LaunchedEffect
+        val requested = category
+        if (category == "播客") {
+            refreshing = false
+            return@LaunchedEffect
+        }
+        error = null
+        refreshing = true
+        try {
+            val playlists = load(requested) { cached ->
+                collections = cached.map { DiscoveryCollection.Netease(it) }
+            }
+            collections = playlists.map { DiscoveryCollection.Netease(it) }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            error = failure.message ?: "发现页加载失败"
+        } finally {
+            refreshing = false
+        }
     }
 
     SharedTransitionLayout(Modifier.fillMaxSize()) {
@@ -2209,7 +2224,7 @@ private fun NeteaseExploreDataScreen() {
         if (MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify) {
             SonifyExploreFeed(
                 categories = visibleCategories.filterNot { it == "播客" },
-                load = { client.explorePlaylists(it) },
+                load = { load(it) },
                 onCollection = {
                     onDetailSelected()
                     selectedCollection = it
@@ -2237,7 +2252,7 @@ private fun NeteaseExploreDataScreen() {
                 collections = collections,
                 refreshing = refreshing,
                 error = error,
-                onRefresh = ::refresh,
+                onRefresh = { if (!refreshing) refreshGeneration++ },
                 showPodcast = category == "播客",
                 onCollection = {
                     onDetailSelected()

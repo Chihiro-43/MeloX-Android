@@ -413,6 +413,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     val hasMedia: Boolean
         get() = mediaId != null
 
+    // 首次同步前和同步后确实没有曲目时，hasMedia 都是 false。就绪状态用于区分这两种情况。
+    internal var controllerReady by mutableStateOf(false)
+        private set
+
     val repeatModeTitle: String
         get() = when (repeatMode) {
             Player.REPEAT_MODE_ALL -> appContext.getString(R.string.player_repeat_all)
@@ -466,12 +470,14 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         // 这里不再自行 `setMediaItems`——否则会和 Service 的恢复竞争，把整条队列
         // 覆盖成 1 首 / 或卡在 `mediaItemCount>0` 短路掉全量恢复。
         refresh(rebuildQueue = true)
+        controllerReady = true
         // 🔴 2026-12-09：controller 绑定首帧即同步一次（对齐 meilox DisposableEffect 里的
         //   syncPlayerVisibility() 立即调用），让冷启动时已恢复的队列在最早时机弹出。
         onPlaybackVisibilityChanged?.invoke(newController.currentMediaItem != null)
     }
 
     internal fun unbind(releaseController: Boolean = true) {
+        controllerReady = false
         cancelPendingMediaClear()
         cancelPendingQueueRebuild()
         val previous = controller

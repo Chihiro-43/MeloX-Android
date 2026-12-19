@@ -564,7 +564,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                // 跳转可能发生在两次定期保存之间，立即记录当前位置供下次启动恢复。
                 com.lladlam.melox.usb.MeloXUsbAudioSession.onSeek()
+                player?.let(::persistQueuePositionIfEnabled)
             }
             if (!lanPreparing && reason == Player.DISCONTINUITY_REASON_SEEK) MeloXLanRuntime.onTogetherSeek()
         }
@@ -599,6 +601,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
             } else {
                 cancelStallWatchdog()
+                player?.takeIf { !it.playWhenReady }?.let(::persistQueuePositionIfEnabled)
             }
             if (lanBarrier && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 player?.let { lanPlayback = buildLanPlayback(it) }
@@ -1238,9 +1241,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
             }
         }
+        // 在首个 MediaController 连接前完成播放队列和进度的恢复。
+        restorePersistedQueue(active)
         lanPlayback = buildLanPlayback(active)
         handler.post(lanStateRunnable)
-        handler.post { restorePersistedQueue(active) }
         handler.postDelayed(queuePersistRunnable, QUEUE_PERSIST_INTERVAL_MS)
         createLyricsNotificationChannel()
         handler.post(modeMonitor)
@@ -3562,10 +3566,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun persistQueuePositionIfEnabled(active: ExoPlayer) {
         if (!MeloXSettingsPreferences.boolean(this, "playback_save_queue", true)) return
-        if (active.mediaItemCount == 0) return
+        val item = active.currentMediaItem ?: return
         MeloXPlaybackQueueStore.savePosition(
             this,
             active.currentMediaItemIndex.coerceAtLeast(0),
+            item,
             active.currentPosition.coerceAtLeast(0L),
         )
     }
