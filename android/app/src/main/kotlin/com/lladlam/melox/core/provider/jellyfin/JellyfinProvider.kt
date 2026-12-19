@@ -1,6 +1,9 @@
 package com.lladlam.melox.core.provider.jellyfin
 
 import android.content.Context
+import com.lladlam.melox.core.lyrics.LyricsDocument
+import com.lladlam.melox.core.lyrics.withoutPlaceholderLyrics
+import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.audioQualityForBitrate
 import com.lladlam.melox.core.music.model.MusicAlbumRef
@@ -41,7 +44,7 @@ class JellyfinProvider(
     private val sessionProvider: () -> JellyfinSession,
     httpClient: OkHttpClient,
     private val context: Context? = null,
-) : MusicProvider, SearchCapability, PlaybackCapability, CatalogSearchCapability,
+) : MusicProvider, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
     AlbumCapability, ArtistCapability, PlaylistCapability, UserLibraryCapability, FavoriteStateCapability,
     PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     private val api = JellyfinApiClient(httpClient)
@@ -51,6 +54,7 @@ class JellyfinProvider(
     override val capabilities = setOf(
         MusicCapability.Search,
         MusicCapability.Playback,
+        MusicCapability.Lyrics,
         MusicCapability.Library,
         MusicCapability.Albums,
         MusicCapability.Artists,
@@ -109,6 +113,17 @@ class JellyfinProvider(
                 format = "audio",
             )
         }
+
+    override suspend fun lyrics(track: MusicTrack): LyricsDocument {
+        val route = LegacyJellyfinSearch.lyrics
+        if (track.id.sourceId.builtIn != source || !route.accepts(track.id.value)) return LyricsDocument(emptyList())
+        return withContext(Dispatchers.IO) {
+            LegacyJellyfinSearch.readScoped(context, route, sessionProvider, MusicCapability.Lyrics) { plugin, stillCurrent ->
+                val mapped = track.copy(id = LegacyJellyfinSearch.pluginId(track.id))
+                plugin.lyrics(mapped, stillCurrent).withoutPlaceholderLyrics().takeIf { it.lines.isNotEmpty() }
+            } ?: LyricsDocument(emptyList())
+        }
+    }
 
     override suspend fun searchAlbums(query: String, page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> =
         LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Albums) { plugin ->

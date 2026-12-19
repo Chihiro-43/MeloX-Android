@@ -4,10 +4,12 @@ import android.content.Context
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.plugin.PluginLan
 import com.lladlam.melox.core.plugin.PluginMusicProvider
+import com.lladlam.melox.core.plugin.PluginPackageTrust
 import com.lladlam.melox.playback.LegacyPluginPlayback
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -15,7 +17,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal object LegacyJellyfinSearch {
     private const val JELLYFIN_012_SHA = "f8425a680f1070c7817eb471eb823cfc2b8cd9997c841b73fed02c14ddcf5b96"
     private const val JELLYFIN_013_SHA = "d4ad98bcd0f98bcee9605facf899b2c8b28a9be19838aa8cb2978bb9e59bb71f"
-    private val trustedDigests = setOf(JELLYFIN_012_SHA, JELLYFIN_013_SHA)
+    private const val JELLYFIN_014_SHA = "8db3db14eab3fe17e108b978a0c55990141a6793d06ea643cfa43b071e344b4f"
+    private val trustedDigests = setOf(JELLYFIN_012_SHA, JELLYFIN_013_SHA, JELLYFIN_014_SHA)
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Jellyfin, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
         trustedDigests,
@@ -37,7 +40,35 @@ internal object LegacyJellyfinSearch {
         trustedDigests,
     )
 
-    internal fun hasExplicitFavoriteState(digest: String) = digest == JELLYFIN_013_SHA
+    val lyrics = LegacyPluginPlayback.Binding(
+        binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
+        setOf(JELLYFIN_014_SHA), preferenceSuffix = "legacy_lyrics",
+    )
+
+    internal fun hasExplicitFavoriteState(digest: String) = digest == JELLYFIN_013_SHA || digest == JELLYFIN_014_SHA
+
+    fun isJellyfin(source: SourceId?) =
+        source?.builtIn == binding.legacy || source == binding.source
+
+    /** The same item ID can refer to different lyrics on two private libraries. */
+    fun lyricsCacheScope(context: Context, id: MusicResourceId): String {
+        if (!isJellyfin(id.sourceId)) return ""
+        val builtIn = id.sourceId.builtIn == binding.legacy
+        val legacyStamp = if (builtIn) JellyfinSessionStore.snapshot(context) else null
+        if (builtIn) lyrics.initialize(context)
+        val plugin = if (!builtIn || (lyrics.enabled.value && lyrics.accepts(id.value))) {
+            (MeloXMusicProviders.create(context)[lyrics.source] as? PluginMusicProvider)?.takeIf {
+                it.supports(MusicCapability.Lyrics) && (!builtIn || lyrics.approved(it.archiveDigest))
+            }
+        } else null
+        val lan = plugin?.let { runCatching { PluginLan(context, it.manifest).stamp() }.getOrNull() }
+        return lyricsScopeFingerprint(legacyStamp, plugin?.archiveDigest, lan?.first?.toString(), lan?.second)
+    }
+
+    internal fun lyricsScopeFingerprint(legacy: String?, archive: String?, origin: String?, account: String?): String =
+        PluginPackageTrust.sha256(listOf(legacy, archive, origin, account).joinToString("") {
+            if (it == null) "-:" else "${it.length}:$it"
+        }.toByteArray(Charsets.UTF_8))
 
     internal fun sameLibrary(legacy: JellyfinSession, pluginUser: String, pluginBase: String?): Boolean {
         if (!legacy.isLoggedIn || legacy.userId != pluginUser) return false
@@ -141,7 +172,7 @@ internal object LegacyJellyfinSearch {
         val lan = PluginLan(context, plugin.manifest)
         return try {
             val stamp = lan.stamp()
-            if (stamp.second == null) return null
+            if (stamp.first == null || stamp.second == null) return null
             val account = plugin.accountSummary() ?: return null
             fun isCurrent() = registry[route.source] === plugin && route.approved(plugin.archiveDigest) &&
                 lan.stamp() == stamp && (sessionCurrent?.invoke(legacy) ?: (session() == legacy))

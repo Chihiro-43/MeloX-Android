@@ -45,6 +45,7 @@ import com.lladlam.melox.core.provider.bilibili.BilibiliTitleCandidate
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociation
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
 import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
+import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import com.lladlam.melox.core.provider.local.LegacyLocalPlugin
 import com.lladlam.melox.core.recognition.SongRecognitionClient
@@ -326,8 +327,14 @@ internal object MeloXProviderLyricsLoader {
         onUpgrade: ((LyricsDocument) -> Unit)? = null,
         forDownload: Boolean = false,
     ): LyricsDocument {
+        fun samePrivateLibrary() = !snapshot.usesJellyfin || snapshot.legacyScope ==
+            legacyLyricsCacheSuffix(appContext, snapshot.resourceId, snapshot.binding)
+        fun requireCurrentLibrary() {
+            if (!samePrivateLibrary()) throw java.io.IOException("Jellyfin 曲库或插件已切换，请重新加载歌词")
+        }
+        requireCurrentLibrary()
         val publishUpgrade: ((LyricsDocument) -> Unit)? = onUpgrade?.let { callback ->
-            { document -> if (generation.isCurrent(snapshot.generation)) callback(document) }
+            { document -> if (generation.isCurrent(snapshot.generation) && samePrivateLibrary()) callback(document) }
         }
         if (!forDownload && !com.lladlam.melox.core.network.MeloXNetworkAvailability.isOnline(appContext)) {
             val local = withContext(Dispatchers.IO) { downloadedLyrics(appContext, snapshot.resourceId) }
@@ -372,13 +379,14 @@ internal object MeloXProviderLyricsLoader {
         if (!generation.isCurrent(snapshot.generation)) {
             throw java.io.IOException("歌词来源已刷新，请重试")
         }
+        requireCurrentLibrary()
         if (document.lines.isEmpty() && publishUpgrade != null &&
             MeloXSettingsPreferences.boolean(appContext, "lyrics_recognition_fallback", false)
         ) {
             scheduleRecognitionFallback(appContext, cacheKey, snapshot, publishUpgrade)
         }
         if (publishUpgrade != null) {
-            val trackKey = "${snapshot.resourceId.sourceId.value}:${snapshot.resourceId.value}"
+            val trackKey = snapshot.timingTrackKey()
             // A timeline generated on an earlier visit is reused with no model
             // work at all; generation only starts when nothing is stored.
             val stored = runCatching {
@@ -406,7 +414,7 @@ internal object MeloXProviderLyricsLoader {
 
     /** 把本次解析到的高质量逐字歌词匿名投稿到共享库（云控允许时才真的发）。 */
     private fun uploadSharedLyrics(appContext: Context, snapshot: LyricTrackSnapshot, document: LyricsDocument) {
-        if (document.lines.isEmpty()) return
+        if (snapshot.usesJellyfin || document.lines.isEmpty()) return
         if (document.source == LyricSource.Shared) return
         workerScope.launch {
             if (!generation.isCurrent(snapshot.generation)) return@launch
@@ -447,7 +455,7 @@ internal object MeloXProviderLyricsLoader {
         snapshot: LyricTrackSnapshot,
         onUpgrade: (LyricsDocument) -> Unit,
     ) {
-        val trackKey = "${snapshot.resourceId.sourceId.value}:${snapshot.resourceId.value}"
+        val trackKey = snapshot.timingTrackKey()
         synchronized(lock) {
             if (!recognitionInFlight.add(trackKey)) return
         }
@@ -787,7 +795,7 @@ internal object MeloXProviderLyricsLoader {
         document: LyricsDocument,
         onUpgrade: (LyricsDocument) -> Unit,
     ) {
-        val trackKey = "${snapshot.resourceId.sourceId.value}:${snapshot.resourceId.value}"
+        val trackKey = snapshot.timingTrackKey()
         val stored = runCatching { AutoSyncCoordinator.applyStored(appContext, document, trackKey) }.getOrNull()
         if (stored != null) {
             remember(cacheKey, stored)
@@ -1692,11 +1700,14 @@ internal object MeloXProviderLyricsLoader {
     }
 
     private fun legacyLyricsCacheSuffix(context: Context, resource: MusicResourceId, binding: LyricBinding?): String {
+        fun scope(id: MusicResourceId) = if (LegacyJellyfinSearch.isJellyfin(id.sourceId)) {
+            LegacyJellyfinSearch.lyricsCacheScope(context, id)
+        } else LegacyPluginLyrics.provider(context, id)?.archiveDigest.orEmpty()
         val current = if (isLocalSource(resource.sourceId) && LegacyLocalPlugin.lyrics.accepts(resource.value)) {
             LegacyLocalPlugin.provider(context, LegacyLocalPlugin.lyrics, MusicCapability.Lyrics)?.archiveDigest.orEmpty()
-        } else LegacyPluginLyrics.provider(context, resource)?.archiveDigest.orEmpty()
+        } else scope(resource)
         val bound = binding?.providerSourceId?.let { source ->
-            LegacyPluginLyrics.provider(context, MusicResourceId(source, binding.resourceValue))?.archiveDigest
+            scope(MusicResourceId(source, binding.resourceValue))
         }.orEmpty()
         return if (current.isEmpty() && bound.isEmpty()) "" else ":legacy-lyrics:$current:$bound"
     }
@@ -1725,6 +1736,11 @@ internal object MeloXProviderLyricsLoader {
         val legacyScope: String = "",
         val generation: Long,
     ) {
+        val usesJellyfin: Boolean
+            get() = LegacyJellyfinSearch.isJellyfin(resourceId.sourceId) || LegacyJellyfinSearch.isJellyfin(binding?.providerSourceId)
+
+        fun timingTrackKey() = "${resourceId.sourceId.value}:${resourceId.value}" + if (usesJellyfin) legacyScope else ""
+
         fun cacheKey(): String = LyricCacheGeneration.key(generation, lyricCacheKey(
             resourceId = resourceId,
             title = title,

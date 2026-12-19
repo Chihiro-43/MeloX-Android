@@ -577,6 +577,7 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.binding to "用插件读取旧 Jellyfin 曲库和歌单",
                 com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.favorites to "用插件读写旧 Jellyfin 收藏",
                 com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.playlistWrites to "用插件编辑旧 Jellyfin 歌单",
+                com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.lyrics to "用同一 Jellyfin 曲库的插件读取旧歌曲歌词",
                 com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog.binding to "用插件搜索 QQ 音乐歌单、专辑和歌手",
                 com.lladlam.melox.core.provider.kuwo.KuwoProvider.legacySearch to "用插件搜索酷我歌曲",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch.binding to "用插件搜索网易云歌曲",
