@@ -1,0 +1,73 @@
+package com.lladlam.melox.core.provider.spotify
+
+import android.content.Context
+import com.lladlam.melox.core.music.model.*
+import com.lladlam.melox.core.music.provider.MusicCapability
+import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
+
+internal object LegacySpotifyLibrary {
+    private fun route(key: String) = Binding(MusicSource.Spotify, "org.melox.spotify",
+        Regex("[A-Za-z0-9]{22}"), setOf(LegacySpotifySearch.RELEASE_020), key)
+    val library = route("legacy_library")
+    val edits = route("legacy_playlist_edits")
+
+    // The old library prepends the virtual row outside the Spotify page window.
+    // The plugin's userPlaylists consumes a slot, so request ordinary playlists instead.
+    internal fun legacyPage(page: MusicPage<MusicPlaylistSummary>): MusicPage<MusicPlaylistSummary> {
+        val rows = page.items.map { it.copy(id = LegacySpotifySearch.legacyId(it.id), isEditable = null) }
+        val liked = MusicPlaylistSummary(MusicResourceId(MusicSource.Spotify, "liked-songs"), "Liked songs", isEditable = false)
+        return page.copy(items = if (page.page == 1) listOf(liked) + rows else rows,
+            total = page.total?.let { require(it < Long.MAX_VALUE); it + 1 })
+    }
+
+    suspend fun playlists(context: Context, page: Int, size: Int): MusicPage<MusicPlaylistSummary>? {
+        if (page < 1 || size !in 1..50) return null
+        return LegacySpotifySearch.readScoped(context, library, MusicCapability.Playlists) { current ->
+            legacyPage(playlists(page, size, current))
+        }
+    }
+
+    suspend fun albums(context: Context, page: Int, size: Int): MusicPage<MusicAlbumSummary>? {
+        if (page < 1 || size !in 1..50) return null
+        return LegacySpotifySearch.readScoped(context, library, MusicCapability.Library) { current ->
+            val result = savedAlbums(page, size, current)
+            result.copy(items = result.items.map { album ->
+                album.copy(id = LegacySpotifySearch.legacyId(album.id), artists = album.artists.map {
+                    it.copy(id = it.id?.let(LegacySpotifySearch::legacyId))
+                })
+            })
+        }
+    }
+
+    suspend fun create(context: Context, name: String): MusicPlaylistSummary? {
+        if (name.isBlank() || name.length > 1024) return null
+        var created: MusicPlaylistSummary? = null
+        val sent = LegacySpotifySearch.writeScoped(context, edits, MusicCapability.PlaylistCreate) { current ->
+            val result = createPlaylist(name, current)
+            created = result.copy(id = LegacySpotifySearch.legacyId(result.id))
+        }
+        return if (sent) checkNotNull(created) else null
+    }
+
+    internal fun target(row: MusicPlaylistSummary): MusicPlaylistSummary? {
+        if (row.id.sourceId.builtIn != edits.legacy || !edits.accepts(row.id.value) || row.isEditable != true) return null
+        return row.copy(id = MusicResourceId(edits.source, row.id.value))
+    }
+
+    suspend fun append(context: Context, track: MusicTrack, row: MusicPlaylistSummary): Boolean {
+        val target = target(row) ?: return false
+        if (track.id.sourceId.builtIn != edits.legacy || !edits.accepts(track.id.value)) return false
+        val mapped = track.copy(id = MusicResourceId(edits.source, track.id.value))
+        return LegacySpotifySearch.writeScoped(context, edits, MusicCapability.PlaylistWrite) { current ->
+            addTrackToPlaylist(mapped, target, current)
+        }
+    }
+
+    suspend fun rename(context: Context, row: MusicPlaylistSummary, name: String): Boolean {
+        val target = target(row) ?: return false
+        if (name.isBlank() || name.length > 1024) return false
+        return LegacySpotifySearch.writeScoped(context, edits, MusicCapability.PlaylistRename) { current ->
+            renamePlaylist(target, name, current)
+        }
+    }
+}

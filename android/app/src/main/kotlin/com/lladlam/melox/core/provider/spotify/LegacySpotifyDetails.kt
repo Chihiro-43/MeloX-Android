@@ -9,7 +9,7 @@ import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
 internal object LegacySpotifyDetails {
     private const val LikedSongs = "liked-songs"
     val binding = Binding(MusicSource.Spotify, "org.melox.spotify", Regex("[A-Za-z0-9]{22}|liked-songs"),
-        setOf(LegacySpotifySearch.CATALOG_DIGEST), "legacy_catalog_details")
+        LegacySpotifySearch.catalogArchives, "legacy_catalog_details")
 
     suspend fun playlist(context: Context, original: MusicPlaylistSummary, page: Int, size: Int) =
         detail(context, original.id, page, size, MusicCapability.Playlists) { id, current ->

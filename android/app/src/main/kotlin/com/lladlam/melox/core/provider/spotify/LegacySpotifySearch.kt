@@ -14,9 +14,11 @@ import kotlinx.coroutines.withContext
 internal object LegacySpotifySearch {
     const val DIGEST = "ff6fff0f43116d5809b1f4c582c401bc8cdfc754519ebe864f24ab5676e38c28"
     const val CATALOG_DIGEST = "a3cbf2a2c1d290a2781f0069b9b8cd52abd11be347a020288ff341ae09f0b44b"
+    const val RELEASE_020 = "6cedd037a17f47cfce47a357384097d62b65b886d89e97189f7367c303babbb4"
+    val catalogArchives = setOf(CATALOG_DIGEST, RELEASE_020)
     private val spotifyId = Regex("[A-Za-z0-9]{22}")
-    val binding = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, setOf(DIGEST, CATALOG_DIGEST), "legacy_song_search")
-    val catalog = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, setOf(CATALOG_DIGEST), "legacy_catalog_search")
+    val binding = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, catalogArchives + DIGEST, "legacy_song_search")
+    val catalog = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, catalogArchives, "legacy_catalog_search")
 
     suspend fun search(context: Context, query: String, page: Int, size: Int): MusicPage<MusicTrack>? =
         searchPage(context, binding, MusicCapability.Search, query, page, size,

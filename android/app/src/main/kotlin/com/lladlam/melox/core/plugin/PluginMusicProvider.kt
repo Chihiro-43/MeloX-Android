@@ -87,8 +87,9 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         return JSONObject(raw)
     }
 
-    override suspend fun playlists(page: Int, pageSize: Int) = codec.page(
-        catalogPage(PluginCapability.Playlists, "playlists", null, page, pageSize), page, pageSize, codec::playlist)
+    override suspend fun playlists(page: Int, pageSize: Int) = playlists(page, pageSize, null)
+    internal suspend fun playlists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
+        catalogPage(PluginCapability.Playlists, "playlists", null, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
     override suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> = codec.page(
         catalogPage(PluginCapability.PlaylistWrite, "writablePlaylists", null, page, pageSize), page, pageSize,
     ) { value -> codec.playlist(value).copy(isEditable = true) }
@@ -234,10 +235,12 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
 
     internal suspend fun userPlaylists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
         catalogPage(PluginCapability.UserLibrary, "userPlaylists", null, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
-    override suspend fun savedAlbums(page: Int, pageSize: Int) = codec.page(
-        catalogPage(PluginCapability.UserLibrary, "savedAlbums", null, page, pageSize), page, pageSize, codec::album)
-    override suspend fun followedArtists(page: Int, pageSize: Int) = codec.page(
-        catalogPage(PluginCapability.UserLibrary, "followedArtists", null, page, pageSize), page, pageSize, codec::artist)
+    override suspend fun savedAlbums(page: Int, pageSize: Int) = savedAlbums(page, pageSize, null)
+    internal suspend fun savedAlbums(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
+        catalogPage(PluginCapability.UserLibrary, "savedAlbums", null, page, pageSize, stillCurrent), page, pageSize, codec::album)
+    override suspend fun followedArtists(page: Int, pageSize: Int) = followedArtists(page, pageSize, null)
+    internal suspend fun followedArtists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
+        catalogPage(PluginCapability.UserLibrary, "followedArtists", null, page, pageSize, stillCurrent), page, pageSize, codec::artist)
     override suspend fun isFavorite(track: MusicTrack): Boolean = isFavorite(track, null)
 
     internal suspend fun isFavorite(track: MusicTrack, stillCurrent: (() -> Boolean)?): Boolean {

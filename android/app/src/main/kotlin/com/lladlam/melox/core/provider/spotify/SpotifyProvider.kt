@@ -85,7 +85,8 @@ class SpotifyProvider(
     override suspend fun accountProfile(): ProviderAccountProfile? = api.accountProfile()
 
     override suspend fun accountSummary(): MusicAccountSummary? = api.accountSummary()
-    override suspend fun userPlaylists(page: Int, pageSize: Int) = api.userPlaylists(page, pageSize)
+    override suspend fun userPlaylists(page: Int, pageSize: Int) =
+        LegacySpotifyLibrary.playlists(appContext, page, pageSize) ?: api.userPlaylists(page, pageSize)
     override suspend fun writablePlaylists(page: Int, pageSize: Int) = api.writablePlaylists(page, pageSize)
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail =
         LegacySpotifyDetails.playlist(appContext, playlist, page, pageSize) ?: api.playlistDetail(playlist, page, pageSize)
@@ -105,8 +106,9 @@ class SpotifyProvider(
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
         if (!LegacySpotifyFavorites.setFavorite(appContext, track, favorite)) api.setFavorite(track, favorite)
     }
-    override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) =
-        api.addTrackToPlaylist(track, playlist)
+    override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
+        if (!LegacySpotifyLibrary.append(appContext, track, playlist)) api.addTrackToPlaylist(track, playlist)
+    }
 
     override suspend fun isPlaylistSubscribed(playlist: MusicPlaylistSummary): Boolean {
         require(playlist.id.source == source)
@@ -118,14 +120,16 @@ class SpotifyProvider(
         api.setPlaylistSubscribed(playlist, subscribed)
     }
 
-    override suspend fun savedAlbums(page: Int, pageSize: Int) = api.savedAlbums(page, pageSize)
+    override suspend fun savedAlbums(page: Int, pageSize: Int) =
+        LegacySpotifyLibrary.albums(appContext, page, pageSize) ?: api.savedAlbums(page, pageSize)
     override suspend fun followedArtists(page: Int, pageSize: Int) = api.followedArtists(page, pageSize)
 
-    override suspend fun createPlaylist(name: String) = api.createPlaylist(name)
+    override suspend fun createPlaylist(name: String) =
+        LegacySpotifyLibrary.create(appContext, name) ?: api.createPlaylist(name)
 
     override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) {
         require(playlist.id.source == source)
-        api.renamePlaylist(playlist, name)
+        if (!LegacySpotifyLibrary.rename(appContext, playlist, name)) api.renamePlaylist(playlist, name)
     }
 
     override val canDeletePlaylists = true
