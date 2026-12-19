@@ -1,6 +1,8 @@
 package com.lladlam.melox.core.download
 
 import android.content.Context
+import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
+import com.lladlam.melox.core.provider.jellyfin.JellyfinSessionStore
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.mutableStateListOf
@@ -234,7 +236,8 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 }
                 downloadSlots.acquire()
                 acquired = true
-                val (playable, destination) = resolveAndDownload(track, quality, provider, accountScope)
+                val (playable, destination, current) = resolveAndDownload(track, quality, provider, accountScope)
+                check(current()) { "DOWNLOAD_ACCOUNT_CHANGED" }
                 check(completedDownloadsBytes() + destination.length() <= MAX_COMPLETED_DOWNLOAD_BYTES) {
                     "下载存储已满，请先删除部分下载"
                 }
@@ -244,6 +247,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 } else {
                     lyrics.delete()
                 }
+                check(current()) { "DOWNLOAD_ACCOUNT_CHANGED" }
                 val fileName = destination.name
                 val completedBytes = destination.length()
                 val owner = kotlinx.coroutines.currentCoroutineContext()[Job]!!
@@ -266,6 +270,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 // Once publication begins, finish (or roll back) the durable index before
                 // cancellation cleanup decides whether the promoted audio file is committed.
                 withContext(kotlinx.coroutines.NonCancellable) {
+                    check(current()) { "DOWNLOAD_ACCOUNT_CHANGED" }
                     withContext(Dispatchers.Main.immediate) {
                         owner.ensureActive()
                         publishedRecord = record
@@ -359,13 +364,23 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         }
     }
 
+    private data class ReceivedAudio(
+        val playable: PlaybackResolution.Playable,
+        val file: File,
+        val current: () -> Boolean,
+    )
+
     private suspend fun resolveAndDownload(track: MusicTrack, quality: AudioQualityTier,
-        provider: MusicProvider, accountScope: String?): Pair<PlaybackResolution.Playable, File> {
+        provider: MusicProvider, accountScope: String?): ReceivedAudio {
         var retried = false
         while (true) {
             check(downloadAccountScope(track.id) == accountScope) { "DOWNLOAD_ACCOUNT_CHANGED" }
+            val jellyfin = track.id.sourceId.builtIn == MusicSource.Jellyfin
+            val snapshot = if (jellyfin) JellyfinSessionStore.snapshot(app) else null
+            var route: LegacyJellyfinSearch.Download? = null
             val resolution = kotlinx.coroutines.withTimeoutOrNull(30_000L) {
-                when {
+                if (jellyfin) route = LegacyJellyfinSearch.resolveDownload(app, track, quality)
+                route?.resolution ?: when {
                     provider is DownloadCapability && (provider !is PluginMusicProvider || provider.supports(MusicCapability.Download)) ->
                         provider.resolveDownload(track, quality)
                     provider is PlaybackCapability -> provider.resolvePlayback(track, quality)
@@ -383,6 +398,12 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             check(track.availability != com.lladlam.melox.core.music.model.TrackAvailability.PreviewOnly) {
                 "DOWNLOAD_FULL_TRACK_UNAVAILABLE"
             }
+            val selected = route
+            val transport = selected?.provider ?: provider
+            val current = {
+                (!jellyfin || JellyfinSessionStore.snapshot(app) == snapshot) && selected?.current?.invoke() != false
+            }
+            check(current()) { "DOWNLOAD_ACCOUNT_CHANGED" }
             val destination = File(directory, "${digest(key(track.id))}.${extensionFor(playable.format)}")
             val job = kotlinx.coroutines.currentCoroutineContext()[Job]!!
             val idKey = key(track.id)
@@ -404,9 +425,11 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             }
             try {
                 kotlinx.coroutines.runInterruptible {
-                    download(track.id, playable, destination, provider, quality, accountScope, { job.isActive }, onProgress)
+                    // Keep the legacy file/index key. Only the selected plugin may open its credentialed URL.
+                    download(track.id, playable, destination, transport, quality,
+                        if (selected == null) accountScope else null, { job.isActive && current() }, onProgress)
                 }
-                return playable to destination
+                return ReceivedAudio(playable, destination, current)
             } catch (rejected: PluginDownloadTransfer.AccessRejected) {
                 val plugin = provider as? com.lladlam.melox.core.plugin.PluginMusicProvider ?: throw rejected
                 if (retried || plugin.manifest.authentication?.type != "oauth2Pkce" || playable.credentialReference != "active") throw rejected
@@ -416,7 +439,9 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         }
     }
 
-    private fun downloadAccountScope(id: MusicResourceId): String? = if (id.sourceId.builtIn != null) null else {
+    private fun downloadAccountScope(id: MusicResourceId): String? = if (id.sourceId.builtIn == MusicSource.Jellyfin) {
+        digest(id.sourceId.value + "\n" + JellyfinSessionStore.snapshot(app).orEmpty())
+    } else if (id.sourceId.builtIn != null) null else {
         val selected = com.lladlam.melox.core.plugin.PluginAccountVault(app, id.sourceId).selected()
         digest(id.sourceId.value + "\n" + selected.orEmpty())
     }

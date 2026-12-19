@@ -1,6 +1,8 @@
 package com.lladlam.melox.core.provider.jellyfin
 
 import android.content.Context
+import com.lladlam.melox.core.music.model.AudioQualityTier
+import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -39,6 +41,32 @@ internal object LegacyJellyfinSearch {
         binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
         trustedDigests,
     )
+
+    val downloads = LegacyPluginPlayback.Binding(
+        binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
+        setOf(JELLYFIN_014_SHA), preferenceSuffix = "legacy_downloads",
+    )
+
+    internal data class Download(
+        val provider: PluginMusicProvider,
+        val resolution: PlaybackResolution.Playable,
+        val current: () -> Boolean,
+    )
+
+    suspend fun resolveDownload(context: Context, track: MusicTrack, quality: AudioQualityTier): Download? {
+        if (track.id.sourceId.builtIn != downloads.legacy || !downloads.accepts(track.id.value)) return null
+        downloads.initialize(context)
+        if (!downloads.enabled.value) return null
+        val snapshot = JellyfinSessionStore.snapshot(context) ?: return null
+        val legacy = JellyfinSessionStore.decode(snapshot)
+        return readScoped(context, downloads, { legacy }, MusicCapability.Download,
+            sessionCurrent = { JellyfinSessionStore.snapshot(context) == snapshot }) { plugin, current ->
+            val result = plugin.resolveDownload(track.copy(id = pluginId(track.id)), quality, current)
+                as? PlaybackResolution.Playable ?: return@readScoped null
+            if (result.credentialReference != "active") return@readScoped null
+            Download(plugin, result, current)
+        }
+    }
 
     val lyrics = LegacyPluginPlayback.Binding(
         binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),

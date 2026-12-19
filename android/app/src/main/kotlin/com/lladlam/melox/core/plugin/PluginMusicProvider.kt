@@ -273,7 +273,10 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         resolveAudio(PluginCapability.Playback, "resolvePlayback", track, quality, stillCurrent = stillCurrent)
 
     override suspend fun resolveDownload(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution =
-        resolveAudio(PluginCapability.Download, "resolveDownload", track, quality)
+        resolveDownload(track, quality, null)
+
+    internal suspend fun resolveDownload(track: MusicTrack, quality: AudioQualityTier, stillCurrent: (() -> Boolean)?) =
+        resolveAudio(PluginCapability.Download, "resolveDownload", track, quality, stillCurrent = stillCurrent)
 
     /**
      * Resolver plugins receive metadata from another source. Their audio URL is

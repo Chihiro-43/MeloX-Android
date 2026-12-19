@@ -25,6 +25,10 @@ class LegacyJellyfinSearchTest {
             assertFalse(route.isTrusted(unknown))
         }
         assertTrue(migration.lyrics.isTrusted(release))
+        assertTrue(migration.downloads.isTrusted(release))
+        assertFalse(migration.downloads.isTrusted(older))
+        assertFalse(migration.downloads.isTrusted(unknown))
+        assertFalse(migration.downloads.approved(release))
         assertFalse(migration.lyrics.isTrusted(older))
         assertFalse(migration.lyrics.isTrusted(unknown))
         assertFalse(migration.lyrics.approved(release))
