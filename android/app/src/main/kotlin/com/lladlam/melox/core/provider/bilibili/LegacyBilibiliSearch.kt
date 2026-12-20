@@ -2,6 +2,7 @@ package com.lladlam.melox.core.provider.bilibili
 
 import android.content.Context
 import com.lladlam.melox.core.music.model.AudioQualityTier
+import com.lladlam.melox.core.music.model.MusicAccountSummary
 import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicPlaylistDetail
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
@@ -41,6 +42,11 @@ internal object LegacyBilibiliSearch {
         setOf(FOLDER_RELEASE, DETAIL_RELEASE) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili), preferenceSuffix = "legacy_library",
     )
 
+    suspend fun account(context: Context, userId: String, current: () -> Boolean): MusicAccountSummary? =
+        libraryCall(context, userId, MusicCapability.Library, current) { _, _, account ->
+            account.copy(sourceId = com.lladlam.melox.core.music.model.SourceId.fromBuiltIn(MusicSource.Bilibili))
+        }
+
     suspend fun folders(
         context: Context,
         userId: String,
@@ -49,7 +55,7 @@ internal object LegacyBilibiliSearch {
         legacyIsCurrent: () -> Boolean,
     ): MusicPage<MusicPlaylistSummary>? {
         if (page <= 0 || pageSize !in 1..100) return null
-        return libraryCall(context, userId, MusicCapability.Library, legacyIsCurrent) { plugin, stillCurrent ->
+        return libraryCall(context, userId, MusicCapability.Library, legacyIsCurrent) { plugin, stillCurrent, _ ->
             legacyFolders(plugin.userPlaylists(page, pageSize, stillCurrent))
         }
     }
@@ -64,7 +70,7 @@ internal object LegacyBilibiliSearch {
     ): MusicPlaylistDetail? {
         if (playlist.id.sourceId.builtIn != library.legacy || !library.accepts(playlist.id.value)) return null
         val target = playlist.copy(id = MusicResourceId(library.source, playlist.id.value))
-        return libraryCall(context, userId, MusicCapability.Playlists, legacyIsCurrent) { plugin, stillCurrent ->
+        return libraryCall(context, userId, MusicCapability.Playlists, legacyIsCurrent) { plugin, stillCurrent, _ ->
             if (plugin.archiveDigest != DETAIL_RELEASE && plugin.archiveDigest !in com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)) return@libraryCall null
             loadFolderDetail(playlist, page, pageSize) { index ->
                 plugin.playlistDetail(target, index, 100, stillCurrent)
@@ -108,7 +114,7 @@ internal object LegacyBilibiliSearch {
         userId: String,
         capability: MusicCapability,
         legacyIsCurrent: () -> Boolean,
-        fetch: suspend (PluginMusicProvider, () -> Boolean) -> T,
+        fetch: suspend (PluginMusicProvider, () -> Boolean, MusicAccountSummary) -> T,
     ): T? = withContext(Dispatchers.IO) {
         library.initialize(context)
         if (!library.enabled.value || !legacyIsCurrent()) return@withContext null
@@ -121,8 +127,9 @@ internal object LegacyBilibiliSearch {
             if (stamp?.substringBefore('\n').isNullOrEmpty()) return@withContext null
             fun stillCurrent() = legacyIsCurrent() && vault.sessionStamp() == stamp &&
                 registry[library.source] === plugin && library.approved(plugin.archiveDigest)
-            if (plugin.accountSummary()?.id != userId || !stillCurrent()) return@withContext null
-            fetch(plugin, ::stillCurrent).takeIf { stillCurrent() }
+            val account = plugin.accountSummary(::stillCurrent) ?: return@withContext null
+            if (account.id != userId || !stillCurrent()) return@withContext null
+            fetch(plugin, ::stillCurrent, account).takeIf { stillCurrent() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

@@ -56,13 +56,20 @@ class BilibiliProvider(
     }
 
     override suspend fun accountSummary(): MusicAccountSummary? {
-        val session = sessionProvider()
+        val pin = readPin()
+        val session = pin.session
         if (!session.isLoggedIn) return null
+        context?.let { LegacyBilibiliSearch.account(it, session.userId) { isCurrent(pin) } }?.let { account ->
+            // Old packages omit the avatar. Keep the native profile fallback in that case.
+            if (account.avatarUrl != null) return account
+        }
         val data = runCatching {
-            cachedGet("account", "/x/web-interface/nav", emptyMap(), BilibiliApiCache.Account).data()
-        }.getOrNull()
+            cachedGet("account", "/x/web-interface/nav", emptyMap(), BilibiliApiCache.Account, pin).data()
+        }.getOrElse { if (it is CancellationException) throw it else null }
+        requireCurrent(pin)
         val mid = data?.optLong("mid")?.takeIf { it > 0 }?.toString()
             ?: session.userId
+        check(mid == session.userId) { "Bilibili 账号已切换，请刷新" }
         return MusicAccountSummary(
             source,
             mid,
@@ -72,17 +79,16 @@ class BilibiliProvider(
     }
 
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
-        val session = sessionProvider()
+        val pin = readPin()
+        val session = pin.session
         if (!session.isLoggedIn) return MusicPage(emptyList(), page, pageSize, 0)
         if (context != null) {
-            val revision = sessionRevisionProvider()
-            LegacyBilibiliSearch.folders(context, session.userId, page, pageSize) {
-                sessionRevisionProvider() == revision && sessionProvider() == session
-            }?.let { return it }
+            LegacyBilibiliSearch.folders(context, session.userId, page, pageSize) { isCurrent(pin) }?.let { return it }
         }
+        requireCurrent(pin)
         val created = cachedGet(
             "folders", "/x/v3/fav/folder/created/list-all",
-            mapOf("up_mid" to session.userId, "type" to "2"), BilibiliApiCache.Folders,
+            mapOf("up_mid" to session.userId, "type" to "2"), BilibiliApiCache.Folders, pin,
         ).data().optJSONArray("list") ?: JSONArray()
         // The library must also show folders collected from other users. The
         // old implementation only read `created/list-all`, so an account whose
@@ -100,9 +106,13 @@ class BilibiliProvider(
                             "ps" to "40",
                             "platform" to "web",
                         ),
-                        BilibiliApiCache.Folders,
+                        BilibiliApiCache.Folders, pin,
                     )
-                }.getOrNull() ?: break
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    requireCurrent(pin)
+                    null
+                } ?: break
                 val pageItems = response.data().optJSONArray("list") ?: JSONArray()
                 if (pageItems.length() == 0) break
                 addAll(pageItems.objects())
@@ -128,30 +138,27 @@ class BilibiliProvider(
         }.distinctBy { it.id }
         val start = ((page.coerceAtLeast(1) - 1) * pageSize).coerceAtMost(all.size)
         val selected = all.drop(start).take(pageSize).map { playlist ->
-            runCatching { playlistSummaryWithCover(playlist) }.getOrDefault(playlist)
+            runCatching { playlistSummaryWithCover(playlist, pin) }.getOrDefault(playlist)
         }
+        requireCurrent(pin)
         return MusicPage(selected, page, pageSize, all.size.toLong())
     }
 
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
         require(playlist.id.source == source)
-        if (context != null) {
-            val session = sessionProvider()
-            val revision = sessionRevisionProvider()
-            if (session.isLoggedIn) {
-                LegacyBilibiliSearch.folderDetail(context, session.userId, playlist, page, pageSize) {
-                    sessionRevisionProvider() == revision && sessionProvider() == session
-                }?.let { return it }
-            }
+        val pin = readPin()
+        if (context != null && pin.session.isLoggedIn) {
+            LegacyBilibiliSearch.folderDetail(context, pin.session.userId, playlist, page, pageSize) { isCurrent(pin) }?.let { return it }
         }
-        if (playlist.id.value.startsWith("season:")) return seasonDetail(playlist, page, pageSize)
+        requireCurrent(pin)
+        if (playlist.id.value.startsWith("season:")) return seasonDetail(playlist, page, pageSize, pin)
         val params = mapOf(
             "media_id" to playlist.id.value, "pn" to page.toString(), "ps" to pageSize.coerceIn(1, 20).toString(),
             "order" to "mtime", "tid" to "0", "type" to "0", "platform" to "web",
         )
-        val data = cachedGet("folder-detail", "/x/v3/fav/resource/list", params, BilibiliApiCache.FolderDetail).data()
+        val data = cachedGet("folder-detail", "/x/v3/fav/resource/list", params, BilibiliApiCache.FolderDetail, pin).data()
         val medias = data.optJSONArray("medias") ?: JSONArray()
-        val tracks = favoriteTracks(medias)
+        val tracks = favoriteTracks(medias, pin)
         val info = data.optJSONObject("info")
         val summary = playlist.copy(
             title = info?.optString("title").orEmpty().ifBlank { playlist.title },
@@ -166,17 +173,18 @@ class BilibiliProvider(
                 .ifBlank { null },
             trackCount = info?.optInt("media_count")?.takeIf { it >= 0 } ?: playlist.trackCount,
         )
+        requireCurrent(pin)
         return MusicPlaylistDetail(summary, tracks, info?.optLong("media_count"), data.optBoolean("has_more", medias.length() >= pageSize.coerceIn(1, 20)))
     }
 
-    private fun seasonDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
+    private fun seasonDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int, pin: ReadPin): MusicPlaylistDetail {
         val identity = playlist.id.value.split(':')
         require(identity.size == 3 && identity[1].toLongOrNull()?.let { it > 0 } == true && identity[2].toLongOrNull()?.let { it > 0 } == true) { "Bilibili 合集身份不完整" }
         val size = pageSize.coerceIn(1, 20)
         val data = cachedGet("season-detail", "/x/polymer/web-space/seasons_archives_list", mapOf(
             "mid" to identity[1], "season_id" to identity[2], "page_num" to page.coerceAtLeast(1).toString(),
             "page_size" to size.toString(), "sort_reverse" to "false",
-        ), BilibiliApiCache.FolderDetail).data()
+        ), BilibiliApiCache.FolderDetail, pin).data()
         val archives = data.optJSONArray("archives") ?: JSONArray()
         val meta = data.optJSONObject("meta")
         val total = data.optJSONObject("page")?.optLong("total") ?: meta?.optLong("total") ?: playlist.trackCount?.toLong()
@@ -186,11 +194,13 @@ class BilibiliProvider(
             description = meta?.optString("description").orEmpty().ifBlank { playlist.description },
             trackCount = total?.toInt(),
         )
-        return MusicPlaylistDetail(summary, favoriteTracks(archives), total,
+        val tracks = favoriteTracks(archives, pin)
+        requireCurrent(pin)
+        return MusicPlaylistDetail(summary, tracks, total,
             if (total != null) page.toLong() * size < total else archives.length() >= size)
     }
 
-    private fun favoriteTracks(medias: JSONArray): List<MusicTrack> = medias.objects().flatMap { media ->
+    private fun favoriteTracks(medias: JSONArray, pin: ReadPin): List<MusicTrack> = medias.objects().flatMap { media ->
         if (media.optInt("type", 2) != 2) return@flatMap emptyList()
         val bvid = media.optString("bvid").ifBlank { media.optString("bv_id") }
         if (bvid.isBlank()) return@flatMap emptyList()
@@ -202,7 +212,7 @@ class BilibiliProvider(
                 durationMs = media.optLong("duration").takeIf { it > 0 }?.times(1_000), owner = owner))
         } else {
             try {
-                videoTracks(bvid, media)
+                videoTracks(bvid, media, pin)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: IOException) {
@@ -213,14 +223,14 @@ class BilibiliProvider(
         }
     }
 
-    private fun playlistSummaryWithCover(playlist: MusicPlaylistSummary): MusicPlaylistSummary {
+    private fun playlistSummaryWithCover(playlist: MusicPlaylistSummary, pin: ReadPin): MusicPlaylistSummary {
         if (!playlist.artworkUrl.isNullOrBlank()) return playlist
         if (playlist.id.value.startsWith("season:")) return playlist
         val params = mapOf(
             "media_id" to playlist.id.value, "pn" to "1", "ps" to "20",
             "order" to "mtime", "tid" to "0", "type" to "0", "platform" to "web",
         )
-        val data = cachedGet("folder-detail", "/x/v3/fav/resource/list", params, BilibiliApiCache.FolderDetail).data()
+        val data = cachedGet("folder-detail", "/x/v3/fav/resource/list", params, BilibiliApiCache.FolderDetail, pin).data()
         val cover = secure(data.optJSONObject("info")?.optString("cover").orEmpty())
             ?: secure(data.optJSONArray("medias")?.optJSONObject(0)?.optString("cover").orEmpty())
         return playlist.copy(artworkUrl = cover)
@@ -380,8 +390,8 @@ class BilibiliProvider(
         )
     }
 
-    private fun videoTracks(bvid: String, fallback: JSONObject): List<MusicTrack> {
-        val view = view(bvid)
+    private fun videoTracks(bvid: String, fallback: JSONObject, pin: ReadPin? = null): List<MusicTrack> {
+        val view = view(bvid, pin)
         val pages = view.optJSONArray("pages") ?: JSONArray()
         return pages.objects().mapIndexedNotNull { index, page ->
             val cid = page.optLong("cid").takeIf { it > 0 } ?: return@mapIndexedNotNull null
@@ -393,8 +403,8 @@ class BilibiliProvider(
         }
     }
 
-    private fun view(bvid: String) = cachedGet(
-        "view", "/x/web-interface/view", mapOf("bvid" to bvid), BilibiliApiCache.View,
+    private fun view(bvid: String, pin: ReadPin? = null) = cachedGet(
+        "view", "/x/web-interface/view", mapOf("bvid" to bvid), BilibiliApiCache.View, pin,
     ).data()
 
     private fun mapTrack(item: JSONObject, bvid: String, cid: Long, aid: Long, page: Int, part: String? = null,
@@ -421,11 +431,20 @@ class BilibiliProvider(
     }
 
     private fun get(path: String, params: Map<String, String> = emptyMap()): JSONObject = request(path, params)
-    private fun cachedGet(operation: String, path: String, params: Map<String, String>, policy: BilibiliApiCache.Policy): JSONObject {
-        val cache = apiCache ?: return get(path, params)
-        return cache.getOrLoad(BilibiliApiCache.cacheKey(sessionScope(), operation, params), policy) {
-            request(path, params)
-        }
+    private data class ReadPin(val session: BilibiliSession, val revision: Long)
+    private fun readPin() = ReadPin(sessionProvider(), sessionRevisionProvider()).also(::requireCurrent)
+    private fun isCurrent(pin: ReadPin) = sessionRevisionProvider() == pin.revision && sessionProvider() == pin.session
+    private fun requireCurrent(pin: ReadPin) = check(isCurrent(pin)) { "Bilibili 账号已切换，请刷新" }
+
+    private fun cachedGet(operation: String, path: String, params: Map<String, String>, policy: BilibiliApiCache.Policy,
+        pin: ReadPin? = null): JSONObject {
+        val snapshot = pin ?: readPin()
+        requireCurrent(snapshot)
+        val cache = apiCache ?: return request(path, params, snapshot)
+        val scope = BilibiliSessionStore.scope(snapshot.session.userId, snapshot.revision)
+        return cache.getOrLoad(BilibiliApiCache.cacheKey(scope, operation, params), policy) {
+            request(path, params, snapshot)
+        }.also { requireCurrent(snapshot) }
     }
     private fun cachedWbiGet(operation: String, path: String, params: Map<String, String>, policy: BilibiliApiCache.Policy): JSONObject {
         val cache = apiCache ?: return wbiGet(path, params)
@@ -462,12 +481,13 @@ class BilibiliProvider(
         return BilibiliSessionStore.scope(session.userId, sessionRevisionProvider())
     }
 
-    private fun request(path: String, params: Map<String, String>): JSONObject {
+    private fun request(path: String, params: Map<String, String>, pin: ReadPin? = null): JSONObject {
         val url = "https://api.bilibili.com$path".toHttpUrl().newBuilder().apply { params.toSortedMap().forEach(::addQueryParameter) }.build()
-        val session = sessionProvider()
+        val session = pin?.session ?: sessionProvider()
         val request = Request.Builder().url(url).header("User-Agent", UserAgent).header("Referer", "https://www.bilibili.com/").apply {
             session.cookie.takeIf(String::isNotBlank)?.let { header("Cookie", it) }
         }.build()
+        pin?.let(::requireCurrent)
         return httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Bilibili HTTP ${response.code}")
             val body = response.body
@@ -478,7 +498,7 @@ class BilibiliProvider(
                 .readBoundedBytes(MAX_RESPONSE_BYTES)
                 .toString(Charsets.UTF_8)
             requireBoundedJsonDepth(text)
-            JSONObject(text)
+            JSONObject(text).also { pin?.let(::requireCurrent) }
         }
     }
 
