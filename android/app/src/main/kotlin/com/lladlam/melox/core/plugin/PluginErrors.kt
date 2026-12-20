@@ -14,6 +14,7 @@ object PluginErrors {
         "NETWORK_REQUEST_FAILED" to "网络请求失败，请检查网络后重试",
         "NOT_FOUND" to "资源不存在或已移除",
         "CONFLICT" to "资源已变化，请刷新后重试",
+        "WRITE_OUTCOME_UNKNOWN" to "未能确认写入结果，请先刷新查看当前状态",
         "PLUGIN_ERROR" to "插件执行失败",
         "PLUGIN_EXECUTION_FAILED" to "插件执行中断或返回异常，请重试",
         "UNSUPPORTED_MEDIA_FORMAT" to "此插件音频格式暂不支持",

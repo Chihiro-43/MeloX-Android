@@ -22,6 +22,20 @@ internal object LegacyYouTubeMutation {
         expected.keys().forEach { key -> if (key != "action") require(expected.get(key) == payload.get(key)) }
         return payload
     }
+    /** Members and anchors remain native. The adapter must echo fixed intent slots exactly. */
+    internal fun projectedIntent(input: JSONObject): JSONObject = JSONObject(input.toString()).apply {
+        if (has("member")) put("member", "selected-member")
+        if (has("successor")) put("successor", "selected-successor")
+    }
+
+    internal fun validatedIntent(input: JSONObject, plan: JSONObject): JSONObject {
+        val verified = validate(projectedIntent(input), plan)
+        for (field in listOf("member", "successor")) {
+            if (input.has(field)) verified.put(field, input.getString(field))
+        }
+        return verified
+    }
+
     suspend fun <T> dispatch(app: Context, before: YouTubeSession, input: JSONObject,
         send: suspend (JSONObject) -> T): T = YouTubeSessionStore.mutate(app, before) {
         route.initialize(app)
@@ -29,7 +43,7 @@ internal object LegacyYouTubeMutation {
         val plugin = (registry?.get(route.source) as? PluginMusicProvider)?.takeIf { route.approved(it.archiveDigest) }
         fun current() = YouTubeSessionStore.read(app) == before && (plugin == null ||
             registry?.get(route.source) === plugin && route.approved(plugin.archiveDigest))
-        val payload = if (plugin == null) input else validate(input, plugin.libraryMutation(input, ::current))
+        val payload = if (plugin == null) input else validatedIntent(input, plugin.libraryMutation(projectedIntent(input), ::current))
         check(current()) { "账号、频道或音源已切换" }
         send(payload).also { check(current()) { "账号、频道或音源已切换，请刷新歌单" } }
     }

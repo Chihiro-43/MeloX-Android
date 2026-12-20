@@ -10,6 +10,7 @@ import com.lladlam.melox.core.music.model.MusicAlbumDetail
 import com.lladlam.melox.core.music.model.MusicArtistSummary
 import com.lladlam.melox.core.music.model.MusicArtistDetail
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
+import com.lladlam.melox.core.provider.qqmusic.QQMusicPlaylistWriteBoundary
 
 internal suspend fun ArtistCapability.loadAllArtistTracks(artist: MusicArtistSummary, pageSize: Int = 100): MusicArtistDetail {
     val size = catalogTrackPageSize(artist.id, pageSize)
@@ -59,8 +60,10 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
     val size = collectionPageSize(playlist.id, pageSize)
     val first = playlistDetail(playlist, page = 1, pageSize = size)
     val tracks = first.tracks.toMutableList()
-    val members = first.memberIds?.takeIf { it.size == tracks.size }?.toMutableList()
+    val qq = playlist.id.sourceId.builtIn == MusicSource.QQMusic
+    var members = first.memberIds?.takeIf { it.size == tracks.size }?.toMutableList()
     val seenMembers = members?.toHashSet()
+    val qqKey = if (qq) members?.firstOrNull()?.let { QQMusicPlaylistWriteBoundary.snapshotKey(it, 0) } else null
     var target = maxOf(
         first.total ?: 0L,
         first.summary.trackCount?.toLong() ?: 0L,
@@ -73,7 +76,16 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
         val next = playlistDetail(playlist, page = page, pageSize = size)
         hasMore = next.hasMore
         target = maxOf(target, next.total ?: 0L, next.summary.trackCount?.toLong() ?: 0L)
-        if (members != null && seenMembers != null) {
+        val accumulatedMembers = members
+        if (qq && first.preservesRepeatedTracks) {
+            require(next.preservesRepeatedTracks && next.summary.id == first.summary.id && next.hasMore != null)
+            val ids = next.memberIds
+            if (accumulatedMembers != null && qqKey != null && next.summary.isEditable == true && ids != null &&
+                ids.size == next.tracks.size && ids.withIndex().all { (i, id) -> QQMusicPlaylistWriteBoundary.snapshotKey(id, before.toLong() + i) == qqKey }) {
+                accumulatedMembers += ids
+            } else members = null
+            tracks += next.tracks
+        } else if (accumulatedMembers != null && seenMembers != null) {
             val nextMembers = next.memberIds
             if (nextMembers == null && next.tracks.isEmpty()) break
             require(nextMembers != null && nextMembers.size == next.tracks.size) { "inconsistent playlist member IDs" }
@@ -81,7 +93,7 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
                 val member = nextMembers[index]
                 if (seenMembers.add(member)) {
                     tracks += track
-                    members += member
+                    accumulatedMembers += member
                 }
             }
         } else if (first.preservesRepeatedTracks) {
@@ -99,8 +111,10 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
         if ((tracks.size == before || next.tracks.isEmpty()) && hasMore != true) break
         page++
     }
+    if (qq && (hasMore == true || members?.size != tracks.size || qqKey == null || first.summary.isEditable != true ||
+            (first.total != null && first.total != tracks.size.toLong()))) members = null
     return first.copy(
-        summary = first.summary.copy(trackCount = tracks.size),
+        summary = first.summary.copy(trackCount = tracks.size, isEditable = if (qq) members != null else first.summary.isEditable),
         tracks = tracks,
         total = maxOf(first.total ?: 0L, tracks.size.toLong()).takeIf { it > 0L },
         hasMore = hasMore,

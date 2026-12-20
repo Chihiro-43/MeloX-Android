@@ -306,12 +306,12 @@ internal class KugouLiteApiClient(
         }
     }
 
-    suspend fun accountSummary() = discovery.accountSummary()
+    suspend fun accountSummary(expected: KugouSession = sessionProvider()) = discovery.accountSummary(expected)
 
     suspend fun homeFeedNewSongs(limit: Int): List<MusicTrack> =
         runCatching { freeListenSongs(1, limit.coerceIn(1, 50)).items }.getOrDefault(emptyList())
 
-    suspend fun userPlaylists(page: Int, pageSize: Int) = discovery.userPlaylists(page, pageSize)
+    suspend fun userPlaylists(page: Int, pageSize: Int, expected: KugouSession = sessionProvider()) = discovery.userPlaylists(page, pageSize, expected)
 
     suspend fun recommendedPlaylists(limit: Int) = runCatching {
         discovery.homeFeed(playlistLimit = limit, newSongLimit = 0, rankingLimit = 0)
@@ -326,7 +326,8 @@ internal class KugouLiteApiClient(
         playlist: com.lladlam.melox.core.music.model.MusicPlaylistSummary,
         page: Int,
         pageSize: Int,
-    ) = playlists.detail(playlist, page, pageSize)
+        expected: KugouSession = sessionProvider(),
+    ) = playlists.detail(playlist, page, pageSize, expected)
 
     suspend fun rankingTracks(
         ranking: com.lladlam.melox.core.music.model.MusicRankingSummary,

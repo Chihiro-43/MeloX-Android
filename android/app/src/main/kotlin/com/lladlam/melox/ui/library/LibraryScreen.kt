@@ -215,6 +215,7 @@ import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.LibraryCollectionCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
+import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.PlaylistSubscribeCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
@@ -381,6 +382,10 @@ fun LibraryScreen(
     onOpenSettings: (() -> Unit)? = null,
     onOpenPlayer: (() -> Unit)? = null,
 ) {
+    if (forcedPageName == MeloXLibraryPage.Downloads.name) {
+        MeloXOfflineDownloadsScreen()
+        return
+    }
     val context = LocalContext.current
     val sonifyAppearance = MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify
     val window = rememberMeloXWindowInfo()
@@ -1180,10 +1185,28 @@ private enum class MeloXLocalBrowseMode(val title: String) {
     Songs("歌曲"), Artists("艺术家"), Albums("专辑"), Folders("文件夹")
 }
 
+/** Offline records belong to the app, not the last selected or signed-in music service. */
 @Composable
-private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
+internal fun MeloXOfflineDownloadsScreen(onBack: (() -> Unit)? = null) {
+    val context = LocalContext.current.applicationContext
+    val store = remember(context) { MeloXDownloadStore.get(context) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        if (onBack == null) MeloXIosTopBar(title = stringResource(R.string.library_page_downloads))
+        else DownloadsSubpageHeader(stringResource(R.string.library_page_downloads), onBack)
+        Box(Modifier.weight(1f)) {
+            MeloXLibraryDownloadsPage(store, insetRoot = false)
+        }
+    }
+}
+
+@Composable
+private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: Boolean = true) {
     val context = LocalContext.current
     val providerDownloads = remember(context) { MeloXProviderDownloadStore.get(context) }
+    val plugins = remember(context) { com.lladlam.melox.core.plugin.MeloXPlugins.get(context) }
+    val installed by plugins.plugins.collectAsState()
+    fun displaySource(source: com.lladlam.melox.core.music.model.SourceId) =
+        installed[source]?.manifest?.name ?: source.displayName
     var page by rememberSaveable { mutableStateOf(MeloXDownloadsPage.Root) }
     var selectedPlaylistId by rememberSaveable { mutableStateOf<Long?>(null) }
     var selecting by remember { mutableStateOf(false) }
@@ -1243,7 +1266,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
   verticalArrangement = Arrangement.spacedBy(4.dp),
          ) {
   // 🔴 2026-11-16：外层 Column 不再统一让状态栏 ⇒ 下载页自己避让（首屏不顶状态栏）。
-  item { Spacer(Modifier.height(rememberMeloXStableStatusBarHeight())) }
+  if (insetRoot) item { Spacer(Modifier.height(rememberMeloXStableStatusBarHeight())) }
   providerDownloads.taskRecoveryError?.let { message ->
       item { Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
   }
@@ -1254,7 +1277,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
       val preparingLabel = stringResource(R.string.library_preparing)
       Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
           Text(attempt.track.title, style = MaterialTheme.typography.titleSmall)
-          Text(attempt.track.id.sourceId.value, style = MaterialTheme.typography.bodySmall)
+          Text(displaySource(attempt.track.id.sourceId), style = MaterialTheme.typography.bodySmall)
           val statusText = when {
               failure != null -> failure
               running && progress != null -> {
@@ -1458,7 +1481,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
 
   if (providerCompleted.isNotEmpty()) {
       item {
-          Text("Spotify / YouTube Music", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+          Text(stringResource(R.string.library_downloaded_other_sources), fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
       }
       items(providerCompleted, key = { "provider-download-${it.track.id.sourceId.value}:${it.track.id.value}" }) { item ->
           Row(
@@ -1476,7 +1499,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
               Column(Modifier.weight(1f).padding(start = 12.dp)) {
                   Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                   Text(
-                      "${item.track.artistText} · ${item.track.id.sourceId.displayName}",
+                      "${item.track.artistText} · ${displaySource(item.track.id.sourceId)}",
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                       color = MaterialTheme.colorScheme.onBackground.copy(alpha = .48f),
@@ -1488,7 +1511,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
       }
   }
 
-  if (active.isEmpty() && completed.isEmpty() && providerCompleted.isEmpty() && providerAttempts.isEmpty()) {
+  if (active.isEmpty() && paused.isEmpty() && completed.isEmpty() && providerCompleted.isEmpty() && providerAttempts.isEmpty()) {
       item {
           Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1511,7 +1534,9 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
             page = if (page == MeloXDownloadsPage.PlaylistDetail) MeloXDownloadsPage.Playlists else MeloXDownloadsPage.Root
         },
     ) {
-      Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+      Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(
+          if (insetRoot) Modifier.statusBarsPadding() else Modifier,
+      )) {
        when (page) {
         MeloXDownloadsPage.Root -> Unit
         MeloXDownloadsPage.Active -> LazyColumn(
@@ -1520,7 +1545,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
   verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
   // 🔴 2026-11-16：外层 Column 不再统一让状态栏 ⇒ 下载子页自己避让。
-  item { Spacer(Modifier.height(rememberMeloXStableStatusBarHeight())) }
+  if (insetRoot) item { Spacer(Modifier.height(rememberMeloXStableStatusBarHeight())) }
   item { DownloadsSubpageHeader(stringResource(R.string.library_downloading)) { page = MeloXDownloadsPage.Root } }
   item {
       Text(
@@ -1606,7 +1631,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
   verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
   // 🔴 2026-11-16：外层 Column 不再统一让状态栏 ⇒ 下载子页自己避让。
-  item { Spacer(Modifier.height(rememberMeloXStableStatusBarHeight())) }
+  if (insetRoot) item { Spacer(Modifier.height(rememberMeloXStableStatusBarHeight())) }
   item { DownloadsSubpageHeader(stringResource(R.string.library_downloaded_playlists)) { page = MeloXDownloadsPage.Root } }
   items(groups, key = { "download-playlist-${it.playlist.id}" }) { group ->
       Row(
@@ -2824,13 +2849,21 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
     val providerPlaylist = initialPlaylist.providerPlaylist
-    val providerSyncCandidate = remember(providerPlaylist?.id?.sourceId, appContext) {
-        providerPlaylist?.let { backing ->
+    val providerSyncCandidate = remember(providerPlaylist?.id?.sourceId, initialPlaylist.isMeloXLocal, appContext) {
+        providerPlaylist?.takeUnless { initialPlaylist.isMeloXLocal }?.let { backing ->
             MeloXMusicProviders.create(appContext)[backing.id.sourceId] as? PlaylistSyncCapability
         }
     }
-    val providerPlaylistCapability = remember(providerPlaylist?.id?.sourceId, appContext) {
+    val providerMemberOnly = remember(providerPlaylist?.id?.sourceId, appContext) {
         providerPlaylist?.let { backing ->
+            val provider = MeloXMusicProviders.create(appContext)[backing.id.sourceId]
+            (provider as? PlaylistRemoveMemberCapability)?.takeIf {
+                provider !is PlaylistSyncCapability && provider?.supports(MusicCapability.PlaylistRemoveMember) == true
+            }
+        }
+    }
+    val providerPlaylistCapability = remember(providerPlaylist?.id?.sourceId, initialPlaylist.isMeloXLocal, appContext) {
+        providerPlaylist?.takeUnless { initialPlaylist.isMeloXLocal }?.let { backing ->
             MeloXMusicProviders.create(appContext)[backing.id.sourceId] as? PlaylistCapability
         }
     }
@@ -2849,8 +2882,8 @@ private fun MeloXPlaylistDetailScreen(
         providedSource?.let(com.lladlam.melox.core.music.model.SourceId::fromBuiltIn)
         ?: providedSongs?.firstOrNull()?.providerTrack?.id?.sourceId
     val isProviderCollection = isProviderPlaylist || providerAlbum != null || collectionSource != null
-    val canDownloadCollection = remember(collectionSourceId) {
-        collectionSourceId == null ||
+    val canDownloadCollection = remember(collectionSourceId, initialPlaylist.isMeloXLocal) {
+        initialPlaylist.isMeloXLocal || collectionSourceId == null ||
             MeloXProviderDownloadStore.canDownload(MeloXMusicProviders.create(appContext), collectionSourceId)
     }
     var detail by rememberRetainedPageState(initialPlaylist.id, collectionSourceId) { mutableStateOf<NeteasePlaylistDetail?>(null) }
@@ -2966,6 +2999,18 @@ private fun MeloXPlaylistDetailScreen(
         providerPageError = null
         loading = true
         errorMessage = null
+        if (initialPlaylist.isMeloXLocal) {
+            try {
+                val unified = withContext(Dispatchers.IO) {
+                    MeloXUnifiedFavorites.tracks(appContext).map(MeloXLegacyUiBridge::track)
+                }
+                detail = NeteasePlaylistDetail(initialPlaylist.copy(trackCount = unified.size), unified)
+                detailLoaded = true
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { errorMessage = context.getString(R.string.library_playlist_failed) }
+            finally { loading = false }
+            return
+        }
         if (providedSongs != null) {
             detail = NeteasePlaylistDetail(summary = initialPlaylist, songs = providedSongs)
             detailLoaded = true
@@ -3086,7 +3131,12 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
 
-    LaunchedEffect(initialPlaylist.id, providerPlaylist?.id, providedSongs) {
+    val favoritesRevision = if (initialPlaylist.isMeloXLocal) MeloXUnifiedFavorites.revision else null
+    LaunchedEffect(initialPlaylist.id, providerPlaylist?.id, providedSongs, favoritesRevision) {
+        if (initialPlaylist.isMeloXLocal) {
+            refreshPlaylist()
+            return@LaunchedEffect
+        }
         // Supplied lists (daily recommendations, charts, radar) are already loaded.
         // Their synthetic IDs have no disk cache and must never pass through the
         // process-wide network refresh gate: it suppresses the second open/restore.
@@ -4020,18 +4070,35 @@ private fun MeloXPlaylistDetailScreen(
                             endAction = run {
                                 val sync = providerSync
                                 val playlist = displayed.providerPlaylist
+                                val member = song.playlistMemberId
+                                val memberOnly = providerMemberOnly?.takeIf { playlist?.isEditable == true && member != null }
                                 val canRemove = song.providerTrack != null &&
-                                    (sync !is PlaylistRemoveMemberCapability || sync.allowsUniqueTrackRemovalWithoutMembers || song.playlistMemberId != null)
-                                if (sync != null && playlist != null && canRemove) {
+                                    (sync !is PlaylistRemoveMemberCapability || sync.allowsUniqueTrackRemovalWithoutMembers || member != null)
+                                if (initialPlaylist.isMeloXLocal && song.providerTrack != null) {
+                                    MeloXSwipeAction(context.getString(R.string.library_remove_song), MeloXSymbol.Trash, Color(0xFFFF3B30)) {
+                                        MeloXUnifiedFavorites.remove(appContext, requireNotNull(song.providerTrack))
+                                    }
+                                } else if (playlist != null && canRemove && (sync != null || memberOnly != null)) {
                                     MeloXSwipeAction(context.getString(R.string.library_remove_song), MeloXSymbol.Trash, Color(0xFFFF3B30)) {
                                         if (!providerSyncBusy) {
                                             providerSyncBusy = true
                                             scope.launch {
-                                                runCatching {
-                                                    withContext(Dispatchers.IO) { removeProviderPlaylistSong(sync, playlist, song) }
-                                                }.onSuccess { refreshPlaylist() }
-                                                    .onFailure { errorMessage = it.message ?: context.getString(R.string.library_remove_failed) }
-                                                providerSyncBusy = false
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        if (memberOnly != null) memberOnly.removePlaylistMember(playlist, requireNotNull(member))
+                                                        else removeProviderPlaylistSong(requireNotNull(sync), playlist, song)
+                                                    }
+                                                    refreshPlaylist()
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                                catch (failure: Exception) {
+                                                    if (memberOnly != null) {
+                                                        detail = detail?.let { previous ->
+                                                            previous.copy(summary = previous.summary.copy(providerPlaylist = playlist.copy(isEditable = false)),
+                                                                songs = previous.songs.map { it.copy(playlistMemberId = null) })
+                                                        }
+                                                        errorMessage = com.lladlam.melox.core.plugin.PluginErrors.describe(failure)
+                                                    } else errorMessage = failure.message ?: context.getString(R.string.library_remove_failed)
+                                                } finally { providerSyncBusy = false }
                                             }
                                         }
                                     }
@@ -4371,20 +4438,12 @@ private fun MeloXPlaylistDetailScreen(
  * logged in, so the local-only playlist never disappears with an account.
  */
 private fun NeteaseLibrarySnapshot.withUnifiedFavorites(context: Context): NeteaseLibrarySnapshot {
-    val summary = MeloXUnifiedFavorites.playlistSummary(context)
-        ?: return copy(playlists = playlists.filterNot { it.isMeloXLocal })
-    val local = NeteasePlaylistSummary(
-        id = MeloXUnifiedFavorites.LegacyPlaylistId,
-        name = summary.title,
-        coverUrl = summary.artworkUrl,
-        trackCount = summary.trackCount ?: 0,
-        creatorName = summary.creatorName.orEmpty(),
-        description = summary.description,
-        providerPlaylist = summary,
-        isMeloXLocal = true,
-    )
-    return copy(playlists = listOf(local) + playlists.filterNot { it.isMeloXLocal })
+    val local = meloxUnifiedFavoritesEntry(context)
+    return copy(playlists = listOfNotNull(local) + playlists.filterNot { it.isMeloXLocal })
 }
+
+internal fun meloxUnifiedFavoritesEntry(context: Context): NeteasePlaylistSummary? =
+    MeloXUnifiedFavorites.playlistSummary(context)?.let(MeloXLegacyUiBridge::unifiedFavorites)
 
 private fun NeteaseLibrarySnapshot.withSongLiked(song: SearchSong, liked: Boolean): NeteaseLibrarySnapshot =
     copy(

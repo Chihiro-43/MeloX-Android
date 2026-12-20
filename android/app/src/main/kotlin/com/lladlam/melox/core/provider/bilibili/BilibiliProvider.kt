@@ -11,6 +11,8 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 private const val MAX_JSON_DEPTH = 48
@@ -78,13 +80,26 @@ class BilibiliProvider(
         )
     }
 
-    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
-        val pin = readPin()
+    private val privateCatalog = PinnedCatalogWindow<ReadPin, LegacyBilibiliSearch.LibrarySelection>()
+
+    private fun librarySelection(detail: Boolean): LegacyBilibiliSearch.LibrarySelection? {
+        val app = context ?: return null
+        if (!sessionProvider().isLoggedIn) return null
+        return LegacyBilibiliSearch.librarySelection(app, detail)
+    }
+
+    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> = withContext(Dispatchers.IO) {
+        val index = page.coerceAtLeast(1)
+        val size = pageSize.coerceIn(1, 200)
+        privateCatalog.load(null, index, size, ::readPin, { librarySelection(false) },
+            native = { pin -> nativeFolders(index, size, pin) }) { pin, selection ->
+            LegacyBilibiliSearch.folders(requireNotNull(context), pin.session.userId, index, size, selection) { isCurrent(pin) }
+        }
+    }
+
+    private fun nativeFolders(page: Int, pageSize: Int, pin: ReadPin): MusicPage<MusicPlaylistSummary> {
         val session = pin.session
         if (!session.isLoggedIn) return MusicPage(emptyList(), page, pageSize, 0)
-        if (context != null) {
-            LegacyBilibiliSearch.folders(context, session.userId, page, pageSize) { isCurrent(pin) }?.let { return it }
-        }
         requireCurrent(pin)
         val created = cachedGet(
             "folders", "/x/v3/fav/folder/created/list-all",
@@ -136,7 +151,7 @@ class BilibiliProvider(
                 isEditable = false,
             )
         }.distinctBy { it.id }
-        val start = ((page.coerceAtLeast(1) - 1) * pageSize).coerceAtMost(all.size)
+        val start = ((page - 1L) * pageSize).coerceAtMost(all.size.toLong()).toInt()
         val selected = all.drop(start).take(pageSize).map { playlist ->
             runCatching { playlistSummaryWithCover(playlist, pin) }.getOrDefault(playlist)
         }
@@ -144,12 +159,18 @@ class BilibiliProvider(
         return MusicPage(selected, page, pageSize, all.size.toLong())
     }
 
-    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
+    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail = withContext(Dispatchers.IO) {
         require(playlist.id.source == source)
-        val pin = readPin()
-        if (context != null && pin.session.isLoggedIn) {
-            LegacyBilibiliSearch.folderDetail(context, pin.session.userId, playlist, page, pageSize) { isCurrent(pin) }?.let { return it }
+        val index = page.coerceAtLeast(1)
+        val size = pageSize.coerceIn(1, 20)
+        privateCatalog.load(playlist.id.value, index, size, ::readPin,
+            { if (LegacyBilibiliSearch.library.accepts(playlist.id.value) && size % 5 == 0) librarySelection(true) else null },
+            native = { pin -> nativeFolderDetail(playlist, index, size, pin) }) { pin, selection ->
+            LegacyBilibiliSearch.folderDetail(requireNotNull(context), pin.session.userId, playlist, index, size, selection) { isCurrent(pin) }
         }
+    }
+
+    private fun nativeFolderDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int, pin: ReadPin): MusicPlaylistDetail {
         requireCurrent(pin)
         if (playlist.id.value.startsWith("season:")) return seasonDetail(playlist, page, pageSize, pin)
         val params = mapOf(
@@ -174,7 +195,8 @@ class BilibiliProvider(
             trackCount = info?.optInt("media_count")?.takeIf { it >= 0 } ?: playlist.trackCount,
         )
         requireCurrent(pin)
-        return MusicPlaylistDetail(summary, tracks, info?.optLong("media_count"), data.optBoolean("has_more", medias.length() >= pageSize.coerceIn(1, 20)))
+        return MusicPlaylistDetail(summary, tracks, total = null,
+            hasMore = data.optBoolean("has_more", medias.length() >= pageSize.coerceIn(1, 20)), preservesRepeatedTracks = true)
     }
 
     private fun seasonDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int, pin: ReadPin): MusicPlaylistDetail {
@@ -196,8 +218,9 @@ class BilibiliProvider(
         )
         val tracks = favoriteTracks(archives, pin)
         requireCurrent(pin)
-        return MusicPlaylistDetail(summary, tracks, total,
-            if (total != null) page.toLong() * size < total else archives.length() >= size)
+        return MusicPlaylistDetail(summary, tracks, total = null,
+            hasMore = if (total != null) page.toLong() * size < total else archives.length() >= size,
+            preservesRepeatedTracks = true)
     }
 
     private fun favoriteTracks(medias: JSONArray, pin: ReadPin): List<MusicTrack> = medias.objects().flatMap { media ->

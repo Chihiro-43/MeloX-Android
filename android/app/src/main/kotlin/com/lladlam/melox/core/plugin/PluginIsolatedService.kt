@@ -100,7 +100,12 @@ class PluginIsolatedService : Service() {
             val accountJson = if (account == "null") "null" else JSONObject(account).toString()
             PluginJson.check(args)
             val argumentsJson = org.json.JSONArray(args).toString()
-            js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson, $accountJson)", "melox-call.js")
+            val localBackgroundScan = data.getBoolean("localBackgroundScan")
+            val qishuiLyrics = data.getBoolean("qishuiLyrics")
+            val qishuiSearch = data.getBoolean("qishuiSearch")
+            val kugouPlaylist = data.getBoolean("kugouPlaylist")
+            val qqOwnedMembers = data.getBoolean("qqOwnedMembers")
+            js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson, $accountJson, $localBackgroundScan, $qishuiLyrics, $qishuiSearch, $kugouPlaylist, $qqOwnedMembers)", "melox-call.js")
             while (result == null) {
                 responses.poll()?.let { (id, json) ->
                     require(json.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
@@ -150,6 +155,11 @@ class PluginIsolatedService : Service() {
             (() => {
               let next = 0;
               let account = null;
+              let localBackgroundScan = false;
+              let qishuiLyrics = false;
+              let qishuiSearch = false;
+              let kugouPlaylist = false;
+              let qqOwnedMembers = false;
               const pending = new Map();
               const callHost = value => new Promise((resolve, reject) => {
                 const id = ++next; pending.set(id, {resolve, reject}); __http(id, JSON.stringify(value));
@@ -158,7 +168,13 @@ class PluginIsolatedService : Service() {
                 apiVersion: 1, platform: 'android',
                 get account() { return account; },
                 http: Object.freeze({request: request => callHost({operation:'http', request})}),
-                nativeCatalog: Object.freeze({library: () => callHost({operation:'nativeCatalog.library'})}),
+                nativeCatalog: Object.freeze({library: () => callHost({operation:'nativeCatalog.library'}),
+                  get qqOwnedMembers() { return qqOwnedMembers ? () => callHost({operation:'nativeCatalog.qqOwnedMembers'}) : undefined; },
+                  qqOwnedPlaylist: plan => callHost(plan === undefined ? {operation:'nativeCatalog.qqOwnedPlaylist'} : {operation:'nativeCatalog.qqOwnedPlaylist', plan}),
+                  favorite: plan => callHost({operation:'nativeCatalog.favorite', plan}),
+                  get qishuiLyrics() { return qishuiLyrics ? () => callHost({operation:'nativeCatalog.qishuiLyrics'}) : undefined; },
+                  get qishuiSearch() { return qishuiSearch ? () => callHost({operation:'nativeCatalog.qishuiSearch'}) : undefined; },
+                  get kugouPlaylist() { return kugouPlaylist ? () => callHost({operation:'nativeCatalog.kugouPlaylist'}) : undefined; }}),
                 localMedia: Object.freeze({
                   search: (query, page, pageSize) => callHost({operation:'localMedia.search', query, page, pageSize}),
                   lyrics: id => callHost({operation:'localMedia.lyrics', id}),
@@ -168,6 +184,8 @@ class PluginIsolatedService : Service() {
                   albums: () => callHost({operation:'localMedia.albums'}),
                   artists: () => callHost({operation:'localMedia.artists'}),
                   scan: () => callHost({operation:'localMedia.scan'}),
+                  get scanStart() { return localBackgroundScan ? () => callHost({operation:'localMedia.scanStart'}) : undefined; },
+                  get scanStatus() { return localBackgroundScan ? () => callHost({operation:'localMedia.scanStatus'}) : undefined; },
                   recognize: id => callHost({operation:'localMedia.recognize', id})
                 }),
                 auth: Object.freeze({
@@ -198,7 +216,12 @@ class PluginIsolatedService : Service() {
                 const task = pending.get(id); if (!task) return;
                 pending.delete(id); value.ok ? task.resolve(value.value) : task.reject({code:value.error});
               };
-              globalThis.__invoke = (method, args, selectedAccount) => {
+              globalThis.__invoke = (method, args, selectedAccount, approvedLocalScan, approvedQishuiLyrics, approvedQishuiSearch, approvedKugouPlaylist, approvedQQOwnedMembers) => {
+                qqOwnedMembers = approvedQQOwnedMembers === true;
+                kugouPlaylist = approvedKugouPlaylist === true;
+                qishuiSearch = approvedQishuiSearch === true;
+                qishuiLyrics = approvedQishuiLyrics === true;
+                localBackgroundScan = approvedLocalScan === true;
                 account = selectedAccount ? Object.freeze(selectedAccount) : null;
                 Promise.resolve().then(() => {
                   const plugin = globalThis.meloxPlugin;

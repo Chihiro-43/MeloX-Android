@@ -28,7 +28,32 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
     }
 
     fun replaceTracks(value: List<LocalTrackRecord>) = transaction {
-        val previous = tracks().associateBy(LocalTrackRecord::fileKey)
+        mergeTracks(tracks().associateBy(LocalTrackRecord::fileKey), value).also(::writeTracks)
+    }
+
+    internal fun scanSnapshot() = transaction { LocalScanSnapshot(scanRoots(), preferences.getLong("roots_revision", 0L)) }
+
+    internal fun applyScan(snapshot: LocalScanSnapshot, batches: List<LocalScanBatch>, current: () -> Boolean): LocalScanReport = transaction {
+        check(current() && scanSnapshot() == snapshot) { "本地扫描的目录或授权已变化，请重新扫描" }
+        val roots = snapshot.roots.map { it.uri }.toSet()
+        require(batches.map { it.root }.let { it.toSet() == roots + null && it.size == roots.size + 1 })
+        require(batches.all { batch -> batch.records.all { it.sourceRootUri == batch.root } })
+        val before = tracks().associateBy(LocalTrackRecord::fileKey)
+        val complete = batches.filter { it.complete }.map { it.root }.toSet()
+        val found = batches.flatMap { it.records }.distinctBy(LocalTrackRecord::fileKey)
+        val observed = found.map { it.fileKey }.toSet()
+        val retained = before.values.filter { row -> row.fileKey !in observed && row.sourceRootUri !in complete &&
+            (row.sourceRootUri == null || row.sourceRootUri in roots) }
+        val merged = mergeTracks(before, found + retained)
+        check(current()) { "本地扫描已取消" }
+        writeTracks(merged)
+        val after = merged.associateBy(LocalTrackRecord::fileKey)
+        LocalScanReport(merged, (after.keys - before.keys).size,
+            after.count { (key, record) -> before[key]?.let { it != record } == true },
+            (before.keys - after.keys).size, batches.count { !it.complete })
+    }
+
+    private fun mergeTracks(previous: Map<String, LocalTrackRecord>, value: List<LocalTrackRecord>): List<LocalTrackRecord> {
         val merged = value.map { scanned ->
             val old = previous[scanned.fileKey] ?: return@map scanned
             val unchanged = old.contentUri == scanned.contentUri &&
@@ -46,8 +71,7 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
             ) else scanned
             retained.copy(isFavorite = old.isFavorite)
         }
-        writeTracks(merged)
-        merged
+        return merged
     }
 
     private fun writeTracks(value: List<LocalTrackRecord>) {
@@ -146,7 +170,8 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
         val roots = scanRoots().filterNot { it.uri == root.uri } + root
         val array = JSONArray()
         roots.forEach { array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags)) }
-        preferences.edit().putString("roots", array.toString()).apply()
+        preferences.edit().putString("roots", array.toString())
+            .putLong("roots_revision", preferences.getLong("roots_revision", 0L) + 1L).apply()
     }
 
     fun removeScanRoot(uri: String) = transaction {
@@ -154,7 +179,8 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
         scanRoots().filterNot { it.uri == uri }.forEach {
             array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags))
         }
-        preferences.edit().putString("roots", array.toString()).apply()
+        preferences.edit().putString("roots", array.toString())
+            .putLong("roots_revision", preferences.getLong("roots_revision", 0L) + 1L).apply()
     }
 
     private fun readArray(key: String): List<Any> {

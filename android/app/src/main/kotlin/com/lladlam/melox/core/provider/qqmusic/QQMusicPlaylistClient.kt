@@ -24,6 +24,7 @@ class QQMusicPlaylistClient(
         playlist: MusicPlaylistSummary,
         page: Int = 1,
         pageSize: Int = 100,
+        session: QQMusicSession = sessionProvider(),
     ): MusicPlaylistDetail {
         require(playlist.id.source == MusicSource.QQMusic)
         val playlistId = playlist.id.value.toLongOrNull()
@@ -33,29 +34,29 @@ class QQMusicPlaylistClient(
         val data = postMusicu(
             module = "music.srfDissInfo.DissInfo",
             method = "CgiGetDiss",
+            session = session,
             param = JSONObject()
                 .put("disstid", playlistId)
                 .put("dirid", 0)
                 .put("tag", true)
-                .put("song_begin", (safePage - 1) * safeSize)
+                .put("song_begin", (safePage - 1L) * safeSize)
                 .put("song_num", safeSize)
                 .put("userinfo", true)
                 .put("orderlist", true)
                 .put("onlysonglist", false),
         )
         val info = data.optJSONObject("dirinfo")
-        val summary = info?.let(::parseSummary) ?: playlist
+        val summary = (info?.let(::parseSummary) ?: playlist).also { require(it.id == playlist.id) { "QQ 音乐歌单已变化，请刷新" } }
         val songs = data.optJSONArray("songlist") ?: JSONArray()
         val tracks = buildList {
             for (index in 0 until songs.length()) {
                 songs.optJSONObject(index)?.let(::parseTrack)?.let(::add)
             }
         }
-        return MusicPlaylistDetail(
-            summary = summary,
-            tracks = tracks,
-            total = data.optLong("total_song_num", tracks.size.toLong()),
-        )
+        val total = data.optLong("total_song_num", -1L).takeIf { it >= 0 }
+        return MusicPlaylistDetail(summary, tracks, total,
+            hasMore = total?.let { (safePage - 1L) * safeSize + songs.length() < it } ?: (songs.length() == safeSize),
+            preservesRepeatedTracks = true)
     }
 
     private fun parseSummary(item: JSONObject): MusicPlaylistSummary? {
@@ -120,8 +121,8 @@ class QQMusicPlaylistClient(
         )
     }
 
-    private fun postMusicu(module: String, method: String, param: JSONObject): JSONObject {
-        val session = sessionProvider()
+    private fun postMusicu(module: String, method: String, param: JSONObject, session: QQMusicSession): JSONObject {
+        check(sessionProvider() == session) { "QQ 音乐账号已切换，请刷新" }
         val gtk = hash33(session.musicKey)
         val payload = JSONObject()
             .put(
@@ -161,6 +162,7 @@ class QQMusicPlaylistClient(
             val req = root.optJSONObject("req_0") ?: throw IOException("QQ音乐歌单响应缺少 req_0")
             val code = req.optInt("code", 0)
             if (code != 0) throw IOException(req.optString("message").ifBlank { "QQ音乐歌单错误码 $code" })
+            check(sessionProvider().let { it.uin == session.uin && it.isLoggedIn == session.isLoggedIn }) { "QQ 音乐账号已切换，请刷新" }
             return req.optJSONObject("data") ?: JSONObject()
         }
     }

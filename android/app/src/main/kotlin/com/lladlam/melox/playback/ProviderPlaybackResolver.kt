@@ -19,10 +19,7 @@ import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.music.provider.MusicCapability
-import com.lladlam.melox.core.provider.bilibili.BilibiliDirectedTrafficPolicy
-import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
 import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
-import com.lladlam.melox.core.provider.bilibili.BilibiliSessionStore
 import com.lladlam.melox.core.provider.jellyfin.JellyfinSessionStore
 import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.provider.qishui.QishuiApiClient
@@ -164,7 +161,11 @@ class ProviderPlaybackResolver(
         if (purpose.publishesQuality) publish(audio)
         return dataSpec.buildUpon().setUri(audio.url).setHttpRequestHeaders(audio.requestHeaders)
             .setCustomData(PluginMediaRequest(selected.provider, providers, generation, remainsApproved = selected.current,
-                reResolve = if (audio.nativeMediaCurrent == null) ({ resolveDataSpec(dataSpec, purpose) }) else null))
+                reResolve = when {
+                    audio.nativeMediaCurrent == null -> ({ resolveDataSpec(dataSpec, purpose) })
+                    (route.legacy == MusicSource.Bilibili || route.legacy == MusicSource.Netease) -> ({ NativeMediaRequest(selected.current).checked { resolveDataSpec(dataSpec, purpose) } })
+                    else -> null
+                }))
             .setKey("plugin:${route.source.value}:$generation:${requested.name}:${audio.url}").build()
     }
 
@@ -308,12 +309,24 @@ class ProviderPlaybackResolver(
         val playable = resolution as? PlaybackResolution.Playable
         val nativeCurrent = playable?.nativeMediaCurrent ?: (resolution as? PlaybackResolution.Preview)?.nativeMediaCurrent
         if (nativeCurrent?.invoke() == false) throw IOException("Plugin media authorization changed")
+        val spotifyUri = if (playable?.nativeSpotifyFile != null) {
+            val file = com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.authorizedFile(source, requireNotNull(playable))
+                ?: throw IOException("Spotify media file no longer authorized")
+            Uri.fromFile(file)
+        } else null
         if (purpose.publishesQuality) ProviderPlaybackQualityRuntime.recordActual(legacyDownload ?: track.id, requested,
             playable?.actualQuality, playable?.bitrate, playable?.format)
         return dataSpec.buildUpon().setUri(url).setHttpRequestHeaders(headers)
             .setCustomData(PluginMediaRequest(provider, providers, generation, (resolution as? PlaybackResolution.Playable)?.credentialReference == "active",
-                reResolve = if (nativeCurrent == null) ({ resolveDynamicRequest(dataSpec, source, purpose, provider, legacyDownload) }) else null,
+                reResolve = when {
+                    nativeCurrent == null -> ({ resolveDynamicRequest(dataSpec, source, purpose, provider, legacyDownload) })
+                    source.value in setOf("plugin:org.melox.bilibili", "plugin:org.melox.netease") -> ({
+                        NativeMediaRequest(requireNotNull(nativeCurrent)).checked { resolveDynamicRequest(dataSpec, source, purpose, provider, legacyDownload) }
+                    })
+                    else -> null
+                },
                 localTrackId = value.takeIf { url.startsWith("content://") },
+                nativeSpotifyUri = spotifyUri,
                 remainsApproved = { nativeCurrent?.invoke() != false &&
                     (legacyDownload == null || ProviderPlaybackRuntime.legacyPlugin(legacyDownload.sourceId) == source) }))
             .setKey("plugin:${source.value}:$generation:$url").build()
@@ -425,7 +438,7 @@ class ProviderPlaybackResolver(
             //   LX 脚本试一把，拿到直链就直接用（替换官方音源）；失败才回落官方。
             // ⚠ `membershipFallbackOnly` 置真时跳过前置层（保持"只有会员歌才用第三方"）；
             //   但兜底层（subscription/版权）不受它限制 —— 见下方 thirdPartyFallbackOrThrow。
-            val allowExternalResolver = source != MusicSource.Jellyfin
+            val allowExternalResolver = source != MusicSource.Jellyfin && source != MusicSource.Local
             val lx = if (allowExternalResolver && thirdPartySourcesEnabled() && !thirdPartyOnlyForMembership()) {
                 runCatching { lxUserPlayback?.resolve(track, quality) }
                     .onFailure { error ->
@@ -581,6 +594,9 @@ class ProviderPlaybackResolver(
                     message = if (thirdPartyAttempted) "$message${THIRD_PARTY_FAILED_SUFFIX}" else message,
                     channels = channels,
                 )
+            }
+            if (source == MusicSource.Local && resolution is PlaybackResolution.Unavailable) {
+                throw IOException(resolution.reason ?: "本地歌曲不可读")
             }
             when (resolution) {
                 is PlaybackResolution.Playable -> {

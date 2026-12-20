@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.settings
 
+import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
@@ -61,8 +62,6 @@ internal fun PluginSettings() {
     val plugins by manager.plugins.collectAsState()
     val damaged by manager.damagedPackages.collectAsState()
     val recoveryError by manager.recoveryError.collectAsState()
-    val selectionRevision by MusicProviderSelectionStore.changes.collectAsState()
-    val selectedSource = remember(selectionRevision) { MusicProviderSelectionStore.selectedSourceId(context) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -435,12 +434,8 @@ internal fun PluginSettings() {
         PluginDetailDialog(
             plugin = selectedPlugin,
             manager = manager,
-            selectedSource = selectedSource,
             busy = busy,
             onDismiss = { selectedPluginId = null },
-            onSetMainSource = {
-                MusicProviderSelectionStore.setSelectedSourceId(context, selectedPlugin.manifest.sourceId)
-            },
             onToggleEnabled = {
                 perform {
                     if (selectedPlugin.status == PluginManager.Status.Enabled) {
@@ -472,10 +467,8 @@ internal fun PluginSettings() {
 private fun PluginDetailDialog(
     plugin: PluginManager.State,
     manager: PluginManager,
-    selectedSource: SourceId,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onSetMainSource: () -> Unit,
     onToggleEnabled: () -> Unit,
     onDiagnostics: () -> Unit,
     onUninstall: () -> Unit,
@@ -523,16 +516,6 @@ private fun PluginDetailDialog(
                 },
                 showTopSeparator = true,
             )
-            MeloXIosListRow(
-                title = "主音乐源",
-                detail = when {
-                    !manifest.isMusicSource -> "不可设为主音源"
-                    selectedSource == manifest.sourceId -> "当前"
-                    else -> "设为"
-                },
-                onClick = if (manifest.isMusicSource && !busy) onSetMainSource else null,
-                showTopSeparator = true,
-            )
             if (PluginCapability.Search in manifest.capabilities) {
                 MeloXIosListRow(
                     title = "跨来源搜索",
@@ -566,6 +549,8 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.community to "用插件读取网易云评论、楼中楼和歌曲百科",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.library to "用关联账号插件读取网易云歌单、收藏与最近播放",
                 com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeMutation.route to "用 YouTube Music 插件处理喜欢、订阅和歌单编辑",
+                com.lladlam.melox.core.plugin.ReviewedQQPlaylistWrite.binding to "用同账号 QQ 插件向确认归属的歌单追加歌曲（不改动收藏目录）",
+                com.lladlam.melox.core.plugin.ReviewedQQPlaylistWrite.removal to "允许同账号 QQ 插件移除已确认唯一的普通歌单曲目",
                 com.lladlam.melox.core.provider.qqmusic.LegacyQQFavorite.binding to "用关联插件处理 QQ 音乐喜欢与取消喜欢",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.edits to "用关联插件处理网易云收藏、歌单编辑与订阅（离线生成操作）",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.messages to "用关联插件生成网易云私信读取请求（正文不交给插件）",
@@ -573,6 +558,7 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseRecognition.route to "用插件排序网易云识曲候选（不传录音或指纹）",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.charts to "用插件读取网易云排行榜目录",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.radio to "用关联账号插件读取每日推荐、私人 FM 和心动模式",
+                com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.binding to "允许受审核的 Spotify 插件使用当前关联账号播放和下载（使用宿主授权引擎）",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.library to "用同一 Spotify 账号的插件读取个人歌单、已保存专辑和关注歌手",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.members to "用同一 Spotify 账号的插件按快照排序、取消关注歌单",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.edits to "用同一 Spotify 账号的插件创建、改名和追加可编辑歌单",
@@ -584,11 +570,12 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiPlaylist.binding to "用插件读取汽水音乐游客歌单",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiHome.binding to "用插件读取汽水音乐游客推荐",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch.binding to "用插件搜索汽水音乐游客内容",
-                ReviewedMigrationPackages.qq to "用插件读取 QQ 音乐游客歌曲、详情与排行",
+                ReviewedMigrationPackages.qq to "用插件读取 QQ 音乐游客歌曲、首页推荐、详情与排行",
+                com.lladlam.melox.core.plugin.ReviewedQishuiSearch.binding to "允许受审核汽水插件搜索匿名车机歌曲（保留旧歌曲 ID）",
                 com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.catalog to "用插件离线转换汽水车机搜索和歌单数据（不传凭据）",
-                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.lyrics to "用插件转换汽水车机逐字歌词",
-                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.favorites to "用插件生成汽水车机收藏操作，由宿主核验并签名",
-                com.lladlam.melox.core.plugin.ReviewedQishuiLibrary.binding to "允许插件读取当前汽水车机账号的资料和歌单（不传票据）",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.lyrics to "允许受审核插件读取匿名车机歌词并转换逐字格式",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.favorites to "用受审核插件读取或更改当前汽水车机账号的收藏（不传票据）",
+                com.lladlam.melox.core.plugin.ReviewedQishuiLibrary.binding to "允许插件读取当前汽水车机账号资料与歌单（包含旧歌单入口；不传票据）",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiLibrary.binding to "用同账号插件读取汽水 PC 资料与歌单（不替代车机）",
                 ReviewedMigrationPackages.standard to "用插件读取旧酷狗游客目录和榜单",
                 com.lladlam.melox.core.provider.kugou.LegacyLiteReward.route to "用已关联的概念版账号查询会员权益、处理签到与奖励",
@@ -617,7 +604,8 @@ private fun PluginDetailDialog(
                 it to "用插件下载旧${it.legacy.displayName}歌曲（保留原下载记录）"
             }
             val privateLibraries = com.lladlam.melox.core.music.provider.LinkedPluginLibrary.routes.map {
-                it to "用已关联的${it.legacy.displayName}账号读取个人歌单"
+                val scope = if (it.legacy in setOf(MusicSource.QQMusic, MusicSource.Kuwo)) "账号资料、个人歌单与歌曲" else "个人歌单"
+                it to "用已关联的${it.legacy.displayName}账号读取$scope"
             }
             val writers = com.lladlam.melox.core.provider.kugou.LegacyKugouWriter.routes.map {
                 it to "用已关联的${it.legacy.displayName}账号读取可写歌单并追加歌曲"
@@ -737,7 +725,7 @@ private fun PluginDetailSection(
 
 
 @Composable
-private fun PluginLanSettings(manifest: PluginManifest, manager: PluginManager, busy: Boolean) {
+internal fun PluginLanSettings(manifest: PluginManifest, manager: PluginManager, busy: Boolean) {
     val context = LocalContext.current
     val lan = remember(context, manifest) { PluginLan(context, manifest) }
     var saved by remember(lan) { mutableStateOf(lan.origin()?.toString().orEmpty()) }

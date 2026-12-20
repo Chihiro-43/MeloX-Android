@@ -196,6 +196,12 @@ data class MusicPlaylistSummary(
     val creatorId: String? = null,
     val collectionType: Int? = null,
     val isSubscribed: Boolean? = null,
+    /** Host-only account scope for rows returned by a reviewed private library. Not part of a plugin resource ID. */
+    val privateLibraryScope: String? = null,
+    /** A verified global collection reference; it is not a device-local writable list ID. */
+    val privateCollectionId: String? = null,
+    /** A host-issued grant to use this exact row in the current writable-playlist picker. */
+    val playlistWriteScope: String? = null,
 )
 
 data class MusicPlaylistDetail(
@@ -279,6 +285,8 @@ sealed interface PlaybackResolution {
         val credentialReference: String? = null,
         /** Host-only authorization bound to this result, never serialized to a plugin. */
         internal val nativeMediaCurrent: (() -> Boolean)? = null,
+        /** Exact host-created file for a reviewed Spotify resolution; scripts cannot supply it. */
+        internal val nativeSpotifyFile: java.io.File? = null,
     ) : PlaybackResolution
 
     data class Preview(

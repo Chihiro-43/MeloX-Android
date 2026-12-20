@@ -7,6 +7,10 @@ import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
 internal object ReviewedMigrationPackages {
     private val archives = mapOf<MusicSource, Set<String>>()
     fun approved(source: MusicSource): Set<String> = archives[source].orEmpty()
+
+    // A general QQ archive review does not prove that DelSonglist honors dirId outside
+    // the favorites directory. Only include an exact archive after that behavior is verified.
+    val qqOrdinaryPlaylistRemoval: Set<String> = emptySet()
     private fun catalog(source: MusicSource, suffix: String) = Binding(source, "org.melox.$suffix",
         Regex("[A-Za-z0-9_-]{1,128}"), approved(source), "legacy_guest_catalog")
     val standard = catalog(MusicSource.Kugou, "kugou")

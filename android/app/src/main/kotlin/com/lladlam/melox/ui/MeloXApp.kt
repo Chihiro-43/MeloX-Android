@@ -172,6 +172,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.shapes.Capsule
 import com.lladlam.melox.ui.library.LibraryScreen
+import com.lladlam.melox.ui.library.MeloXOfflineDownloadsScreen
 import com.lladlam.melox.core.provider.kugou.KugouLiteDailyCheckIn
 import com.lladlam.melox.ui.legal.MELOX_LEGAL_VERSION
 import com.lladlam.melox.core.remoteconfig.MeloXRemoteConfigConsent
@@ -1218,9 +1219,9 @@ fun MeloXApp(
                 AppTab.Home -> MeloXSettingsRuntime.homeTabEnabled
                 AppTab.Explore -> MeloXSettingsRuntime.exploreTabEnabled
                 AppTab.Library -> MeloXSettingsRuntime.libraryTabEnabled
-                AppTab.Podcasts -> MeloXSettingsRuntime.podcastsEnabled && MeloXSettingsRuntime.podcastsTabPlacement
+                AppTab.Podcasts -> selectedSourceId.builtIn != null && MeloXSettingsRuntime.podcastsEnabled && MeloXSettingsRuntime.podcastsTabPlacement
                 AppTab.Downloads -> MeloXSettingsRuntime.downloadsEnabled && MeloXSettingsRuntime.downloadsTabPlacement
-                AppTab.Cloud -> MeloXSettingsRuntime.cloudMusicEnabled && MeloXSettingsRuntime.cloudTabPlacement
+                AppTab.Cloud -> selectedSourceId.builtIn != null && MeloXSettingsRuntime.cloudMusicEnabled && MeloXSettingsRuntime.cloudTabPlacement
                 AppTab.Settings -> true
                 AppTab.Search -> false
             }
@@ -1916,14 +1917,22 @@ fun MeloXApp(
                         label = "melox-page-transition",
                     ) { tab ->
                     rootPageState.SaveableStateProvider(tab.name) { when (tab) {
-                         AppTab.Search -> if (selectedSourceId.builtIn == null) SearchScreen(
-                             pluginSourceId = selectedSourceId.value,
-                             // 只认「当前选中的搜索页」的上报：tab 转场期间新旧页会并存，
-                             // 否则旧页卸载补报的 false 会把新页的输入态抹掉。
-                             onSearchFieldActiveChange = { active ->
-                                 if (selectedTab == AppTab.Search) searchFieldActive = active
-                             },
-                         )
+                         AppTab.Search -> if (selectedSourceId.builtIn == null) androidx.compose.runtime.key(selectedSourceId) {
+                             SearchScreen(
+                                 source = selectedSource,
+                                 pluginSourceId = selectedSourceId.value,
+                                 backClearSignal = searchTabBackClear,
+                                 onSearchBackState = { searchTabAction = it },
+                                 onSearchExit = {
+                                     detailPaneState.clearPages()
+                                     tabBarMinimized = false
+                                     selectedTab = backTab
+                                 },
+                                 onSearchFieldActiveChange = { active ->
+                                     if (selectedTab == AppTab.Search) searchFieldActive = active
+                                 },
+                             )
+                         }
                          else if (selectedSource == MusicSource.Netease) SearchScreen(
                              backClearSignal = searchTabBackClear,
                              onSearchBackState = { searchTabAction = it },
@@ -1937,7 +1946,7 @@ fun MeloXApp(
                                  if (selectedTab == AppTab.Search) searchFieldActive = active
                              },
                          ) else ProviderSearchScreen(selectedSource)
-                         AppTab.Home -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, "home") else MeloXHomeScreen(
+                         AppTab.Home -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, com.lladlam.melox.core.music.provider.PluginCatalogSurface.Home) else MeloXHomeScreen(
                             source = selectedSource,
                             onOpenTool = { route ->
                                 when (route) {
@@ -1953,8 +1962,8 @@ fun MeloXApp(
                             },
                             onOpenSettings = { selectedTab = AppTab.Settings },
                         )
-                         AppTab.Explore -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, "rankings") else if (selectedSource == MusicSource.Netease) MeloXExploreScreen() else ProviderExploreScreen(selectedSource)
-                         AppTab.Library -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, "library") else if (selectedSource == MusicSource.Netease) {
+                         AppTab.Explore -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, com.lladlam.melox.core.music.provider.PluginCatalogSurface.Explore) else if (selectedSource == MusicSource.Netease) MeloXExploreScreen() else ProviderExploreScreen(selectedSource)
+                         AppTab.Library -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, com.lladlam.melox.core.music.provider.PluginCatalogSurface.Library) else if (selectedSource == MusicSource.Netease) {
                             LibraryScreen(
                                 session = neteaseSession,
                                 playlistBackEnabled = !fullPlayerVisible && !libraryModalVisible,
@@ -1967,11 +1976,7 @@ fun MeloXApp(
                             ProviderLibraryScreen(selectedSource)
                         }
                         AppTab.Podcasts -> MeloXPodcastScreen(applyStatusBarPadding = true)
-                        AppTab.Downloads -> LibraryScreen(
-                            session = neteaseSession,
-                            onLogin = { launchNeteaseLogin(AppTab.Downloads) },
-                            forcedPageName = "Downloads",
-                        )
+                        AppTab.Downloads -> MeloXOfflineDownloadsScreen()
                         AppTab.Cloud -> MeloXCloudMusicScreen()
                          AppTab.Settings -> ProviderSettingsHub(
                              currentSource = selectedSource,

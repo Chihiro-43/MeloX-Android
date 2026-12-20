@@ -28,6 +28,14 @@ data class LocalTrackRecord(
             sizeBytes == other.sizeBytes && lastModifiedMs == other.lastModifiedMs
 }
 
+internal data class LocalScanSnapshot(val roots: List<LocalScanRoot>, val revision: Long)
+
+/** A missing row is conclusive only for a source that was completely enumerated. */
+internal data class LocalScanBatch(val root: String?, val records: List<LocalTrackRecord>, val complete: Boolean)
+
+internal data class LocalScanReport(val records: List<LocalTrackRecord>, val added: Int, val updated: Int,
+    val removed: Int, val incompleteSources: Int)
+
 data class LocalScanRoot(
     val uri: String,
     val persistedFlags: Int,

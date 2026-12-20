@@ -37,10 +37,10 @@ internal class LegacyLocalCatalog(
             plugin.action(::current).also { check(current()) { "本地音乐插件已切换，请刷新" } }
         }
     suspend fun albums(query: String, page: Int, size: Int) = read(MusicCapability.Albums) { current ->
-        LegacyLocalPlugin.window(page, size, { p, n -> searchAlbums(query, p, n, current) }, ::mapAlbum)
+        LegacyLocalPlugin.window(page, size, { p, n -> searchAlbums(query, p, n, current) }, map = ::mapAlbum)
     } ?: MusicPage(emptyList(), page, size, 0L)
     suspend fun artists(query: String, page: Int, size: Int) = read(MusicCapability.Artists) { current ->
-        LegacyLocalPlugin.window(page, size, { p, n -> searchArtists(query, p, n, current) }, ::mapArtist)
+        LegacyLocalPlugin.window(page, size, { p, n -> searchArtists(query, p, n, current) }, map = ::mapArtist)
     } ?: MusicPage(emptyList(), page, size, 0L)
     suspend fun album(row: MusicAlbumSummary, page: Int, size: Int) = read(MusicCapability.Albums) { current ->
         val request = row.copy(id = external(row.id))

@@ -34,7 +34,8 @@ import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import java.util.UUID
 
 class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, AlbumCapability, ArtistCapability, SearchCapability, PlaybackCapability,
-    LocalAggregationCapability, FavoriteStateCapability, PlaylistCapability, PlaylistWriteCapability, PlaylistSyncCapability, LyricsCapability {
+    LocalAggregationCapability, FavoriteStateCapability, PlaylistCapability, PlaylistWriteCapability, PlaylistSyncCapability, LyricsCapability,
+    com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability, com.lladlam.melox.core.music.provider.PlaylistReorderCapability {
     private val repository = LocalMusicRepository(context)
     private val appContext = context.applicationContext
     private val isUnifiedFavorites: (MusicPlaylistSummary) -> Boolean = { playlist ->
@@ -50,6 +51,8 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
         MusicCapability.Library,
         MusicCapability.Playlists,
         MusicCapability.PlaylistWrite,
+        MusicCapability.PlaylistRemoveMember,
+        MusicCapability.PlaylistReorder,
         MusicCapability.Favorites,
         MusicCapability.Lyrics,
     )
@@ -116,15 +119,12 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
         searchSongs("", page, pageSize)
 
     override suspend fun resolvePlayback(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution {
-        val metadata = track.providerMetadata as? ProviderTrackMetadata.Local
-            ?: repository.track(track.id.value)?.let { ProviderTrackMetadata.Local(it.contentUri, it.fileKey) }
-            ?: return PlaybackResolution.Unavailable("本地歌曲记录不存在")
-        if (metadata.contentUri.isBlank()) return PlaybackResolution.Unavailable("本地歌曲 URI 为空")
-        return PlaybackResolution.Playable(
-            url = metadata.contentUri,
-            requestedQuality = quality,
-            actualQuality = quality,
-        )
+        require(track.id.sourceId.builtIn == source)
+        val record = repository.track(track.id.value) ?: return PlaybackResolution.Unavailable("本地歌曲记录不存在")
+        val uri = LocalFileAccess.resolve(appContext, repository, record)
+            ?: return PlaybackResolution.Unavailable("本地歌曲的目录或系统音频权限不可用")
+        return PlaybackResolution.Playable(url = uri.toString(), requestedQuality = quality,
+            nativeMediaCurrent = { LocalFileAccess.permitted(appContext, repository, record) })
     }
 
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
@@ -229,25 +229,27 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
                     val detail = plugin.playlistDetail(target, index, size)
                     check(requireNotNull(detail.total) <= 1000)
                     MusicPage(detail.tracks, index, size, detail.total, requireNotNull(detail.hasMore))
-                }) { track ->
+                }, distinct = false) { track ->
                     check(track.id.sourceId == binding.source)
                     track.id.value
                 }
-                val tracks = playlistRecords(playlist.id.value)
-                // Preserve duplicate members and order from older local playlists.
-                check(result.items == tracks.map(LocalTrackRecord::fileKey))
+                val detail = localPlaylistDetail(playlist)
+                check(result.items == detail.tracks.map { it.id.value })
                 check(LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Playlists) === plugin)
-                MusicPlaylistDetail(playlist.copy(trackCount = tracks.size), tracks.map { it.toMusicTrack() }, tracks.size.toLong())
+                detail
             }?.let { return it }
         }
-        val tracks = playlistRecords(playlist.id.value).map { it.toMusicTrack() }
-        return MusicPlaylistDetail(playlist.copy(trackCount = tracks.size), tracks, tracks.size.toLong())
+        return localPlaylistDetail(playlist)
     }
 
-    private fun playlistRecords(id: String): List<LocalTrackRecord> = repository.transaction {
-        val keys = repository.playlists().firstOrNull { it.id == id }?.trackKeys.orEmpty()
-        val indexed = repository.tracks().associateBy(LocalTrackRecord::fileKey)
-        keys.mapNotNull(indexed::get)
+    private fun localPlaylistDetail(summary: MusicPlaylistSummary): MusicPlaylistDetail = repository.transaction {
+        val playlist = repository.playlists().firstOrNull { it.id == summary.id.value }
+            ?: return@transaction MusicPlaylistDetail(summary, emptyList(), 0)
+        val indexed = repository.tracks().associateBy { it.fileKey }
+        val members = LocalPlaylistMembers(playlist)
+        val visible = playlist.trackKeys.mapIndexedNotNull { i, key -> indexed[key]?.let { it.toMusicTrack() to members.id(i) } }
+        MusicPlaylistDetail(summary.copy(trackCount = visible.size), visible.map { it.first }, visible.size.toLong(),
+            memberIds = visible.map { it.second }, preservesRepeatedTracks = true)
     }
 
     private fun playlistPlugin(playlist: MusicPlaylistSummary, capability: MusicCapability): PluginMusicProvider? {
@@ -289,6 +291,9 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
     }
 
     override val canDeletePlaylists = true
+    // Unified Favorites and old cached pages have no per-entry token.
+    override val allowsUniqueTrackRemovalWithoutMembers = true
+    override val allowsTrackReorderWithoutMembers = true
 
     override suspend fun deletePlaylist(playlist: MusicPlaylistSummary) {
         if (isUnifiedFavorites(playlist)) return
@@ -322,13 +327,50 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
         }
         val plugin = playlistPlugin(playlist, MusicCapability.PlaylistRemoveMember)
         if (plugin != null && track.id.sourceId.builtIn == source && track.id.value.length <= 1024 &&
-            repository.playlists().any { it.id == playlist.id.value }) {
+            repository.playlists().firstOrNull { it.id == playlist.id.value }?.trackKeys?.count { it == track.id.value } == 1) {
             plugin.removePlaylistMember(playlist.forPlugin(plugin), track.id.value)
             return
         }
         repository.transaction {
             repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
                 repository.savePlaylist(it.copy(trackKeys = it.trackKeys.filterNot { key -> key == track.id.value }))
+            }
+        }
+    }
+
+    override suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String) {
+        require(playlist.id.sourceId.builtIn == source && !isUnifiedFavorites(playlist))
+        val plugin = playlistPlugin(playlist, MusicCapability.PlaylistRemoveMember)
+        if (plugin != null) {
+            plugin.removePlaylistMember(playlist.forPlugin(plugin), memberId)
+            return
+        }
+        repository.transaction {
+            val current = repository.playlists().firstOrNull { it.id == playlist.id.value } ?: error("NOT_FOUND")
+            val position = LocalPlaylistMembers(current).position(memberId)
+            repository.savePlaylist(current.copy(trackKeys = current.trackKeys.toMutableList().apply { removeAt(position) }))
+        }
+    }
+
+    override suspend fun movePlaylistMember(playlist: MusicPlaylistSummary, memberId: String, anchorId: String, before: Boolean) {
+        require(playlist.id.sourceId.builtIn == source && !isUnifiedFavorites(playlist))
+        val plugin = playlistPlugin(playlist, MusicCapability.PlaylistReorder)
+        if (plugin != null) {
+            plugin.movePlaylistMember(playlist.forPlugin(plugin), memberId, anchorId, before)
+            return
+        }
+        repository.transaction {
+            val current = repository.playlists().firstOrNull { it.id == playlist.id.value } ?: error("NOT_FOUND")
+            val members = LocalPlaylistMembers(current)
+            val from = members.position(memberId)
+            val anchor = members.position(anchorId)
+            require(from != anchor)
+            val at = anchor - (if (from < anchor) 1 else 0) + (if (before) 0 else 1)
+            if (at != from) {
+                val keys = current.trackKeys.toMutableList()
+                val moved = keys.removeAt(from)
+                keys.add(at, moved)
+                repository.savePlaylist(current.copy(trackKeys = keys))
             }
         }
     }
@@ -353,8 +395,10 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
         }
         repository.transaction {
             repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
-                val keys = it.trackKeys.filterNot { key -> key == track.id.value }.toMutableList()
-                keys.add(newIndex.coerceIn(0, keys.size), track.id.value)
+                val keys = it.trackKeys.toMutableList()
+                check(keys.count { key -> key == track.id.value } == 1) { "请刷新本地歌单以按成员排序" }
+                val moved = keys.removeAt(keys.indexOf(track.id.value))
+                keys.add(newIndex.coerceIn(0, keys.size), moved)
                 repository.savePlaylist(it.copy(trackKeys = keys))
             }
         }

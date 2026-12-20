@@ -6,6 +6,8 @@ import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 
 class QishuiProvider(
@@ -30,29 +32,69 @@ class QishuiProvider(
     }, http, context)
 
     private val legacySearch = context?.let { LegacyQishuiSearch.create(it.applicationContext, sessionProvider) }
+    private val reviewedSearch = context?.let { LegacyQishuiSearch.create(it.applicationContext, sessionProvider, car = true) }
+    private data class SearchRoute(val session: QishuiSession, val carRevision: Long, val car: Boolean)
+    private val nativeSearchRoutes = LinkedHashMap<Pair<String, Int>, SearchRoute>(16, 0.75f, true)
+    private val nativeSearchGuard = Mutex()
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
-        val before = sessionProvider()
-        try {
-            return carApi.search(query, page, pageSize)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            check(sessionProvider() == before) { "汽水账号已切换" }
-            // 车机搜索不可用时回退到 luna/pc（仍可能可用）。
-        }
-        return legacySearch?.search(query, page, pageSize) { snapshot -> api.search(query, page, pageSize, snapshot) }
-            ?: api.search(query, page, pageSize)
+        if (query.isBlank()) return MusicPage(emptyList(), page, pageSize.coerceIn(1, 50), 0, false)
+        require(page > 0 && page <= Int.MAX_VALUE / 50) { "INVALID_ARGUMENT" }
+        return reviewedSearch?.search(query, page, pageSize) { snapshot -> compatibilitySearch(query, page, pageSize, snapshot) }
+            ?: compatibilitySearch(query, page, pageSize, sessionProvider())
     }
+
+    private suspend fun compatibilitySearch(query: String, page: Int, pageSize: Int, before: QishuiSession): MusicPage<MusicTrack> =
+        nativeSearchGuard.withLock {
+            val keyword = query.trim()
+            val size = pageSize.coerceIn(1, 50)
+            val key = keyword to size
+            val revision = QishuiSessionStore.carRevision()
+            fun checkCurrent() = check(sessionProvider() == before && QishuiSessionStore.carRevision() == revision) {
+                "汽水账号已切换，请从第一页重新搜索"
+            }
+            suspend fun carPage() = carApi.search(keyword, page, size).also { checkCurrent() }
+            suspend fun pcPage() = (legacySearch?.search(keyword, page, size) { snapshot -> api.search(keyword, page, size, snapshot) }
+                ?: api.search(keyword, page, size, before)).also { checkCurrent() }
+            fun remember(car: Boolean) {
+                nativeSearchRoutes[key] = SearchRoute(before, revision, car)
+                if (nativeSearchRoutes.size > 16) nativeSearchRoutes.remove(nativeSearchRoutes.keys.first())
+            }
+
+            checkCurrent()
+            if (page > 1) {
+                val route = nativeSearchRoutes[key]
+                check(route != null && route.session == before && route.carRevision == revision) { "汽水搜索已失效，请从第一页重新搜索" }
+                return@withLock if (route.car) carPage() else pcPage()
+            }
+            nativeSearchRoutes.remove(key)
+            try {
+                return@withLock carPage().also { remember(true) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                checkCurrent()
+            }
+            pcPage().also { remember(false) }
+        }
     private val legacyHome = context?.let { LegacyQishuiHome(it.applicationContext, sessionProvider) }
 
     override suspend fun homeFeed(playlistLimit: Int, newSongLimit: Int, rankingLimit: Int) =
         legacyHome?.load(playlistLimit) ?: api.home(playlistLimit)
     private val legacyPlaylist = context?.let { LegacyQishuiPlaylist(it.applicationContext, sessionProvider) }
 
+    private val legacyCarCatalog = context?.let { LegacyQishuiCarCatalog(it.applicationContext, sessionProvider) }
+
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
-        // 登录态走车机：luna 对私人歌单（“我喜欢的音乐”）没有 sessionid 恒失败。
         val before = sessionProvider()
+        return if (legacyCarCatalog != null && com.lladlam.melox.core.plugin.ReviewedQishuiLibrary.binding.accepts(playlist.id.value)) legacyCarCatalog.detail(before, playlist, page, pageSize) {
+            compatibilityPlaylistDetail(playlist, page, pageSize, before)
+        } else compatibilityPlaylistDetail(playlist, page, pageSize, before)
+    }
+
+    private suspend fun compatibilityPlaylistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int,
+        before: QishuiSession): MusicPlaylistDetail {
+        check(sessionProvider() == before) { "CANCELLED" }
         if (before.ticket.isNotBlank()) {
             try {
                 val detail = carApi.playlistDetail(playlist, page, pageSize)
@@ -69,12 +111,24 @@ class QishuiProvider(
             ?: api.playlist(playlist, page, pageSize)
     }
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
-        // 车机 /media/collect/ 写账号“我喜欢的音乐”；未登录时明确报错而不是静默本地标记。
-        carApi.setFavorite(track, favorite)
+        require(track.id.sourceId.builtIn == source)
+        val current = LegacyQishuiFavorite.pin(context, sessionProvider(), sessionProvider)
+        check(current()) { "请先选用汽水车机账号" }
+        LegacyQishuiFavorite.use(context, track, current) { projected, guard ->
+            setFavorite(projected, favorite, guard)
+        } ?: carApi.setFavorite(track, favorite, current)
     }
 
-    override suspend fun isFavorite(track: MusicTrack): Boolean =
-        sessionProvider().ticket.isNotBlank() && carApi.isFavorite(track)
+    override suspend fun isFavorite(track: MusicTrack): Boolean {
+        require(track.id.sourceId.builtIn == source)
+        val before = sessionProvider()
+        if (before.ticket.isBlank()) return false
+        val current = LegacyQishuiFavorite.pin(context, before, sessionProvider)
+        check(current()) { "请先选用汽水车机账号" }
+        return LegacyQishuiFavorite.use(context, track, current) { projected, guard ->
+            isFavorite(projected, guard)
+        } ?: carApi.isFavorite(track.id.value, current)
+    }
 
     override suspend fun accountProfile(): ProviderAccountProfile? {
         val s = sessionProvider()
@@ -129,8 +183,15 @@ class QishuiProvider(
         return api.profile()
     }
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
-        // 车机 OAuth 下 luna/pc 的 me/playlist 恒「登录状态已失效」，优先走车机 ticket-guard。
         val before = sessionProvider()
+        return if (legacyCarCatalog != null) legacyCarCatalog.playlists(before, page, pageSize) {
+            compatibilityUserPlaylists(page, pageSize, before)
+        } else compatibilityUserPlaylists(page, pageSize, before)
+    }
+
+    private suspend fun compatibilityUserPlaylists(page: Int, pageSize: Int, before: QishuiSession): MusicPage<MusicPlaylistSummary> {
+        // 车机 OAuth 下 PC 账号接口不支持车机票据。
+        check(sessionProvider() == before) { "CANCELLED" }
         if (before.ticket.isNotBlank()) {
             try {
                 return carApi.userPlaylists(page, pageSize)

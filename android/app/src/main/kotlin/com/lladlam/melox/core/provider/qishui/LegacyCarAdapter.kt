@@ -19,6 +19,13 @@ internal class LegacyCarAdapter(private val context: Context?, private val sessi
         val lyrics = binding("legacy_car_lyrics")
         val favorites = binding("legacy_car_favorites")
 
+        internal fun fixedFavorite(id: String, favorite: Boolean): Pair<String, JSONObject> {
+            require(favorites.accepts(id)) { "INVALID_ARGUMENT" }
+            val body = JSONObject().put("media", JSONArray().put(JSONObject().put("id", id).put("type", "track")))
+            if (favorite) body.put("scene", "").put("collect_action", 1)
+            return (if (favorite) "/media/collect/" else "/media/cancel/collect/") to body
+        }
+
         internal fun validate(plan: JSONObject, id: String, favorite: Boolean): Pair<String, JSONObject> {
             require(plan.length() == 4 && favorites.accepts(id) && plan.get("id") == id && plan.get("favorite") == favorite)
             val op = if (favorite) "collect" else "cancelCollect"
@@ -33,7 +40,7 @@ internal class LegacyCarAdapter(private val context: Context?, private val sessi
             val ref = refs.getJSONObject(0)
             require(ref.length() == 2 && ref.get("id") == id && ref.get("type") == "track")
             if (favorite) require(payload.get("scene") == "" && payload.get("collect_action") == 1)
-            return (if (favorite) "/media/collect/" else "/media/cancel/collect/") to payload
+            return fixedFavorite(id, favorite)
         }
     }
 
@@ -62,6 +69,7 @@ internal class LegacyCarAdapter(private val context: Context?, private val sessi
 
     suspend fun plan(id: String, favorite: Boolean) = adapt(favorites) { guard ->
         validate(sessionFavorite(id, favorite, guard), id, favorite)
+        guard
     }
 
     private fun JSONObject.only(vararg names: String) = JSONObject().also { out ->
@@ -104,15 +112,17 @@ internal class LegacyCarAdapter(private val context: Context?, private val sessi
                 val p = row.listEntity()
                 val base = p.base().only("name", "title", "desc", "type")
                     .put("id", p.base().idText().ifBlank { p.idText() })
-                    .put("owner_id", QishuiParsing.text(p.base(), "owner_id").ifBlank { QishuiParsing.text(p, "owner_id") })
                 p.only("count_tracks", "description").put("base_info", base)
                     .put("resource_cnt", p.optJSONObject("resource_cnt")?.only("track_cnt"))
             }
             sessionPlaylists(projected, guard).mapIndexed { index, item ->
                 require(item.id.value == projected[index].base().idText() && catalog.accepts(item.id.value))
-                require(item.creatorId.orEmpty() == projected[index].base().optString("owner_id"))
-                val display = batch[index].listEntity().display()
+                require(item.creatorId == null)
+                val entity = batch[index].listEntity()
+                val display = entity.display()
+                val owner = QishuiParsing.text(entity.base(), "owner_id").ifBlank { QishuiParsing.text(entity, "owner_id") }
                 item.copy(id = MusicResourceId(MusicSource.Qishui, item.id.value), isEditable = false,
+                    creatorId = owner.takeIf(String::isNotBlank),
                     artworkUrl = QishuiParsing.image(display?.opt("url_cover")) ?: QishuiParsing.image(display?.opt("cover_url")))
             }
         }

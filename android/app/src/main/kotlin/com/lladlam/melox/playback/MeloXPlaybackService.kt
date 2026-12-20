@@ -3810,10 +3810,21 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
                 withContext(Dispatchers.IO) {
                     val track = buildMusicTrackFromMediaItem(item, identity)
-                    val liked = if (capability is FavoriteStateCapability) capability.isFavorite(track)
-                        else item.mediaMetadata.extras?.getBoolean(PlaybackTrackIdentity.IsFavoriteExtra) == true
-                    capability.setFavorite(track, !liked)
-                    !liked
+                    when (provider) {
+                        is com.lladlam.melox.core.provider.qqmusic.QQMusicProvider -> provider.toggleFavorite(track)
+                        is com.lladlam.melox.core.plugin.PluginMusicProvider -> {
+                            val guard = provider.bindFavoriteInteraction()
+                            val target = !provider.isFavorite(track, guard)
+                            provider.setFavorite(track, target, guard)
+                            target
+                        }
+                        else -> {
+                            val liked = if (capability is FavoriteStateCapability) capability.isFavorite(track)
+                            else item.mediaMetadata.extras?.getBoolean(PlaybackTrackIdentity.IsFavoriteExtra) == true
+                            capability.setFavorite(track, !liked)
+                            !liked
+                        }
+                    }
                 }
             }
         }

@@ -76,7 +76,7 @@ internal object LegacyPluginPlayback {
             "b587db27bc0393fda0116ce59943aa549a1bd5db14cf69a8b56417841825e05f",
             "9c202f6067cbae34766baece64bf4d91950c28fda4e5139280780a990d0b63e3",
             com.lladlam.melox.core.provider.local.LegacyLocalPlugin.CURRENT_ARCHIVE,
-        )),
+        ) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Local)),
     ) }
 
     fun initialize(context: Context) = bindings.forEach { it.initialize(context) }

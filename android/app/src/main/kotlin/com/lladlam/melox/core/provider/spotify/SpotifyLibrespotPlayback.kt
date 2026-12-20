@@ -11,6 +11,8 @@ import kotlinx.coroutines.withContext
 import com.google.protobuf.ByteString
 import com.spotify.Authentication
 import com.spotify.connectstate.Connect
+import com.spotify.metadata.Metadata
+import com.lladlam.melox.core.music.model.AudioQualityTier
 import xyz.gianlu.librespot.audio.format.AudioQualityPicker
 import xyz.gianlu.librespot.core.Session
 import xyz.gianlu.librespot.metadata.TrackId
@@ -109,7 +111,8 @@ class SpotifyLibrespotPlayback private constructor(
     }
 
     /** Cache hit and publication must both belong to the still-current, authorized connection. */
-    internal suspend fun resolveToFile(trackId: String, expected: SpotifySession): Result<File> = withContext(Dispatchers.IO) {
+    internal suspend fun resolveToFile(trackId: String, expected: SpotifySession, requested: AudioQualityTier? = null,
+        current: () -> Boolean = { true }): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             require(trackId.matches(Regex("[A-Za-z0-9]{22}")))
             val caller = currentCoroutineContext()
@@ -119,12 +122,12 @@ class SpotifyLibrespotPlayback private constructor(
             }
             fun verify() {
                 caller.ensureActive()
-                check(session === active && sessionAccountId == expected.accountId && SpotifySessionStore.read(context) == expected) {
+                check(current() && session === active && sessionAccountId == expected.accountId && SpotifySessionStore.read(context) == expected) {
                     "Spotify 账号已切换"
                 }
             }
             val scopedDir = File(playbackCacheDir, scopedCacheKey(expected.accountId))
-            val destination = File(scopedDir, "$trackId.audio")
+            val destination = File(scopedDir, cacheFileName(trackId, requested))
             synchronized(trackLocks[trackId.hashCode() and 63]) {
                 synchronized(connectionLock) {
                     verify()
@@ -133,7 +136,10 @@ class SpotifyLibrespotPlayback private constructor(
                 }
                 val playableId = TrackId.fromUri("spotify:track:$trackId")
                 val loaded = active.contentFeeder().load(playableId,
-                    AudioQualityPicker { files -> files.firstOrNull() }, false, null)
+                    AudioQualityPicker { files ->
+                        if (requested == null) files.firstOrNull() else pickFormat(files, requested)
+                            ?: throw IOException("没有符合请求音质的 Spotify 音频格式")
+                    }, false, null)
                 val temporary = File.createTempFile("$trackId.", ".part", scopedDir)
                 try {
                     loaded.`in`.stream().use { input ->
@@ -172,6 +178,21 @@ class SpotifyLibrespotPlayback private constructor(
             runCatching { File(dir, "account.id").delete() }
             runCatching { File(dir, "tracks").listFiles()?.forEach(File::deleteRecursively) }
         }
+        internal fun cacheFileName(trackId: String, requested: AudioQualityTier?): String {
+            require(trackId.matches(Regex("[A-Za-z0-9]{22}")))
+            val suffix = if (requested == null) "" else if (requested == AudioQualityTier.Standard) "-standard" else "-high"
+            return "$trackId$suffix.audio"
+        }
+
+        internal fun pickFormat(files: List<Metadata.AudioFile>, requested: AudioQualityTier): Metadata.AudioFile? {
+            val ranks = buildList {
+                if (requested != AudioQualityTier.Standard) add(Metadata.AudioFile.Format.OGG_VORBIS_320)
+                add(Metadata.AudioFile.Format.OGG_VORBIS_160)
+                add(Metadata.AudioFile.Format.OGG_VORBIS_96)
+            }
+            return ranks.firstNotNullOfOrNull { format -> files.firstOrNull { it.format == format } }
+        }
+
         internal fun scopedCacheKey(accountId: String): String {
             require(accountId.isNotBlank())
             return com.lladlam.melox.core.plugin.PluginPackageTrust.sha256(accountId.toByteArray(Charsets.UTF_8))

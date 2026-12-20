@@ -30,6 +30,8 @@ import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.plugin.*
 import com.lladlam.melox.ui.glass.MeloXAlertButton
 import com.lladlam.melox.ui.glass.MeloXAlertDialog
+import com.lladlam.melox.ui.glass.MeloXIosGroupedList
+import com.lladlam.melox.ui.glass.MeloXIosListRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,6 +60,7 @@ internal fun PluginUiEntries(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     entryLabel: String = "扩展",
+    groupedRows: Boolean = false,
 ) {
     if (slot.contextType != null && resource == null) return
     val context = LocalContext.current
@@ -76,7 +79,19 @@ internal fun PluginUiEntries(
     if (entries.isEmpty()) return
     var opened by remember(slot, resource, owner) { mutableStateOf<Pair<SourceId, PluginUiEntry>?>(null) }
     var choose by remember(slot, resource, owner) { mutableStateOf(false) }
-    if (compact) {
+    if (groupedRows) {
+        Column(modifier) {
+            MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
+                entries.forEachIndexed { index, (state, entry) ->
+                    MeloXIosListRow(
+                        title = entry.title,
+                        onClick = { opened = state.manifest.sourceId to entry },
+                        showTopSeparator = index > 0,
+                    )
+                }
+            }
+        }
+    } else if (compact) {
         TextButton(modifier = modifier, onClick = { choose = true }) { Text(entryLabel) }
     } else {
         Column(modifier) {
@@ -222,7 +237,7 @@ private fun PluginUiDialog(
                         key(page, row.getString("id")) {
                             if (row.optString("type") == "nativeSignIn") {
                                 if (entry.slot == PluginUiSlot.PluginDetails && entry.id == "login" && stack.size == 1) {
-                                    PluginNativeSignInControl(manager, state, row, !working) { message = "已保存插件账号"; revision++ }
+                                    PluginNativeSignInControl(manager, state, row, !working) { status -> message = status; revision++ }
                                 }
                                 return@key
                             }

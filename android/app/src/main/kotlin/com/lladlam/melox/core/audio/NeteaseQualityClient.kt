@@ -180,7 +180,7 @@ class NeteaseQualityClient(
                 val source = (0 until sources.length())
                     .asSequence()
                     .mapNotNull(sources::optJSONObject)
-                    .firstOrNull { it.optLong("id", -1L) == songId }
+                    .firstOrNull { responseSongId(it) == songId }
                 if (source == null) {
                     serverReportedUnavailable = true
                     val error = IOException("no source for ${candidate.apiLevel}")
@@ -201,6 +201,11 @@ class NeteaseQualityClient(
                     val error = IOException("网易云音频接口暂时不可用：$sourceCode")
                     retryableError = retryableError ?: error
                     attempts += attempt.copy(error = error.message)
+                    continue
+                }
+                if (sourceCode != null && sourceCode != 200) {
+                    serverReportedUnavailable = true
+                    attempts += attempt.copy(error = "网易云未授权此音频响应：$sourceCode")
                     continue
                 }
                 if (attempt.preview) {
@@ -307,11 +312,28 @@ class NeteaseQualityClient(
             return null
         }
 
+        private fun responseSongId(row: JSONObject): Long? = when (val value = row.opt("id")) {
+            is String -> value.toLongOrNull()
+            is Long -> value
+            is Int -> value.toLong()
+            else -> null
+        }
+
+        internal fun exactDownloadRow(response: JSONObject, songId: Long): JSONObject? {
+            val rows = when (val data = response.opt("data")) {
+                is JSONObject -> listOf(data)
+                is JSONArray -> (0 until data.length()).mapNotNull(data::optJSONObject)
+                else -> emptyList()
+            }
+            return rows.singleOrNull { responseSongId(it) == songId }
+                ?.takeIf { !it.has("code") || it.optInt("code", -1) == 200 }
+        }
+
         fun parseAvailability(response: JSONObject, songId: Long): SongAudioAvailability {
             fun findSong(rows: JSONArray?): JSONObject? = rows?.let { entries ->
                 (0 until entries.length()).asSequence()
                     .mapNotNull(entries::optJSONObject)
-                    .firstOrNull { it.optLong("id") == songId }
+                    .firstOrNull { responseSongId(it) == songId }
             }
 
             val song = findSong(response.optJSONArray("songs")) ?: return SongAudioAvailability.Unknown
@@ -376,10 +398,13 @@ class NeteaseQualityClient(
         songId: Long,
         requestedQuality: MusicQuality,
     ): NeteasePlaybackSource {
+        val expected = cookieProvider()
         val availability = audioAvailabilityBlocking(songId)
-        val loggedIn = NeteaseSessionStore.containsMusicU(cookieProvider())
+        val loggedIn = NeteaseSessionStore.containsMusicU(expected)
+        fun checkCurrent() = check(cookieProvider() == expected) { "网易云账号已切换" }
         var lastError: Throwable? = null
         for (candidate in requestedQuality.playbackCandidates(availability)) {
+            checkCurrent()
             try {
                 val payload = JSONObject()
                     .put("id", songId)
@@ -389,12 +414,11 @@ class NeteaseQualityClient(
                     uri = "/api/song/enhance/download/url/v1",
                     data = payload,
                     authenticated = loggedIn,
-                    cookieHeaderOverride = cookieProvider().takeIf(String::isNotBlank),
+                    cookieHeaderOverride = expected,
                     clientOsOverride = "pc".takeIf { candidate == MusicQuality.Dolby },
                 )
-                val data = response.optJSONObject("data")
-                    ?: response.optJSONArray("data")?.optJSONObject(0)
-                    ?: throw IOException("download route returned no source")
+                checkCurrent()
+                val data = exactDownloadRow(response, songId) ?: throw IOException("download route returned no matching source")
                 if (isPreviewSource(data)) throw IOException("网易云返回试听下载音源")
                 val rawUrl = data.optString("url").takeIf(::isUsableHttpUrl)
                     ?: throw IOException("download route returned no URL")
@@ -405,13 +429,16 @@ class NeteaseQualityClient(
                     format = data.optString("type").takeIf(String::isNotBlank),
                     quality = actual,
                 )
-            } catch (error: Throwable) {
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 lastError = error
             }
         }
         // Upstream DownloadStore falls back to the ordinary playback source when
         // the account-specific download route is unavailable.
-        return runCatching { playbackSourceBlocking(songId, requestedQuality) }
+        checkCurrent()
+        return runCatching { playbackSourceBlocking(songId, requestedQuality).also { checkCurrent() } }
             .getOrElse { throw IOException("无法取得下载音源", lastError ?: it) }
     }
 

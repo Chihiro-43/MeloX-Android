@@ -1892,4 +1892,14 @@
     <string name="mv_resume">Resume video cover</string>
     <string name="mv_pick">MV · Choose</string>
     <string name="mv_pick_title">Choose a video · timing may differ</string>
+    <string name="provider_plugin_source">Plugin source</string>
+    <string name="provider_plugin_source_disabled">Plugin source · disabled</string>
+    <string name="provider_plugin_source_failed">Plugin source · could not start</string>
+    <string name="provider_plugin_source_unavailable">Plugin source unavailable</string>
+    <string name="provider_plugin_enable_source">Enable and use this source</string>
+    <string name="provider_plugin_manage">Manage plugins</string>
+    <string name="provider_plugin_setup">Set up source</string>
+    <string name="provider_plugin_tab_unsupported">This source does not provide content for this tab.</string>
+    <string name="provider_plugin_search_prompt">Enter a keyword to search this source.</string>
+    <string name="library_downloaded_other_sources">Other music sources</string>
 </resources>

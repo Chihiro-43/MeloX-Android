@@ -24,6 +24,15 @@ export interface MusicTrack {
   bestBitrate?: number;
 }
 
+export type MediaTrackInput = MusicTrack & {
+  /** Host-pinned physical target for reviewed Bilibili playback; `id` on the track stays the logical song ID. */
+  bilibiliMediaTarget?: {id: string; durationMs?: number; preferOfficial: boolean};
+  /** Compatibility ceiling from the host, not a requested or delivered tier. */
+  neteaseMaxQuality?: "high";
+  /** Host confirmed the account-linked Spotify native transport is available for this invocation. */
+  spotifyNativeMediaAvailable?: true;
+};
+
 export interface MusicPage<T> {
   items: T[];
   /** One-based page number. */
@@ -61,6 +70,9 @@ export type HttpBinding =
   | { name: string; op: "djb2_hash33"; input: string; seed?: number }
   | { name: string; op: "aes_128_ecb_hex_upper"; input: string; key: string };
 
+export interface LocalScanSummary { total: number; added: number; updated: number; removed: number; incompleteSources?: number }
+export type LocalScanState = { state: "idle" | "running" | "failed" } | ({ state: "complete" } & LocalScanSummary);
+
 export interface HttpResponse { status: number; headers: Record<string, string>; body: string }
 export interface HostContext {
   readonly apiVersion: 1;
@@ -69,7 +81,27 @@ export interface HostContext {
   readonly account: (AccountSummary & { accountId?: string }) | null;
   http: { request(request: { url: string; method?: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string; maxResponseBytes?: number; responseEncoding?: "utf8" | "base64"; credential?: "active"; jar?: "login"; bindings?: HttpBinding[] }): Promise<HttpResponse> };
   /** Reviewed account-bound host catalog. Method, resource, and pagination are bound to the active provider call. */
-  nativeCatalog?: {library(): Promise<AccountSummary | AuthenticationState | PlaylistDetail | MusicPage<PlaylistSummary | AlbumSummary | ArtistSummary> | null>};
+  nativeCatalog?: {
+    library(): Promise<AccountSummary | AuthenticationState | PlaylistDetail | MusicPage<PlaylistSummary | AlbumSummary | ArtistSummary> | boolean | null>;
+    /** Reviewed car favorite mutation; the host verifies this intent against the active call. */
+    favorite?(plan: {id: string; favorite: boolean}): Promise<null>;
+    /** Reviewed QQ library operation; no account-local directory ID or URL is accepted. */
+    qqOwnedPlaylist?(intent?: {id: string; song: string} | {song: string; favorite: boolean} | {id: string; member: string}): Promise<MusicPage<PlaylistSummary> | boolean | null>;
+    /** Optional proof for the exact QQ detail window; member tokens are opaque. */
+    qqOwnedMembers?(): Promise<{total: number; hasMore: boolean; rows: Array<{mid: string; member: string}>} | null>;
+    /** Account-bound tracks for a reviewed private playlist. IDs and offsets come from the active call. */
+    kugouPlaylist?(): Promise<{summary: PlaylistSummary; windows: Array<{offset: number; rows: Array<{
+      FileHash: string; SongName: string; SingerName: string; AlbumName?: string; AlbumID?: string;
+      album_audio_id?: string; Duration?: number; artworkUrl?: string;
+    }>}>; total?: number}>;
+    /** Anonymous raw lyrics for the track bound to the current reviewed invocation. */
+    qishuiLyrics?(): Promise<string | null>;
+    /** Reviewed anonymous car search; query and paging are bound to the active invocation. */
+    qishuiSearch?(): Promise<{rows: Array<{
+      id: string; name: string; duration_ms?: number; artists: Array<{id?: string; name: string}>;
+      album?: {id?: string; name: string}; qualityKeys: string[]; artworkUrl?: string;
+    }>; hasMore: boolean}>;
+  };
   /** Anonymous, permission-checked progressive media metadata during resolvePlayback. */
   localMedia?: {
     search(query: string, page: number, pageSize: number): Promise<MusicPage<MusicTrack>>;
@@ -80,7 +112,11 @@ export interface HostContext {
     playlist(): Promise<MusicPage<PlaylistSummary> | PlaylistSummary | PlaylistDetail | null>;
     albums?(): Promise<MusicPage<AlbumSummary> | CollectionDetail<AlbumSummary>>;
     artists?(): Promise<MusicPage<ArtistSummary> | CollectionDetail<ArtistSummary>>;
-    scan?(): Promise<{ total: number; added: number; updated: number; removed: number }>;
+    scan?(): Promise<LocalScanSummary>;
+    /** Start one host-owned scan from the reviewed scan button; no URI or directory crosses IPC. */
+    scanStart?(): Promise<LocalScanState>;
+    /** Query the current scan from its approved UI page without restarting it. */
+    scanStatus?(): Promise<LocalScanState>;
     recognize?(id: string): Promise<{ matched: boolean; title?: string; artists?: string; album?: string }>;
   };
   auth?: {
@@ -106,12 +142,12 @@ export type AuthenticationState =
   | { type: "expired"; accountId?: string };
 
 export type PluginErrorCode = "UNSUPPORTED_OPERATION" | "INVALID_ARGUMENT" | "LOGIN_REQUIRED" | "AUTH_EXPIRED" |
-  "PERMISSION_DENIED" | "RATE_LIMITED" | "NETWORK_REQUEST_FAILED" | "NOT_FOUND" | "CONFLICT" | "PLUGIN_ERROR";
+  "PERMISSION_DENIED" | "RATE_LIMITED" | "NETWORK_REQUEST_FAILED" | "NOT_FOUND" | "CONFLICT" | "CANCELLED" | "WRITE_OUTCOME_UNKNOWN" | "PLUGIN_ERROR";
 export class PluginError extends Error {
   constructor(readonly code: PluginErrorCode, message = code) { super(message); this.name = "PluginError"; }
 }
 
-export interface PlaylistSummary { id: string; title: string; artworkUrl?: string; creatorName?: string; description?: string; trackCount?: number; playCount?: number; isEditable?: boolean; creatorId?: string; collectionType?: number; isSubscribed?: boolean }
+export interface PlaylistSummary { id: string; title: string; artworkUrl?: string; creatorName?: string; description?: string; trackCount?: number; playCount?: number; isEditable?: boolean; creatorId?: string; collectionType?: number; isSubscribed?: boolean; privateCollectionId?: string }
 export interface AlbumSummary { id: string; title: string; artists?: Array<{ id?: string; name: string }>; artworkUrl?: string; trackCount?: number; releaseDate?: string }
 export interface ArtistSummary { id: string; name: string; artworkUrl?: string; description?: string; songCount?: number; albumCount?: number }
 export interface RankingSummary { previewTracks?: MusicTrack[]; id: string; title: string; subtitle?: string; artworkUrl?: string }
@@ -130,8 +166,8 @@ export interface HomeFeed { recommendedPlaylists: PlaylistSummary[]; newSongs: M
 
 export interface MusicPlugin extends PluginUiMethods {
   search?(query: string, page: number, pageSize: number, context: HostContext): Promise<MusicPage<MusicTrack>>;
-  resolvePlayback?(track: MusicTrack, quality: AudioQualityTier, context: HostContext): Promise<PlaybackResolution>;
-  resolveDownload?(track: MusicTrack, quality: AudioQualityTier, context: HostContext): Promise<PlaybackResolution>;
+  resolvePlayback?(track: MediaTrackInput, quality: AudioQualityTier, context: HostContext): Promise<PlaybackResolution>;
+  resolveDownload?(track: MediaTrackInput, quality: AudioQualityTier, context: HostContext): Promise<PlaybackResolution>;
   /** Resolve a track owned by another source. Requires the `resolver` capability. */
   resolveFallback?(track: MusicTrack, quality: AudioQualityTier, context: HostContext): Promise<PlaybackResolution>;
   lyrics?(track: MusicTrack, context: HostContext): Promise<LyricsResult>;

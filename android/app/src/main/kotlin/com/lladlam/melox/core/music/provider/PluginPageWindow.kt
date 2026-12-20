@@ -28,3 +28,38 @@ internal suspend fun <T> pluginPageWindow(page: Int, size: Int, limit: Int = 100
     }
     return MusicPage(result, page, size, total, more)
 }
+
+/** Reframe capped, positional upstream pages without shifting the caller's absolute offset. */
+internal suspend fun <T> cappedPluginPageWindow(page: Int, size: Int, limit: Int,
+    get: suspend (Int, Int) -> MusicPage<T>): MusicPage<T> {
+    require(page > 0 && size in 1..200 && limit in 1..100)
+    val width = minOf(size, limit)
+    val start = (page - 1L) * size
+    val end = start + size
+    val first = start / width + 1
+    val last = (end - 1) / width + 1
+    require(last <= Int.MAX_VALUE)
+    val items = mutableListOf<T>()
+    var total: Long? = null
+    var more = false
+    for (wire in first..last) {
+        val part = get(wire.toInt(), width)
+        val offset = (wire - 1) * width
+        require(part.page == wire.toInt() && part.pageSize == width && part.items.size <= width)
+        part.total?.let { count ->
+            check(count >= 0 && (total == null || total == count)) { "CONFLICT" }
+            total = count
+        }
+        val count = total
+        if (count != null) {
+            check((wire == first || count >= offset) &&
+                part.items.size.toLong() == (count - offset).coerceIn(0L, width.toLong()) &&
+                part.hasMore == (offset + width < count)) { "CONFLICT" }
+        } else check(!part.hasMore || part.items.size == width) { "CONFLICT" }
+        val skip = (start - offset).coerceAtLeast(0).toInt()
+        items += part.items.drop(skip).take(size - items.size)
+        more = part.hasMore || offset + part.items.size > end
+        if (!part.hasMore) break
+    }
+    return MusicPage(items, page, size, total, more)
+}

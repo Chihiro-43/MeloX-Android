@@ -3,7 +3,7 @@ package com.lladlam.melox.core.plugin
 /** Enforced again in the privileged host, independently of the worker's JS bootstrap. */
 internal object PluginIpcPolicy {
     const val MAX_HOST_CALLS = 32
-    val remoteErrors = setOf("UNSUPPORTED_OPERATION", "INVALID_ARGUMENT", "LOGIN_REQUIRED", "AUTH_EXPIRED",
+    val remoteErrors = setOf("CANCELLED", "WRITE_OUTCOME_UNKNOWN", "UNSUPPORTED_OPERATION", "INVALID_ARGUMENT", "LOGIN_REQUIRED", "AUTH_EXPIRED",
         "PERMISSION_DENIED", "RATE_LIMITED", "NETWORK_REQUEST_FAILED", "NOT_FOUND", "CONFLICT", "PLUGIN_ERROR")
     fun validToken(expected: String, actual: String?): Boolean = actual != null && actual.length <= 64 &&
         java.security.MessageDigest.isEqual(expected.toByteArray(Charsets.US_ASCII), actual.toByteArray(Charsets.US_ASCII))

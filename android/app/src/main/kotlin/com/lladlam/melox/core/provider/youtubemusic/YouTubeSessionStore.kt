@@ -53,6 +53,21 @@ object YouTubeSessionStore {
         )
     }
 
+    internal data class CatalogPin(val session: YouTubeSession, val revision: Long, val expired: Boolean)
+
+    @Synchronized internal fun catalogPin(context: Context): CatalogPin = CatalogPin(read(context), revision.value, expiredState.value)
+    @Synchronized internal fun current(context: Context, pin: CatalogPin): Boolean =
+        revision.value == pin.revision && expiredState.value == pin.expired && read(context) == pin.session
+
+    internal suspend fun <T> catalog(context: Context, pin: CatalogPin, guard: () -> Boolean,
+        read: suspend (YouTube.ChannelCatalog) -> T): T {
+        check(guard() && current(context, pin)) { "YouTube Music 频道已切换，请刷新" }
+        val s = pin.session
+        return YouTube.withChannelCatalog(s.cookie, s.visitorData, s.dataSyncId, s.pageId, s.authUser,
+            com.metrolist.innertube.models.YouTubeLocale.fromLocale(context.resources.configuration.locales[0]), read)
+            .also { check(guard() && current(context, pin)) { "YouTube Music 频道已切换，请刷新" } }
+    }
+
     private var writing: YouTubeSession? = null
 
     /** Channel validation and mutations share one lock. Never hold the JVM monitor across suspension. */
@@ -128,6 +143,12 @@ object YouTubeSessionStore {
         }
     }
 
+    @Synchronized
+    internal fun clearIfCurrent(context: Context, pin: CatalogPin) {
+        check(pin.session.isLoggedIn && current(context, pin) && writing == null) { "CANCELLED" }
+        clear(context)
+    }
+
     fun authFingerprint(context: Context): String {
         val session = read(context)
         val raw = listOf(session.cookie, session.visitorData, session.dataSyncId, session.pageId, session.authUser).joinToString("|")
@@ -149,30 +170,37 @@ object YouTubeSessionStore {
         write(context, candidate)
     }
 
-    /** A failed network request is not a logout. Keep the saved cookie intact. */
+    /** Validation uses the selected channel's isolated client, never the player's mutable transport. */
     suspend fun revalidate(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
         accountMutex.withLock {
-            val saved = apply(context)
-            if (!saved.isLoggedIn) return@withLock Result.success(Unit)
-            val info = YouTube.accountInfo()
-            info.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            if (read(context) == saved) {
-                info.onSuccess {
-                    expiredState.value = false
-                    if (it.name != saved.accountName) write(context, saved.copy(accountName = it.name))
+            val pin = catalogPin(context)
+            if (!pin.session.isLoggedIn) return@withLock Result.success(Unit)
+            val verified = runCatching { verifyCandidate(context, pin.session) }
+            val failure = verified.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            synchronized(this@YouTubeSessionStore) {
+                if (!current(context, pin)) return@withLock Result.failure<Unit>(IllegalStateException("CANCELLED"))
+                verified.onSuccess { candidate ->
+                    if (candidate != pin.session) write(context, candidate) else expiredState.value = false
                 }.onFailure {
-                    expiredState.value = Regex("\\b(401|403)\\b").containsMatchIn(it.message.orEmpty())
+                    // A transient network error neither expires a usable session nor revives an expired one.
+                    if (isExplicitAuthFailure(it)) expiredState.value = true
                 }
             }
-            info.map { Unit }
+            verified.map { Unit }
         }
     }
 
-    suspend fun channels(context: Context): List<YouTubeChannel> = withContext(Dispatchers.IO) {
-        accountMutex.withLock {
-            if (!apply(context).isLoggedIn) return@withLock emptyList()
-            YouTube.accounts().getOrThrow()
+    internal fun isExplicitAuthFailure(failure: Throwable): Boolean =
+        generateSequence(failure) { cause -> cause.cause?.takeUnless { it === cause } }.take(8).any { cause ->
+            cause is io.ktor.client.plugins.ResponseException && cause.response.status.value in setOf(401, 403)
         }
+
+    suspend fun channels(context: Context): List<YouTubeChannel> = withContext(Dispatchers.IO) {
+        val pin = catalogPin(context)
+        if (!pin.session.isLoggedIn) return@withContext emptyList()
+        check(!pin.expired) { "AUTH_EXPIRED" }
+        catalog(context, pin, { true }) { channel -> channel.accounts().getOrThrow() }
     }
 
     /** Validate the page/data-sync pair before persisting it, as Square does. */

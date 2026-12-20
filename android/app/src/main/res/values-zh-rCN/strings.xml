@@ -38,4 +38,14 @@
     <string name="settings_lyrics_withdraw_confirm_ok">确认撤回</string>
     <string name="settings_lyrics_withdraw_confirm_wait">确认撤回 (%1$d)</string>
     <string name="player_quality_unknown">音质未知</string>
+    <string name="provider_plugin_source">插件音源</string>
+    <string name="provider_plugin_source_disabled">插件音源 · 未启用</string>
+    <string name="provider_plugin_source_failed">插件音源 · 启用失败</string>
+    <string name="provider_plugin_source_unavailable">插件音源不可用</string>
+    <string name="provider_plugin_enable_source">启用并使用此音源</string>
+    <string name="provider_plugin_manage">管理插件</string>
+    <string name="provider_plugin_setup">设置音源</string>
+    <string name="provider_plugin_tab_unsupported">这个音源没有提供此页面的内容。</string>
+    <string name="provider_plugin_search_prompt">输入关键词搜索当前音源。</string>
+    <string name="library_downloaded_other_sources">其他音乐源</string>
 </resources>

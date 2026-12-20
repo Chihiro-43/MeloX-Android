@@ -42,6 +42,25 @@ internal object LegacyBilibiliSearch {
         setOf(FOLDER_RELEASE, DETAIL_RELEASE) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili), preferenceSuffix = "legacy_library",
     )
 
+    data class LibrarySelection(val plugin: PluginMusicProvider, val stamp: String)
+
+    fun librarySelection(context: Context, detail: Boolean): LibrarySelection? {
+        library.initialize(context)
+        if (!library.enabled.value) return null
+        val plugin = MeloXMusicProviders.create(context)[library.source] as? PluginMusicProvider ?: return null
+        if (!library.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Library)) return null
+        if (detail && (!plugin.supports(MusicCapability.Playlists) || (plugin.archiveDigest != DETAIL_RELEASE &&
+            plugin.archiveDigest !in com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)))) return null
+        return try {
+            val stamp = PluginAccountVault(context, plugin.sourceId).sessionStamp() ?: return null
+            if (stamp.substringBefore('\n').isEmpty()) null else LibrarySelection(plugin, stamp)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun account(context: Context, userId: String, current: () -> Boolean): MusicAccountSummary? =
         libraryCall(context, userId, MusicCapability.Library, current) { _, _, account ->
             account.copy(sourceId = com.lladlam.melox.core.music.model.SourceId.fromBuiltIn(MusicSource.Bilibili))
@@ -52,10 +71,11 @@ internal object LegacyBilibiliSearch {
         userId: String,
         page: Int,
         pageSize: Int,
+        expected: LibrarySelection,
         legacyIsCurrent: () -> Boolean,
     ): MusicPage<MusicPlaylistSummary>? {
         if (page <= 0 || pageSize !in 1..100) return null
-        return libraryCall(context, userId, MusicCapability.Library, legacyIsCurrent) { plugin, stillCurrent, _ ->
+        return libraryCall(context, userId, MusicCapability.Library, legacyIsCurrent, expected) { plugin, stillCurrent, _ ->
             legacyFolders(plugin.userPlaylists(page, pageSize, stillCurrent))
         }
     }
@@ -66,12 +86,12 @@ internal object LegacyBilibiliSearch {
         playlist: MusicPlaylistSummary,
         page: Int,
         pageSize: Int,
+        expected: LibrarySelection,
         legacyIsCurrent: () -> Boolean,
     ): MusicPlaylistDetail? {
         if (playlist.id.sourceId.builtIn != library.legacy || !library.accepts(playlist.id.value)) return null
         val target = playlist.copy(id = MusicResourceId(library.source, playlist.id.value))
-        return libraryCall(context, userId, MusicCapability.Playlists, legacyIsCurrent) { plugin, stillCurrent, _ ->
-            if (plugin.archiveDigest != DETAIL_RELEASE && plugin.archiveDigest !in com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)) return@libraryCall null
+        return libraryCall(context, userId, MusicCapability.Playlists, legacyIsCurrent, expected) { plugin, stillCurrent, _ ->
             loadFolderDetail(playlist, page, pageSize) { index ->
                 plugin.playlistDetail(target, index, 100, stillCurrent)
             }
@@ -92,9 +112,14 @@ internal object LegacyBilibiliSearch {
         val tracks = mutableListOf<MusicTrack>()
         var summary = playlist.copy(isEditable = false)
         var hasMore = false
+        var videoCount: Int? = null
         for (index in (last - chunks + 1)..last) {
             val detail = fetch(index)
             require(detail.summary.id == MusicResourceId(library.source, playlist.id.value))
+            detail.summary.trackCount?.let { count ->
+                check(videoCount == null || videoCount == count) { "CONFLICT" }
+                videoCount = count
+            }
             summary = summary.copy(
                 title = detail.summary.title,
                 artworkUrl = summary.artworkUrl ?: detail.summary.artworkUrl,
@@ -106,7 +131,9 @@ internal object LegacyBilibiliSearch {
             hasMore = detail.hasMore == true
             if (!hasMore) break
         }
-        return MusicPlaylistDetail(summary, tracks, summary.trackCount?.toLong(), hasMore)
+        if (hasMore && tracks.isEmpty()) return null
+        // The count in the upstream summary counts videos, not expanded audio parts.
+        return MusicPlaylistDetail(summary, tracks, total = null, hasMore = hasMore, preservesRepeatedTracks = true)
     }
 
     private suspend fun <T> libraryCall(
@@ -114,25 +141,26 @@ internal object LegacyBilibiliSearch {
         userId: String,
         capability: MusicCapability,
         legacyIsCurrent: () -> Boolean,
+        expected: LibrarySelection? = null,
         fetch: suspend (PluginMusicProvider, () -> Boolean, MusicAccountSummary) -> T,
     ): T? = withContext(Dispatchers.IO) {
-        library.initialize(context)
-        if (!library.enabled.value || !legacyIsCurrent()) return@withContext null
-        val registry = MeloXMusicProviders.create(context)
-        val plugin = registry[library.source] as? PluginMusicProvider ?: return@withContext null
-        if (!library.approved(plugin.archiveDigest) || !plugin.supports(capability) || !plugin.supports(MusicCapability.Library)) return@withContext null
+        if (!legacyIsCurrent()) return@withContext null
+        val detail = capability == MusicCapability.Playlists
+        val selection = librarySelection(context, detail) ?: return@withContext null
+        if (expected != null && expected != selection) return@withContext null
+        val plugin = selection.plugin
         val vault = PluginAccountVault(context, plugin.sourceId)
+        val registry = MeloXMusicProviders.create(context)
         try {
-            val stamp = vault.sessionStamp()
-            if (stamp?.substringBefore('\n').isNullOrEmpty()) return@withContext null
-            fun stillCurrent() = legacyIsCurrent() && vault.sessionStamp() == stamp &&
+            fun stillCurrent() = legacyIsCurrent() && vault.sessionStamp() == selection.stamp &&
                 registry[library.source] === plugin && library.approved(plugin.archiveDigest)
             val account = plugin.accountSummary(::stillCurrent) ?: return@withContext null
             if (account.id != userId || !stillCurrent()) return@withContext null
             fetch(plugin, ::stillCurrent, account).takeIf { stillCurrent() }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            if (com.lladlam.melox.core.plugin.PluginErrors.code(failure) == "RATE_LIMITED") throw failure
             null
         }
     }

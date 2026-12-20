@@ -33,6 +33,7 @@ internal class KugouRequestClient(
         headers: Map<String, String> = emptyMap(),
         includeDefaults: Boolean = true,
         sign: Boolean = true,
+        expected: KugouSession? = null,
     ): JSONObject = execute(
         method = "GET",
         baseUrl = baseUrl,
@@ -42,6 +43,7 @@ internal class KugouRequestClient(
         headers = headers,
         includeDefaults = includeDefaults,
         sign = sign,
+        expected = expected,
     )
 
     fun post(

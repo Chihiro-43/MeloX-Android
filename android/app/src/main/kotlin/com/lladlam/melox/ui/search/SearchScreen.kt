@@ -362,7 +362,14 @@ fun SearchScreen(
     val library = remember(appContext) { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
     val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
     val providerRegistry = remember(appContext) { MeloXMusicProviders.create(appContext) }
-    val currentProvider = remember(source, providerRegistry) { providerRegistry.require(source) }
+    val selectedPlugin = pluginSourceId
+    val pluginGeneration by providerRegistry.changes.collectAsState()
+    val pluginProvider = remember(selectedPlugin, pluginGeneration, providerRegistry) {
+        selectedPlugin?.let(com.lladlam.melox.core.music.model.SourceId::parse)?.let { providerRegistry[it] }
+    }
+    val currentProvider = remember(source, selectedPlugin, providerRegistry) {
+        if (selectedPlugin == null) providerRegistry[source] else null
+    }
     val providerSongSearch = currentProvider as? SearchCapability
     val providerCatalog = currentProvider as? CatalogSearchCapability
     val providerHome = currentProvider as? HomeFeedCapability
@@ -370,8 +377,9 @@ fun SearchScreen(
     val unifiedEnabled = MusicProviderSelectionStore.unifiedEnabled(appContext)
     val unifiedSources = MusicProviderSelectionStore.unifiedSourceIds(appContext)
 
-    val availableKinds = remember(source, providerCatalog) {
-        if (source == MusicSource.Netease) {
+    val availableKinds = remember(source, providerCatalog, selectedPlugin) {
+        if (selectedPlugin != null) listOf(MeloXSearchKind.Songs)
+        else if (source == MusicSource.Netease) {
             MeloXSearchKind.entries.filter { it != MeloXSearchKind.Podcasts || MeloXSettingsRuntime.podcastsEnabled }
         } else {
             buildList {
@@ -386,11 +394,11 @@ fun SearchScreen(
     }
 
     // 搜索框回到页面内（顶部一体框）后，本页就是唯一真源 —— 不需要镜像任何外部 holder。
-    var query by rememberSaveable(source.name) { mutableStateOf("") }
-    var queryField by rememberSaveable(source.name, stateSaver = TextFieldValue.Saver) {
+    var query by rememberSaveable(source.name, selectedPlugin) { mutableStateOf("") }
+    var queryField by rememberSaveable(source.name, selectedPlugin, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(""))
     }
-    var searchActive by rememberSaveable(source.name) { mutableStateOf(false) }
+    var searchActive by rememberSaveable(source.name, selectedPlugin) { mutableStateOf(false) }
     // 🔴 2026-12-14（用户：「进入搜索页不隐藏，一定是要点击搜索框才隐藏，点击搜索框的 x 后，
     //   回到一级界面，然后又出现」）：把**搜索框输入态**上报给宿主 —— 横屏顶部 tab 栏
     //   只看这一个信号淡出/淡回，不再看 `selectedTab`。
@@ -411,7 +419,7 @@ fun SearchScreen(
     // 🔴 2026-12-10 晚：大标题只在浏览空态出现；激活/结果态收起（搜索框落到标题位）。
     val titleHidden = searchActive || query.isNotBlank()
     val searchMorph = remember { Animatable(0f) }
-    var contentActive by remember(source.name) { mutableStateOf(searchActive) }
+    var contentActive by remember(source.name, selectedPlugin) { mutableStateOf(searchActive) }
     LaunchedEffect(searchActive) {
         // 🔴 2026-12-12（用户：「还能再丝滑一点」用户录屏逐帧量：内容第1帧就切成历史，
         //   但框还在用 260ms 慢慢升 ⇒ 下面是二级、上面是一级框位 = 散架）。
@@ -457,32 +465,32 @@ fun SearchScreen(
         }
     }
     // 候选：对齐 meilox fallback —— 无 suggest 专用 API，用 searchSongs 前几条标题当候选。
-    var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(query, searchActive) {
+    val suggestionProvider = if (selectedPlugin == null) currentProvider else pluginProvider
+    var searchSuggestions by remember(source, selectedPlugin, suggestionProvider, pluginGeneration, query) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    LaunchedEffect(query, searchActive, suggestionProvider, pluginGeneration) {
         val keyword = query.trim()
-        if (!searchActive || keyword.isEmpty()) {
+        val target = suggestionProvider
+        val capability = target?.takeIf {
+            it.supports(com.lladlam.melox.core.music.provider.MusicCapability.Search)
+        } as? SearchCapability
+        if (!searchActive || keyword.isEmpty() || capability == null) {
             searchSuggestions = emptyList()
             return@LaunchedEffect
         }
         delay(300)
-        val capability = currentProvider as? com.lladlam.melox.core.music.provider.SearchCapability
-        searchCatch("搜索失败") { capability?.searchSongs(keyword, pageSize = 8)?.items?.map { it.title }?.distinct()?.take(8).orEmpty() }
-            .onSuccess { if (query.trim() == keyword && searchActive) searchSuggestions = it }
+        searchCatch("搜索失败") { capability.searchSongs(keyword, pageSize = 8).items.map { it.title }.distinct().take(8) }
+            .onSuccess {
+                if (query.trim() == keyword && searchActive && (selectedPlugin == null || target != null &&
+                        providerRegistry.generation == pluginGeneration && providerRegistry[target.sourceId] === target)) searchSuggestions = it
+            }
             .onFailure { searchSuggestions = emptyList() }
     }
 
-    var selectedPlugin by rememberSaveable(source.name, pluginSourceId) { mutableStateOf(pluginSourceId) }
-    val pluginGeneration by providerRegistry.changes.collectAsState()
     val neteaseSearchBinding = LegacyNeteaseSearch.binding
     remember(appContext) { neteaseSearchBinding.initialize(appContext) }
     val neteasePluginSearchEnabled by neteaseSearchBinding.enabled.collectAsState()
-    // Capture the generation-dependent list outside LazyRow's skippable content lambda.
-    // Otherwise a cold-start restore can leave its source chips at the initial empty list.
-    val enabledPluginProviders = remember(providerRegistry, pluginGeneration) {
-        providerRegistry.enabledDynamicProviders().filter {
-            it.supports(com.lladlam.melox.core.music.provider.MusicCapability.Search)
-        }
-    }
     var searchTrigger by rememberSaveable(source.name) { mutableIntStateOf(0) }
     var skipSearchDebounce by rememberSaveable(source.name) { mutableStateOf(false) }
     var kind by rememberSaveable(source.name) { mutableStateOf(MeloXSearchKind.Songs) }
@@ -546,7 +554,8 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(source) {
+    LaunchedEffect(source, selectedPlugin) {
+        if (selectedPlugin != null) return@LaunchedEffect
         if (recommendations.isNotEmpty() || providerRecommendations.isNotEmpty()) return@LaunchedEffect
         if (source == MusicSource.Netease) {
             searchCatch("推荐加载失败") { library.explorePlaylists("推荐歌单", 10) }
@@ -1135,20 +1144,7 @@ fun SearchScreen(
             Box(Modifier.graphicsLayer { alpha = levelOneAlpha }) {
                 levelOneSearchBar()
             }
-            if (enabledPluginProviders.isNotEmpty() || selectedPlugin != null) {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
-                    item {
-                        androidx.compose.material3.TextButton(onClick = { selectedPlugin = null; MusicProviderSelectionStore.setSelectedSource(appContext, source) }) {
-                            Text(if (selectedPlugin == null) "✓ ${source.displayName}" else source.displayName)
-                        }
-                    }
-                    items(enabledPluginProviders, key = { it.sourceId.value }) { provider ->
-                        androidx.compose.material3.TextButton(onClick = { selectedPlugin = provider.sourceId.value; kind = MeloXSearchKind.Songs; MusicProviderSelectionStore.setSelectedSourceId(appContext, provider.sourceId) }) {
-                            Text(if (selectedPlugin == provider.sourceId.value) "✓ ${provider.displayName}" else provider.displayName)
-                        }
-                    }
-                }
-            }
+
         }
         // 内容 header：一级避让状态栏；二级让出整个悬浮固定区的高度（搜索框 + 分类栏），
         // 这样列表内容从固定区下方开始、滚上去能钻进固定区背后（半透明 ⇒ 透得过去）。
@@ -1209,7 +1205,7 @@ fun SearchScreen(
                         focusManager.clearFocus()
                     },
                 )
-                selectedPlugin != null -> PluginSearchResults(providerRegistry, selectedPlugin!!, query, pluginGeneration, header = searchHeader)
+                selectedPlugin != null -> PluginSearchResults(providerRegistry, selectedPlugin, query, pluginGeneration, header = searchHeader)
                 query.isBlank() && source == MusicSource.Netease -> SearchDiscovery(
                     state = listState,
                     header = searchHeader,
@@ -1636,10 +1632,10 @@ private fun PluginSearchResults(
 ) {
     val context = LocalContext.current
     val state = rememberLazyListState()
-    PluginCatalogBrowser(registry, sourceValue, query, generation) { tracks, isPlaylist ->
+    PluginCatalogBrowser(registry, sourceValue, query, generation, header = header,
+        onOpenServices = { com.lladlam.melox.ui.provider.MeloXProviderServicesActivity.launch(context) }) { tracks, isPlaylist ->
         ProviderSearchSongResults(
             state = state,
-            header = header,
             values = tracks,
             failures = emptyList(),
             showSource = true,

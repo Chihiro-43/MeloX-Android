@@ -32,6 +32,8 @@ data class QishuiSession(
 
 /** Qishui credentials never share another provider's cookie jar or preferences. */
 object QishuiSessionStore {
+    private var carGeneration = 0L
+    @Synchronized internal fun carRevision(): Long = carGeneration
     // Reuse the app-wide recovery path: some OEM keystores (notably older
     // EMUI builds) can reject an otherwise valid master key after an update.
     // A direct EncryptedSharedPreferences.create() then threw during startup
@@ -130,6 +132,7 @@ object QishuiSessionStore {
             .putString("nickname", nickname)
             .putString("avatar_url", avatarUrl)
             .apply()
+        carGeneration++
     }
 
     /** 在线 profile 补到的头像写回 session，供离线/失败路径读取。 */
@@ -151,6 +154,7 @@ object QishuiSessionStore {
             }
         }.remove("ticket").remove("guard_key").remove("guard_cert").remove("guard_ts_sign")
             .remove("access_code").remove("ticket_expires_at").apply()
+        carGeneration++
     }
 
     @Synchronized
@@ -159,5 +163,6 @@ object QishuiSessionStore {
             .remove("avatar_url").remove("ticket").remove("guard_key").remove("guard_cert").remove("guard_ts_sign")
             .remove("access_code").remove("ticket_expires_at")
             .remove("pc_user_id").remove("pc_nickname").remove("pc_avatar_url").remove("pc_identity_unknown").apply()
+        carGeneration++
     }
 }

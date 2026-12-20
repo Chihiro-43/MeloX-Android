@@ -3,48 +3,79 @@ package com.lladlam.melox.core.plugin
 import android.content.Context
 import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
+import com.lladlam.melox.core.provider.qishui.LegacyCarAdapter
 import com.lladlam.melox.core.provider.qishui.QishuiCarClient
 import com.lladlam.melox.core.provider.qishui.QishuiSession
+import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
 import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Fixed native reads for the selected car account. No ticket, upstream cursor, or owner is accepted from JS. */
+/** Fixed native operations for the selected car account. No ticket, upstream cursor, or owner is accepted from JS. */
 internal class ReviewedQishuiLibrary(private val context: Context, private val manifest: PluginManifest,
     private val archive: String, private val running: () -> Boolean) {
     companion object {
         val binding = Binding(MusicSource.Qishui, "org.melox.qishui", Regex("[1-9][0-9]{0,31}"),
             ReviewedMigrationPackages.approved(MusicSource.Qishui), "legacy_car_library")
-        val methods = setOf("accountSummary", "authenticationStatus", "userPlaylists", "playlistDetail")
+        private val libraryMethods = setOf("accountSummary", "authenticationStatus", "userPlaylists", "playlistDetail")
+        val favoriteMethods = setOf("isFavorite", "setFavorite")
+        val methods = libraryMethods + favoriteMethods
+
+        fun favoriteTarget(source: String, method: String, args: JSONArray, plan: JSONObject?): Pair<String, Boolean?> {
+            val writes = method == "setFavorite"
+            require(method in favoriteMethods && args.length() == (if (writes) 2 else 1)) { "INVALID_ARGUMENT" }
+            val track = args.getJSONObject(0)
+            val id = track.get("id") as? String ?: error("INVALID_ARGUMENT")
+            require(track.opt("source") == source && LegacyCarAdapter.favorites.accepts(id)) { "INVALID_ARGUMENT" }
+            if (!writes) {
+                require(plan == null) { "INVALID_ARGUMENT" }
+                return id to null
+            }
+            val favorite = args.get(1) as? Boolean ?: error("INVALID_ARGUMENT")
+            require(plan != null && plan.length() == 2 && plan.opt("id") == id && plan.opt("favorite") == favorite) { "INVALID_ARGUMENT" }
+            return id to favorite
+        }
     }
 
-    private class Window(val session: QishuiSession, val stamp: String?, val client: QishuiCarClient)
+    private class Window(val session: QishuiSession, val revision: Long, val stamp: String?, val client: QishuiCarClient)
     private val vault = PluginAccountVault(context, manifest.sourceId)
     private var window: Window? = null
 
-    fun currentSession(): QishuiSession? {
-        binding.initialize(context)
-        if (!running() || !binding.approved(archive) || !ReviewedQishuiMedia.authorized(manifest, archive) ||
-            PluginCapability.UserLibrary !in manifest.capabilities) return null
-        return ReviewedQishuiMedia.activeSession(context, vault.selected())
+    data class Pin(val session: QishuiSession, val revision: Long, val stamp: String?)
+
+    fun pin(method: String): Pin? {
+        val favorites = method in favoriteMethods
+        val gate = if (favorites) LegacyCarAdapter.favorites else binding
+        val capability = if (favorites) PluginCapability.Favorites else PluginCapability.UserLibrary
+        gate.initialize(context)
+        if (method !in methods || !running() || !gate.approved(archive) ||
+            !ReviewedQishuiMedia.authorized(manifest, archive) || capability !in manifest.capabilities) return null
+        val revision = QishuiSessionStore.carRevision()
+        val stamp = vault.sessionStamp()
+        val session = ReviewedQishuiMedia.activeSession(context, vault.selected()) ?: return null
+        if (revision != QishuiSessionStore.carRevision() || stamp != vault.sessionStamp()) return null
+        return Pin(session, revision, stamp)
     }
 
     @Synchronized
-    private fun client(before: QishuiSession): QishuiCarClient {
-        val stamp = vault.sessionStamp()
-        window?.takeIf { it.session == before && it.stamp == stamp }?.let { return it.client }
+    private fun client(pin: Pin): QishuiCarClient {
+        val before = pin.session
+        window?.takeIf { it.session == before && it.revision == pin.revision && it.stamp == pin.stamp }?.let { return it.client }
         fun pinned(): QishuiSession {
-            check(vault.sessionStamp() == stamp && currentSession() == before) { "CANCELLED" }
+            check(vault.sessionStamp() == pin.stamp &&
+                QishuiSessionStore.carRevision() == pin.revision &&
+                ReviewedQishuiMedia.activeSession(context, vault.selected()) == before) { "CANCELLED" }
             return before
         }
         val transport = com.lladlam.melox.core.network.MeloXHttpClient.shared.newBuilder()
             .followRedirects(false).followSslRedirects(false).build()
         // No Context here: an invocation holding the worker gate must not call an offline worker recursively.
-        return QishuiCarClient(::pinned, { before.carDeviceId }, httpClient = transport).also { window = Window(before, stamp, it) }
+        return QishuiCarClient(::pinned, { before.carDeviceId }, httpClient = transport).also { window = Window(before, pin.revision, pin.stamp, it) }
     }
 
-    suspend fun serve(before: QishuiSession, method: String, args: JSONArray, current: () -> Boolean): JSONObject {
-        fun checkCurrent() = check(current() && currentSession() == before) { "CANCELLED" }
+    suspend fun serve(pin: Pin, method: String, args: JSONArray, plan: JSONObject?, current: () -> Boolean): Any {
+        val before = pin.session
+        fun checkCurrent() = check(current()) { "CANCELLED" }
         checkCurrent()
         val result = when (method) {
             "accountSummary", "authenticationStatus" -> {
@@ -58,7 +89,7 @@ internal class ReviewedQishuiLibrary(private val context: Context, private val m
                 require(args.length() == 2)
                 val page = integer(args.get(0), 1..100)
                 val size = integer(args.get(1), 1..100)
-                val result = client(before).userPlaylists(page, size)
+                val result = client(pin).userPlaylists(page, size, current)
                 encodePage(page, size, result.total, result.hasMore, result.items.map(::playlist))
             }
             "playlistDetail" -> {
@@ -67,13 +98,23 @@ internal class ReviewedQishuiLibrary(private val context: Context, private val m
                 require(binding.accepts(id))
                 val page = integer(args.get(1), 1..100)
                 val size = integer(args.get(2), 1..100)
-                val car = client(before)
+                val car = client(pin)
                 // Load the account's collection index (cached per ticket) to resolve owners natively.
-                car.userPlaylists(1, 1)
+                car.userPlaylists(1, 1, current)
                 checkCurrent()
-                val detail = car.playlistDetail(MusicPlaylistSummary(MusicResourceId(MusicSource.Qishui, id), "歌单"), page, size)
+                val detail = car.playlistDetail(MusicPlaylistSummary(MusicResourceId(MusicSource.Qishui, id), "歌单"), page, size,
+                    strict = true, current = current)
                 JSONObject().put("summary", playlist(detail.summary)).put("tracks",
                     encodePage(page, size, detail.total, detail.hasMore == true, detail.tracks.map(::track)))
+            }
+            "isFavorite", "setFavorite" -> {
+                val (id, favorite) = favoriteTarget(manifest.sourceId.value, method, args, plan)
+                val car = client(pin)
+                if (favorite == null) car.isFavorite(id, current)
+                else {
+                    car.dispatchFavorite(before, id, favorite, current)
+                    JSONObject.NULL
+                }
             }
             else -> error("UNSUPPORTED_OPERATION")
         }

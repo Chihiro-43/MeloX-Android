@@ -144,7 +144,16 @@ class KugouProvider(
     ): MusicHomeFeed = guestCatalog.home(playlistLimit, newSongLimit, rankingLimit)
         ?: discovery.homeFeed(playlistLimit, newSongLimit, rankingLimit)
 
-    override suspend fun accountSummary(): MusicAccountSummary? = discovery.accountSummary()
+    private fun accountAt(expected: KugouSession): String? = expected.userId.toString()
+        .takeIf { expected.isLoggedIn && sessionProvider() == expected }
+
+    override suspend fun accountSummary(): MusicAccountSummary? {
+        val expected = sessionProvider()
+        if (!expected.isLoggedIn) return null
+        val linked = LinkedPluginLibrary.account(context, source, { LinkedPluginLibrary.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
+        val existing = discovery.accountSummary(expected) ?: return null
+        return existing.copy(displayName = linked?.displayName ?: existing.displayName, avatarUrl = linked?.avatarUrl)
+    }
 
     /**
      * 酷狗没有公开的「用户详情/头像」接口（要 /service/user/detail + 签名，逆向风险高），
@@ -154,16 +163,27 @@ class KugouProvider(
         accountSummary()?.let { ProviderAccountProfile(it.id, it.displayName, it.avatarUrl) }
 
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        LinkedPluginLibrary.playlists(context, source, page, pageSize) {
-            sessionProvider().takeIf { it.isLoggedIn }?.userId?.toString()
-        } ?: discovery.userPlaylists(page, pageSize)
+        userPlaylistsAt(sessionProvider(), page, pageSize)
+
+    private suspend fun userPlaylistsAt(expected: KugouSession, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
+        val library = LinkedPluginLibrary.playlists(context, source, page, pageSize,
+            { LinkedPluginLibrary.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
+            ?: discovery.userPlaylists(page, pageSize, expected)
+        check(sessionProvider() == expected) { "酷狗账号已切换，请刷新" }
+        val scope = LinkedPluginLibrary.kugouScope(source, expected)
+        return library.copy(items = library.items.map { it.copy(privateLibraryScope = scope) })
+    }
 
     override suspend fun aggregationTracks(page: Int, pageSize: Int): MusicPage<MusicTrack> {
-        val playlists = discovery.userPlaylists(page = 1, pageSize = 20).items
-        val tracks = playlists.flatMap { playlist ->
-            runCatching { this@KugouProvider.playlistDetail(playlist, page = 1, pageSize = pageSize).tracks }
-                .getOrDefault(emptyList())
+        val expected = sessionProvider()
+        val collections = userPlaylistsAt(expected, page = 1, pageSize = 20).items
+        val tracks = collections.flatMap { playlist ->
+            check(sessionProvider() == expected) { "酷狗账号已切换，请刷新" }
+            try { playlistDetailAt(playlist, page = 1, pageSize = pageSize, expected = expected).tracks }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { emptyList() }
         }.distinctBy { it.id.value }
+        check(sessionProvider() == expected) { "酷狗账号已切换，请刷新" }
         return MusicPage(tracks, page, pageSize, tracks.size.toLong())
     }
 
@@ -171,8 +191,17 @@ class KugouProvider(
         playlist: MusicPlaylistSummary,
         page: Int,
         pageSize: Int,
-    ): MusicPlaylistDetail =
-        guestCatalog.playlistDetail(playlist, page, pageSize) ?: playlists.detail(playlist, page, pageSize)
+    ): MusicPlaylistDetail = playlistDetailAt(playlist, page, pageSize, sessionProvider())
+
+    private suspend fun playlistDetailAt(playlist: MusicPlaylistSummary, page: Int, pageSize: Int, expected: KugouSession): MusicPlaylistDetail {
+        val scope = playlist.privateLibraryScope
+        if (scope == null) return guestCatalog.playlistDetail(playlist, page, pageSize)
+            ?: playlists.detail(playlist, page, pageSize, expected)
+        check(accountAt(expected) != null && scope == LinkedPluginLibrary.kugouScope(source, expected)) { "酷狗账号已切换，请刷新歌单" }
+        return LinkedPluginLibrary.detail(context, playlist, page, pageSize,
+            { LinkedPluginLibrary.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
+            ?: playlists.detail(playlist, page, pageSize, expected)
+    }
 
     override suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
         playlistWrites.writablePlaylists(page, pageSize)

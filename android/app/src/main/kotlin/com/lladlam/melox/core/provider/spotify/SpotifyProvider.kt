@@ -169,6 +169,23 @@ class SpotifyProvider(
         librespot.invalidate()
     }
 
+    private suspend fun reviewedMedia(track: MusicTrack, quality: AudioQualityTier, download: Boolean): PlaybackResolution.Playable? {
+        val gate = com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.binding
+        if (track.id.sourceId.builtIn != source || !gate.accepts(track.id.value) ||
+            track.availability in setOf(com.lladlam.melox.core.music.model.TrackAvailability.PreviewOnly,
+                com.lladlam.melox.core.music.model.TrackAvailability.Unavailable)) return null
+        val before = SpotifySessionStore.read(appContext)
+        if (before.accountId.isBlank()) return null
+        val result = LegacySpotifySearch.readScoped(appContext, gate,
+            if (download) MusicCapability.Download else MusicCapability.Playback) { current ->
+            val mapped = track.copy(id = MusicResourceId(gate.source, track.id.value))
+            if (download) resolveDownload(mapped, quality, current) else resolvePlayback(mapped, quality, current)
+        }
+        check(SpotifySessionStore.read(appContext).accountId == before.accountId) { "Spotify 账号已切换" }
+        val playable = result as? PlaybackResolution.Playable ?: return null
+        return playable.takeIf { it.nativeSpotifyFile != null && it.nativeMediaCurrent?.invoke() == true }
+    }
+
     /**
      * Real Spotify playback through librespot. Falls back to the existing
      * cross-source matching only when the Access Point is unavailable.
@@ -178,6 +195,7 @@ class SpotifyProvider(
             if (track.id.sourceId.builtIn != MusicSource.Spotify) {
                 return@coroutineScope PlaybackResolution.Unavailable("Spotify provider 只能解析 Spotify 曲目")
             }
+            reviewedMedia(track, quality, download = false)?.let { return@coroutineScope it }
             val raw = SpotifySessionStore.read(appContext)
             if (!raw.isLoggedIn) {
                 return@coroutineScope PlaybackResolution.LoginRequired
@@ -208,6 +226,7 @@ class SpotifyProvider(
         if (track.id.sourceId.builtIn != MusicSource.Spotify) {
             return PlaybackResolution.Unavailable("Spotify provider 只能下载 Spotify 曲目")
         }
+        reviewedMedia(track, quality, download = true)?.let { return it }
         val before = SpotifySessionStore.read(appContext)
         if (!before.isLoggedIn) return PlaybackResolution.LoginRequired
         // Unverified queued tasks must not adopt whichever account signs in before retry.

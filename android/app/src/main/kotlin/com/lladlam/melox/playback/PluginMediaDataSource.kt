@@ -14,6 +14,7 @@ import java.io.IOException
 internal data class PluginMediaRequest(val provider: PluginMusicProvider, val registry: MusicProviderRegistry, val generation: Long,
     val credentialRequested: Boolean = false, val reResolve: (() -> DataSpec)? = null,
     val localTrackId: String? = null,
+    val nativeSpotifyUri: Uri? = null,
     val remainsApproved: () -> Boolean = { true })
 
 /** Host-only authorization for an existing native media transport. Not a plugin credential. */
@@ -49,7 +50,12 @@ class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSour
         val source = if (request != null) {
             checkEnabled(request)
             val localId = request.localTrackId
-            if (localId != null) {
+            if (request.nativeSpotifyUri != null) {
+                if (request.provider.sourceId != com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.binding.source ||
+                    request.nativeSpotifyUri.scheme != "file" || request.nativeSpotifyUri != dataSpec.uri || request.credentialRequested)
+                    throw IOException("Spotify media file no longer authorized")
+                fallback.createDataSource()
+            } else if (localId != null) {
                 if (request.provider.localPlayback(localId) != dataSpec.uri) throw IOException("Local track no longer available")
                 fallback.createDataSource()
             } else {

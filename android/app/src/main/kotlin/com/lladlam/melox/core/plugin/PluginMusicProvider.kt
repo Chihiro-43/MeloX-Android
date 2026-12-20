@@ -55,6 +55,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     internal fun mediaBroker(expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker =
         (runtime as? PluginRuntime)?.mediaBroker(expectedAccountScope, stillCurrent)
             ?: PluginHttpBroker(manifest, accountCurrent = stillCurrent)
+    internal fun kugouLibraryScope(): String? = (runtime as? PluginRuntime)?.kugouLibraryScope()
     internal fun downloadResumeScope(): String? = (runtime as? PluginRuntime)?.downloadResumeScope()
     internal fun requestAuthorizationRefresh() { (runtime as? PluginRuntime)?.requestAuthorizationRefresh() }
 
@@ -200,10 +201,20 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     internal suspend fun playlists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
         catalogPage(PluginCapability.Playlists, "playlists", null, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
     override suspend fun writablePlaylists(page: Int, pageSize: Int) = writablePlaylists(page, pageSize, null)
-    internal suspend fun writablePlaylists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?): MusicPage<MusicPlaylistSummary> = codec.page(
-        catalogPage(PluginCapability.PlaylistWrite, "writablePlaylists", null, page, pageSize, stillCurrent), page, pageSize,
-    ) { value -> codec.playlist(value).copy(isEditable = true) }
-
+    internal suspend fun writablePlaylists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?): MusicPage<MusicPlaylistSummary> {
+        suspend fun load(guard: (() -> Boolean)?) = codec.page(
+            catalogPage(PluginCapability.PlaylistWrite, "writablePlaylists", null, page, pageSize, guard), page, pageSize
+        ) { codec.playlist(it).copy(isEditable = true) }
+        if (sourceId != ReviewedQQPlaylistWrite.binding.source) return load(stillCurrent)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val host = runtime as? PluginRuntime ?: error("UNSUPPORTED_OPERATION")
+            val scope = checkNotNull(host.qqPlaylistScope()) { "LOGIN_REQUIRED" }
+            fun current() = stillCurrent?.invoke() != false && host.qqPlaylistScope() == scope
+            val pageModel = load(::current)
+            check(current()) { "CANCELLED" }
+            pageModel.copy(items = pageModel.items.map { it.copy(playlistWriteScope = ReviewedQQPlaylistWrite.rowScope(scope, it.id.value)) })
+        }
+    }
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary = createPlaylist(name, null)
 
     internal suspend fun createPlaylist(name: String, stillCurrent: (() -> Boolean)?): MusicPlaylistSummary {
@@ -269,7 +280,14 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         require(playlist.id.sourceId == sourceId && playlist.isEditable == true) { "playlist is not writable for this source" }
         require(playlist.id.value.toByteArray(Charsets.UTF_8).size <= 4096 &&
             track.id.value.toByteArray(Charsets.UTF_8).size <= 4096) { "resource id too large" }
-        call(PluginCapability.PlaylistWrite, "addTrackToPlaylist", trackJson(track), playlist.id.value, stillCurrent = stillCurrent)
+        if (sourceId == ReviewedQQPlaylistWrite.binding.source) {
+            val host = runtime as? PluginRuntime ?: error("UNSUPPORTED_OPERATION")
+            val scope = checkNotNull(playlist.playlistWriteScope) { "NOT_FOUND" }
+            val raw = call(PluginCapability.PlaylistWrite, "addTrackToPlaylist", trackJson(track), playlist.id.value,
+                stillCurrent = { stillCurrent?.invoke() != false &&
+                    host.qqPlaylistScope()?.let { ReviewedQQPlaylistWrite.rowScope(it, playlist.id.value) } == scope })
+            check(raw == "null") { "WRITE_OUTCOME_UNKNOWN" }
+        } else call(PluginCapability.PlaylistWrite, "addTrackToPlaylist", trackJson(track), playlist.id.value, stillCurrent = stillCurrent)
     }
 
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) = searchPlaylists(query, page, pageSize, null)
@@ -298,14 +316,34 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     internal suspend fun playlistDetail(
         playlist: MusicPlaylistSummary, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?,
     ): MusicPlaylistDetail {
-        val value = detail(PluginCapability.Playlists, "playlistDetail", playlist.id, page, pageSize, stillCurrent)
-        val summary = codec.playlist(value.getJSONObject("summary")); require(summary.id == playlist.id)
+        val scope = playlist.privateLibraryScope
+        val value = if (scope != null) {
+            require(runtime is PluginRuntime && playlist.id.sourceId == sourceId && PluginCapability.Playlists in manifest.capabilities)
+            check(playlist.privateCollectionId == playlist.id.value) { "NOT_FOUND" }
+            val raw = runtime.invokeGuarded("playlistDetail", JSONArray().put(playlist.id.value).put(page).put(pageSize), stillCurrent, scope)
+            PluginWireContract.check("playlistDetail", raw)
+            JSONObject(raw)
+        } else detail(PluginCapability.Playlists, "playlistDetail", playlist.id, page, pageSize, stillCurrent)
+        val summary = codec.playlist(value.getJSONObject("summary")).copy(privateLibraryScope = scope, privateCollectionId = playlist.privateCollectionId); require(summary.id == playlist.id)
         val tracks = codec.tracks(value.getJSONObject("tracks"), page, pageSize)
         val memberIds = value.optJSONArray("memberIds")?.let { members ->
             List(members.length()) { index -> members.getString(index) }
         }
         return MusicPlaylistDetail(summary, tracks.items, tracks.total, tracks.hasMore, memberIds, preservesRepeatedTracks = true)
     }
+    internal suspend fun reviewedLegacyYouTubeDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int,
+        current: () -> Boolean): MusicPlaylistDetail {
+        val binding = com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeLibrary.binding
+        require(runtime is PluginRuntime && sourceId == binding.source && binding.approved(archiveDigest)) { "PERMISSION_DENIED" }
+        val value = detail(PluginCapability.Playlists, "playlistDetail", playlist.id, page, pageSize, current)
+        val row = value.getJSONObject("summary")
+        val summary = codec.playlist(row).copy(isEditable = row.opt("isEditable") == true)
+        require(summary.id == playlist.id)
+        val tracks = codec.tracks(value.getJSONObject("tracks"), page, pageSize)
+        val members = value.optJSONArray("memberIds")?.let { array -> List(array.length()) { array.getString(it) } }
+        return MusicPlaylistDetail(summary, tracks.items, tracks.total, tracks.hasMore, members, preservesRepeatedTracks = true)
+    }
+
     override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail =
         albumDetail(album, page, pageSize, null)
 
@@ -348,8 +386,22 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
         userPlaylists(page, pageSize, null)
 
-    internal suspend fun userPlaylists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
-        catalogPage(PluginCapability.UserLibrary, "userPlaylists", null, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
+    internal suspend fun userPlaylists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?): MusicPage<MusicPlaylistSummary> {
+        suspend fun decode(guard: (() -> Boolean)?) = codec.page(
+            catalogPage(PluginCapability.UserLibrary, "userPlaylists", null, page, pageSize, guard), page, pageSize, codec::playlist)
+        if ((runtime as? PluginRuntime)?.usesKugouPrivateLibrary() != true) return decode(stillCurrent)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val scope = checkNotNull(kugouLibraryScope()) { "LOGIN_REQUIRED" }
+            fun pinned() = stillCurrent?.invoke() != false && scope == kugouLibraryScope()
+            val decoded = codec.page(catalogPage(PluginCapability.UserLibrary, "userPlaylists", null, page, pageSize, ::pinned), page, pageSize) { json ->
+                val row = codec.playlist(json)
+                val globalId = (json.opt("privateCollectionId") as? String)?.takeIf { it == row.id.value && it.matches(Regex("[A-Za-z0-9_-]{1,128}")) }
+                row.copy(privateLibraryScope = scope, privateCollectionId = globalId)
+            }
+            check(pinned()) { "CANCELLED" }
+            decoded
+        }
+    }
     internal suspend fun reviewedLegacyYouTubePlaylists(page: Int, pageSize: Int, current: () -> Boolean): MusicPage<MusicPlaylistSummary> {
         val binding = com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeLibrary.binding
         require(runtime is PluginRuntime && sourceId == binding.source && binding.approved(archiveDigest)) { "PERMISSION_DENIED" }
@@ -363,6 +415,18 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override suspend fun followedArtists(page: Int, pageSize: Int) = followedArtists(page, pageSize, null)
     internal suspend fun followedArtists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
         catalogPage(PluginCapability.UserLibrary, "followedArtists", null, page, pageSize, stillCurrent), page, pageSize, codec::artist)
+    internal suspend fun bindFavoriteInteraction(): (() -> Boolean)? {
+        if (sourceId != ReviewedQQPlaylistWrite.binding.source) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val host = runtime as? PluginRuntime ?: error("UNSUPPORTED_OPERATION")
+            val scope = checkNotNull(host.qqPlaylistScope("isFavorite")) { "LOGIN_REQUIRED" }
+            val active: () -> Boolean = {
+                host.qqPlaylistScope("isFavorite") == scope && host.qqPlaylistScope("setFavorite") == scope
+            }
+            active
+        }
+    }
+
     override suspend fun isFavorite(track: MusicTrack): Boolean = isFavorite(track, null)
 
     internal suspend fun isFavorite(track: MusicTrack, stillCurrent: (() -> Boolean)?): Boolean {
@@ -422,10 +486,31 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         if (!allowForeignTrack) checkTrack(track)
         val host = runtime as? PluginRuntime
         val mediaCurrent = host?.captureNativeMediaSession(method)
-        val result = JSONObject(call(capability, method, trackJson(track), wire(quality.name), stillCurrent = stillCurrent))
+        val bilibili = host?.captureBilibiliMedia(method, track)
+        val netease = host?.captureNeteaseMedia(method)
+        val spotify = host?.captureSpotifyMedia(method, stillCurrent)
+        val input = trackJson(track).apply {
+            bilibili?.let { put("bilibiliMediaTarget", it.target.json()) }
+            netease?.maxQuality?.let { put("neteaseMaxQuality", it) }
+            if (spotify != null) put("spotifyNativeMediaAvailable", true)
+        }
+        val accountBoundMedia = bilibili != null || netease != null || spotify != null
+        val current: (() -> Boolean)? = if (accountBoundMedia) ({
+            bilibili?.current?.invoke() != false && netease?.current?.invoke() != false && spotify?.current?.invoke() != false &&
+                stillCurrent?.invoke() != false
+        }) else stillCurrent
+        val result = JSONObject(call(capability, method, input, wire(quality.name), stillCurrent = current))
         require(result.opt("type") is String) { "resolution type must be a string" }
+        if (sourceId == ReviewedSpotifyMedia.binding.source && method in setOf("resolvePlayback", "resolveDownload")) {
+            require(result.opt("type") !in setOf("playable", "preview", "localTrack")) { "PERMISSION_DENIED" }
+        }
         return when (result.getString("type")) {
             "nativeAccountMedia" -> {
+                if (sourceId == ReviewedSpotifyMedia.binding.source) {
+                    ReviewedSpotifyMedia.checkReference(track, result, method)
+                    check(host != null && spotify != null && spotify.current()) { "PERMISSION_DENIED" }
+                    return host.spotifyMedia(track, quality, spotify)
+                }
                 ReviewedKugouMedia.checkReference(track, result, method)
                 check(host != null && mediaCurrent != null) { "PERMISSION_DENIED" }
                 check(mediaCurrent()) { "CANCELLED" }
@@ -436,8 +521,8 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             "localTrack" -> {
                 require(method == "resolvePlayback" && PluginCapability.LocalMedia in manifest.capabilities &&
                     result.getString("id") == track.id.value) { "PERMISSION_DENIED" }
-                val uri = localPlayback(track.id.value) ?: return PlaybackResolution.Unavailable("本地歌曲已移除")
-                PlaybackResolution.Playable(uri.toString(), requestedQuality = quality)
+                val lease = host?.localPlaybackLease(track.id.value) ?: return PlaybackResolution.Unavailable("本地歌曲已移除或无法读取")
+                PlaybackResolution.Playable(lease.first.toString(), requestedQuality = quality, nativeMediaCurrent = lease.second)
             }
             "playable" -> {
                 val url = result.getString("url")
@@ -461,20 +546,28 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
                 require(expires == null || expires > System.currentTimeMillis()) { "expired playback URL" }
                 val format = if (result.has("format")) { require(result.opt("format") is String); result.getString("format").also { require(it.length <= 64) } } else null
                 PluginMediaFormats.check(url, format, result.has("drm") || result.has("licenseUrl"))
-                PlaybackResolution.Playable(url, headers, quality,
-                    actualQuality = result.optString("actualQuality").takeIf { it.isNotEmpty() }?.let { value ->
-                        AudioQualityTier.entries.firstOrNull { wire(it.name) == value } ?: error("invalid quality")
-                    }, bitrate = optionalNumber(result, "bitrate", Int.MAX_VALUE.toLong())?.toInt(),
+                val actual = result.optString("actualQuality").takeIf { it.isNotEmpty() }?.let { value ->
+                    AudioQualityTier.entries.firstOrNull { wire(it.name) == value } ?: error("invalid quality")
+                }
+                if (netease != null) {
+                    val limit = if (netease.maxQuality == "high") minOf(quality, AudioQualityTier.High) else quality
+                    require(actual == null && method != "resolveDownload" || actual != null && actual <= limit) { "INVALID_ARGUMENT" }
+                    if (method == "resolveDownload") require(format != null) { "INVALID_ARGUMENT" }
+                    require(!hasCredentialRef) { "PERMISSION_DENIED" }
+                }
+                PlaybackResolution.Playable(url, headers, quality, actualQuality = actual,
+                    bitrate = optionalNumber(result, "bitrate", Int.MAX_VALUE.toLong())?.toInt(),
                     format = format, expiresAtEpochMs = expires, credentialReference = if (result.has("credential")) {
                         require(!allowExternalMedia) { "resolver media cannot use host credentials" }
                         require(result.opt("credential") == "active" && (manifest.usesLan || manifest.authentication?.type in setOf("apiToken", "oauth2Pkce", "session"))) { "invalid media credential reference" }
                         "active"
-                    } else null)
+                    } else null, nativeMediaCurrent = if (accountBoundMedia) current else null)
             }
             "preview" -> {
                 val url = result.getString("url"); validateMediaUrl(url, allowExternalMedia)
                 PluginMediaFormats.check(url, drm = result.has("drm") || result.has("licenseUrl"))
-                PlaybackResolution.Preview(url, optionalNumber(result, "durationMs", 86_400_000))
+                PlaybackResolution.Preview(url, optionalNumber(result, "durationMs", 86_400_000),
+                    nativeMediaCurrent = if (accountBoundMedia) current else null)
             }
             "loginRequired" -> PlaybackResolution.LoginRequired
             "subscriptionRequired" -> PlaybackResolution.SubscriptionRequired

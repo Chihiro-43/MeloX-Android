@@ -15,6 +15,16 @@ import org.junit.Test
 import org.json.JSONObject
 
 class NeteaseQualityClientPolicyTest {
+    @Test fun nativeDownloadRequiresTheExactUniqueSongAndSuccessfulRow() {
+        val intended = 9007199254740993L
+        val response = JSONObject("""{"data":[{"id":17,"code":200},{"id":"9007199254740993","code":200}]}""")
+        assertEquals(intended, NeteaseQualityClient.exactDownloadRow(response, intended)?.getLong("id"))
+        assertNull(NeteaseQualityClient.exactDownloadRow(response, 18))
+        assertNull(NeteaseQualityClient.exactDownloadRow(JSONObject("""{"data":{"id":"9007199254740993","code":403}}"""), intended))
+        response.getJSONArray("data").put(JSONObject().put("id", intended).put("code", 200))
+        assertNull(NeteaseQualityClient.exactDownloadRow(response, intended))
+    }
+
     @Test
     fun detailMatchesTopLevelPrivilegeBySongIdAndMergesFlags() {
         val availability = NeteaseQualityClient.parseAvailability(

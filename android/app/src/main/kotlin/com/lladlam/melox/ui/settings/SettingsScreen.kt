@@ -490,7 +490,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(20.dp))
 
         if (normalized.isBlank() || stringResource(R.string.settings_account_keywords).contains(normalized)) {
-            if (sourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginServiceSection() else SettingsAccountCard(
+            if (sourceId.builtIn == null) com.lladlam.melox.ui.provider.SelectedPluginServicesCard(sourceId, onOpenServices) else SettingsAccountCard(
                 source = sourceId.builtIn ?: source,
                 revision = accountRevision,
                 session = session,

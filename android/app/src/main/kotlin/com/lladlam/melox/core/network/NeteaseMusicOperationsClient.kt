@@ -854,6 +854,7 @@ private val NON_IDEMPOTENT_API_MARKERS = listOf(
 private val READ_ONLY_NETEASE_API_SUFFIXES = listOf("/get", "/check", "/list", "/detail", "/query", "/status")
 
 internal fun isNonIdempotentNeteaseApi(uri: String): Boolean {
+    if (uri in setOf("/api/sms/captcha/sent", "/api/w/login/cellphone")) return true
     val path = uri.substringBefore('?').trimEnd('/')
     if (READ_ONLY_NETEASE_API_SUFFIXES.any(path::endsWith)) return false
     if (path.contains("/comments/") || path.contains("/comments?")) return false

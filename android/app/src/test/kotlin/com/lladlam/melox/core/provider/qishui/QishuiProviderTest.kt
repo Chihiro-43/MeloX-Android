@@ -92,6 +92,29 @@ class QishuiProviderTest {
         assertFalse(api.search("测试", 2, 30).hasMore)
     }
 
+    @Test fun fallbackDoesNotSwitchTransportHalfwayThroughSearch() = runBlocking {
+        val anonymous = QishuiSession()
+        val paths = mutableListOf<String>()
+        val provider = QishuiProvider({ anonymous }, client { request ->
+            val path = request.url.encodedPath
+            paths += path
+            when {
+                path.endsWith("/client/token/get/") -> """{"client_token":"test-client"}"""
+                path.endsWith("/search/") -> {
+                    val body = okio.Buffer().also { request.body!!.writeTo(it) }
+                    val cursor = JSONObject(body.readUtf8()).getString("cursor")
+                    if (cursor != "0") throw java.io.IOException("car continuation failed")
+                    """{"data":{"result_groups":[{"id":"tracks","has_more":true,"data":[{"entity":{"track":{"base_info":{"id":"$trackId","name":"测试歌曲"}}}}]}]}}"""
+                }
+                else -> error("must not switch a car continuation to PC")
+            }
+        })
+        assertEquals(trackId, provider.searchSongs("汽水", 1, 30).items.single().id.value)
+        assertTrue(runCatching { provider.searchSongs("汽水", 2, 30) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(2, paths.count { it.endsWith("/search/") })
+        assertFalse(paths.any { it.endsWith("/luna/pc/search/track") })
+    }
+
     @Test fun anonymousLibraryRequiresLogin() {
         val api = QishuiApiClient({ QishuiSession() }, client { fail("Must not send signed-out library request"); "{}" })
         assertThrows(java.io.IOException::class.java) { runBlocking { api.userPlaylists(1, 30) } }

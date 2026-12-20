@@ -2,6 +2,10 @@ package com.lladlam.melox.core.plugin
 
 import android.content.Context
 import android.os.SystemClock
+import com.lladlam.melox.core.account.NeteaseSessionStore
+import com.lladlam.melox.core.network.NeteasePhoneAuthClient
+import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.core.remoteconfig.MeloXRemoteConfigPolicy
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.provider.kugou.*
 import com.lladlam.melox.core.provider.kuwo.KuwoPhoneAuthClient
@@ -19,9 +23,11 @@ internal class PluginNativeSignIn private constructor(
     context: Context, private val manager: PluginManager, private val installed: PluginManager.State,
     private val mode: Mode, private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) : Closeable {
-    enum class Mode(val wire: String) { QQ("qqQr"), WeChat("wechatQr"), Kugou("kugouQr"), Kuwo("kuwoSms"),
-        YouTubeWeb("youtubeWeb"), YouTubeChannel("youtubeChannel"), QishuiCar("qishuiCar") }
-    enum class Status { Idle, Waiting, Scanned, Ready, Expired, Rejected }
+    enum class Mode(val wire: String) { QQ("qqQr"), WeChat("wechatQr"), QQSms("qqSms"), Kugou("kugouQr"), Kuwo("kuwoSms"), NeteaseSms("neteaseSms"),
+        YouTubeWeb("youtubeWeb"), YouTubeChannel("youtubeChannel"), QishuiCar("qishuiCar");
+        val usesSms get() = this in setOf(QQSms, Kuwo, NeteaseSms)
+    }
+    enum class Status { Idle, Waiting, Scanned, Ready, Expired, Rejected, SecurityCheck }
     sealed interface Image {
         class Encoded(val bytes: ByteArray) : Image
         class Text(val value: String) : Image
@@ -52,7 +58,9 @@ internal class PluginNativeSignIn private constructor(
     private val lock = Mutex()
     @Volatile private var closed = false
     @Volatile private var transaction: Transaction? = null
-    private var nextSms = 0L
+    private var qqSmsClient: QQMusicPhoneAuthClient? = null
+    private var neteaseSmsClient: NeteasePhoneAuthClient? = null
+    private var securityCheck: Pair<Long, String>? = null
     private val qq by lazy { QQMusicQrLoginClient() }
     private val kuwo by lazy { KuwoPhoneAuthClient() }
     private val kg by lazy {
@@ -64,6 +72,7 @@ internal class PluginNativeSignIn private constructor(
     }
 
     private fun current() = !closed && manager.plugins.value[source] === installed && allowed(installed, mode) &&
+        (mode != Mode.NeteaseSms || MeloXRemoteConfigPolicy.capabilityEnabled(app, "netease_phone_login")) &&
         vault.sessionStamp() == stamp && (priorCar == null || QishuiSessionStore.read(app) == priorCar)
     private fun checkCurrent(expected: Transaction? = null) {
         check(current() && (expected == null || transaction === expected && clock() < expected.until)) { "AUTH_EXPIRED" }
@@ -79,7 +88,7 @@ internal class PluginNativeSignIn private constructor(
 
     suspend fun begin(): View = lock.withLock {
         checkCurrent()
-        require(mode != Mode.Kuwo)
+        require(!mode.usesSms)
         val tx = Transaction(clock() + if (mode == Mode.QishuiCar) 300_000L else 180_000L)
         transaction = tx
         try {
@@ -107,7 +116,7 @@ internal class PluginNativeSignIn private constructor(
                     tx.qr = CarChallenge(created, car.createGuard())
                     tx.image = Image.Encoded(pixels)
                 }
-                Mode.Kuwo, Mode.YouTubeWeb, Mode.YouTubeChannel -> error("UNSUPPORTED_OPERATION")
+                Mode.QQSms, Mode.Kuwo, Mode.NeteaseSms, Mode.YouTubeWeb, Mode.YouTubeChannel -> error("UNSUPPORTED_OPERATION")
             }
             View(Status.Waiting, tx.image)
         } catch (e: Throwable) {
@@ -120,7 +129,7 @@ internal class PluginNativeSignIn private constructor(
         checkCurrent()
         val tx = transaction ?: return@withLock View(Status.Idle)
         if (clock() >= tx.until) return@withLock View(Status.Expired).finishIfTerminal(tx)
-        if (tx.status == Status.Ready || mode == Mode.Kuwo) return@withLock View(tx.status, tx.image)
+        if (tx.status == Status.Ready || mode.usesSms) return@withLock View(tx.status, tx.image)
         try {
             val status = when (val qr = tx.qr) {
                 is QQMusicQrLoginSession -> when (val state = qq.checkSession(qr)) {
@@ -186,30 +195,80 @@ internal class PluginNativeSignIn private constructor(
     }
 
     suspend fun requestSms(phone: String): View = lock.withLock {
-        require(mode == Mode.Kuwo && phone.matches(Regex("[0-9]{5,15}"))) { "INVALID_ARGUMENT" }
+        val pattern = if (mode == Mode.QQSms || mode == Mode.NeteaseSms) Regex("1[0-9]{10}") else Regex("[0-9]{5,15}")
+        require(mode.usesSms && pattern.matches(phone)) { "INVALID_ARGUMENT" }
         checkCurrent()
-        check(clock() >= nextSms) { "RATE_LIMITED" }
-        nextSms = clock() + 60_000
+        reserveSms(mode, clock())
         transaction = null
-        kuwo.sendCode(phone)
+        securityCheck = null
+        try {
+            if (mode == Mode.QQSms) {
+                val client = QQMusicPhoneAuthClient().also { qqSmsClient = it }
+                client.sendCode("86", phone)
+            } else if (mode == Mode.NeteaseSms) {
+                neteaseSmsClient = null
+                val deadline = clock() + 180_000L
+                val client = NeteasePhoneAuthClient(current = { current() && clock() < deadline })
+                client.sendCode("86", phone)
+                neteaseSmsClient = client
+            } else kuwo.sendCode(phone)
+        } catch (challenge: QQMusicSecurityChallengeException) { return@withLock securityView(challenge) }
         checkCurrent()
         transaction = Transaction(clock() + 180_000).also { it.phone = phone }
         View(Status.Waiting)
     }
+
     suspend fun verifySms(code: String): View = lock.withLock {
-        require(mode == Mode.Kuwo && code.matches(Regex("[0-9]{4,8}"))) { "INVALID_ARGUMENT" }
+        require(mode.usesSms && code.matches(Regex("[0-9]{4,8}"))) { "INVALID_ARGUMENT" }
         val old = checkNotNull(transaction) { "AUTH_EXPIRED" }
         checkCurrent(old)
         val phone = checkNotNull(old.phone) { "AUTH_EXPIRED" }
-        // Consume the challenge before the potentially ambiguous write.
         old.phone = null
-        val result = kuwo.login(phone, code)
+        val checked = if (mode == Mode.QQSms) {
+            val client = checkNotNull(qqSmsClient) { "AUTH_EXPIRED" }
+            qqSmsClient = null
+            val raw = try { client.login("86", phone, code) }
+            catch (challenge: QQMusicSecurityChallengeException) { return@withLock securityView(challenge) }
+            val result = QQMusicSessionStore.parse(raw)
+            require(result.isLoggedIn) { "AUTH_EXPIRED" }
+            credential(result.uin, mapOf("uin" to result.uin, "qm_keyst" to result.musicKey))
+        } else if (mode == Mode.NeteaseSms) {
+            val client = checkNotNull(neteaseSmsClient) { "AUTH_EXPIRED" }
+            neteaseSmsClient = null
+            val raw = client.login("86", phone, code)
+            checkCurrent(old)
+            val token = neteaseToken(raw) ?: error("AUTH_EXPIRED")
+            val profile = NeteaseSearchClient().accountProfile("MUSIC_U=$token")
+            check(profile.userId > 0L) { "AUTH_EXPIRED" }
+            Credential(profile.userId.toString(), mapOf("MUSIC_U" to token))
+        } else {
+            val result = kuwo.login(phone, code)
+            require(result.isLoggedIn) { "AUTH_EXPIRED" }
+            credential(result.userId, mapOf("uid" to result.userId, "loginSid" to result.token))
+        }
         checkCurrent(old)
-        require(result.isLoggedIn)
-        old.credential = credential(result.userId, mapOf("uid" to result.userId, "loginSid" to result.token))
+        old.credential = checked
         old.status = Status.Ready
         View(Status.Ready)
     }
+
+    private fun securityView(challenge: QQMusicSecurityChallengeException): View {
+        checkCurrent()
+        transaction = null
+        qqSmsClient = null
+        securityCheck = (clock() + 180_000) to (verifiedQQSecurityUrl(challenge.securityUrl) ?: error("PERMISSION_DENIED"))
+        return View(Status.SecurityCheck)
+    }
+
+    suspend fun takeSecurityCheck(): String = lock.withLock {
+        require(mode == Mode.QQSms)
+        checkCurrent()
+        val pending = checkNotNull(securityCheck) { "AUTH_EXPIRED" }
+        securityCheck = null
+        check(clock() < pending.first) { "AUTH_EXPIRED" }
+        pending.second
+    }
+
     suspend fun confirm() = withContext(Dispatchers.IO) {
         lock.withLock {
             val tx = checkNotNull(transaction) { "AUTH_EXPIRED" }
@@ -241,7 +300,10 @@ internal class PluginNativeSignIn private constructor(
                     }
                 } else {
                     val selected = checkNotNull(credential)
-                    vault.importSessionAndActivate("${binding.displayName} · ${selected.accountId}", selected.fields, auth, selected.accountId)
+                    if (mode == Mode.NeteaseSms) {
+                        check(MeloXRemoteConfigPolicy.capabilityEnabled(app, "netease_phone_login")) { "PERMISSION_DENIED" }
+                        vault.importTokenAndActivate("${binding.displayName} · ${selected.accountId}", selected.fields.getValue("MUSIC_U"), auth, selected.accountId)
+                    } else vault.importSessionAndActivate("${binding.displayName} · ${selected.accountId}", selected.fields, auth, selected.accountId)
                 }
             }
         }
@@ -250,14 +312,33 @@ internal class PluginNativeSignIn private constructor(
         if (id.isBlank() || values.keys != auth.fields.toSet() || !LegacyAccountLink.validFields(source, values)) throw IOException("AUTH_EXPIRED")
         return Credential(id, values)
     }
-    override fun close() { closed = true; transaction = null }
+    override fun close() { closed = true; transaction = null; qqSmsClient = null; neteaseSmsClient = null; securityCheck = null }
 
     companion object {
+        private val nextSms = mutableMapOf<Mode, Long>()
+
+        private fun reserveSms(mode: Mode, now: Long) = synchronized(nextSms) {
+            check(now >= (nextSms[mode] ?: 0L)) { "RATE_LIMITED" }
+            nextSms[mode] = now + 60_000L
+        }
+
+        internal fun neteaseToken(raw: String): String? = NeteaseSessionStore.parseCookie(raw)["MUSIC_U"]?.takeIf { token ->
+            token.length in 1..4096 && token.all { it.code in 33..126 && it !in ";,\\\"" }
+        }
+
+        internal fun verifiedQQSecurityUrl(raw: String): String? = try {
+            val url = java.net.URI(raw)
+            raw.takeIf { raw.length <= 4096 && url.scheme == "https" && url.port in setOf(-1, 443) &&
+                url.rawUserInfo == null && url.rawFragment == null &&
+                url.host in setOf("y.qq.com", "u.y.qq.com", "login.y.qq.com", "ssl.ptlogin2.qq.com", "aq.qq.com", "captcha.qq.com") }
+        } catch (_: java.net.URISyntaxException) { null }
+
         internal fun supports(source: MusicSource, mode: Mode): Boolean = when (mode) {
-            Mode.QQ, Mode.WeChat -> source == MusicSource.QQMusic
+            Mode.QQ, Mode.WeChat, Mode.QQSms -> source == MusicSource.QQMusic
             Mode.Kugou -> source in setOf(MusicSource.Kugou, MusicSource.KugouLite)
             Mode.Kuwo -> source == MusicSource.Kuwo
             Mode.QishuiCar -> source == MusicSource.Qishui
+            Mode.NeteaseSms -> source == MusicSource.Netease
             Mode.YouTubeWeb, Mode.YouTubeChannel -> source == MusicSource.YouTubeMusic
         }
         fun allowed(state: PluginManager.State, mode: Mode): Boolean {
@@ -270,8 +351,11 @@ internal class PluginNativeSignIn private constructor(
             }
             val auth = state.manifest.authentication ?: return false
             val source = LegacyAccountLink.approved(state.manifest.sourceId, state.archiveSha256, auth) ?: return false
-            return supports(source, mode) && if (mode == Mode.QishuiCar)
-                PluginCapability.SessionAdapter in state.manifest.capabilities && auth.type == "apiToken" else auth.type == "session"
+            return supports(source, mode) && when (mode) {
+                Mode.QishuiCar -> PluginCapability.SessionAdapter in state.manifest.capabilities && auth.type == "apiToken"
+                Mode.NeteaseSms -> auth.type == "apiToken"
+                else -> auth.type == "session"
+            }
         }
         fun open(context: Context, manager: PluginManager, state: PluginManager.State, mode: Mode): PluginNativeSignIn {
             require(mode != Mode.YouTubeWeb && mode != Mode.YouTubeChannel && allowed(state, mode) && manager.plugins.value[state.manifest.sourceId] === state)

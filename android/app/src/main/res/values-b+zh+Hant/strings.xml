@@ -41,4 +41,14 @@
     <string name="mv_cover_title">B 站影片封面（實驗性）</string>
     <string name="mv_cover_note">只在非計費 Wi-Fi 下，將歌名和歌手傳送至 B 站匹配影片。封面保留原曲聲音，點擊 MV 使用影片原聲觀看完整版。</string>
     <string name="mv_unavailable">影片暫不可用，已返回原曲。</string>
+    <string name="provider_plugin_source">外掛音源</string>
+    <string name="provider_plugin_source_disabled">外掛音源 · 未啟用</string>
+    <string name="provider_plugin_source_failed">外掛音源 · 啟用失敗</string>
+    <string name="provider_plugin_source_unavailable">外掛音源無法使用</string>
+    <string name="provider_plugin_enable_source">啟用並使用此音源</string>
+    <string name="provider_plugin_manage">管理外掛</string>
+    <string name="provider_plugin_setup">設定音源</string>
+    <string name="provider_plugin_tab_unsupported">這個音源沒有提供此頁面的內容。</string>
+    <string name="provider_plugin_search_prompt">輸入關鍵字搜尋目前的音源。</string>
+    <string name="library_downloaded_other_sources">其他音樂來源</string>
 </resources>

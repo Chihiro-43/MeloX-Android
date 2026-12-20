@@ -385,8 +385,11 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 route = if (jellyfin) LegacyJellyfinSearch.resolveDownload(app, track, quality)
                     else ReviewedMediaRoutes.resolve(app, track, quality)
                 route?.resolution ?: when {
-                    provider is DownloadCapability && (provider !is PluginMusicProvider || provider.supports(MusicCapability.Download)) ->
+                    provider is PluginMusicProvider -> {
+                        check(provider.supports(MusicCapability.Download)) { "UNSUPPORTED_OPERATION" }
                         provider.resolveDownload(track, quality)
+                    }
+                    provider is DownloadCapability -> provider.resolveDownload(track, quality)
                     provider is PlaybackCapability -> provider.resolvePlayback(track, quality)
                     else -> error("UNSUPPORTED_OPERATION")
                 }
@@ -452,7 +455,11 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         val plugin = MeloXMusicProviders.create(app)[id.sourceId] as? PluginMusicProvider
         val nativeScope = plugin?.let { com.lladlam.melox.core.plugin.ReviewedQishuiMedia.taskIdentity(
             app, it.manifest, it.archiveDigest, selected) }
-        digest(id.sourceId.value + "\n" + selected.orEmpty() + (nativeScope?.let { "\ncar:$it" } ?: ""))
+        val spotifyScope = if (plugin != null && plugin.sourceId == com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.binding.source) {
+            val legacyAccount = com.lladlam.melox.core.provider.spotify.SpotifySessionStore.read(app).accountId
+            "\nspotify:$legacyAccount:${plugin.archiveDigest}"
+        } else ""
+        digest(id.sourceId.value + "\n" + selected.orEmpty() + (nativeScope?.let { "\ncar:$it" } ?: "") + spotifyScope)
     }
 
     private fun download(
@@ -473,8 +480,11 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             isActive() && (plugin == null || (registry.generation == generation && registry[provider.sourceId] === provider))
         }
         if (uri.scheme == "content" || uri.scheme == "file") {
-            check(plugin == null || (uri.scheme == "content" && plugin.localPlayback(id.value) == uri)) { "PERMISSION_DENIED" }
-            val input = app.contentResolver.openInputStream(uri) ?: error("NOT_FOUND")
+            val spotifyFile = if (resolution.nativeSpotifyFile != null && uri.scheme == "file" && plugin != null)
+                com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.authorizedFile(plugin.sourceId, resolution) else null
+            check(plugin == null || spotifyFile != null || (uri.scheme == "content" && plugin.localPlayback(id.value) == uri)) { "PERMISSION_DENIED" }
+            check(active()) { "CANCELLED" }
+            val input = spotifyFile?.inputStream() ?: app.contentResolver.openInputStream(uri) ?: error("NOT_FOUND")
             input.use {
                 destination.outputStream().buffered().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -625,9 +635,8 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         internal fun canDownload(registry: MusicProviderRegistry, source: SourceId): Boolean {
             if (source.builtIn == MusicSource.AppleMusic) return false
             val provider = registry[source] ?: return source.builtIn == MusicSource.Kugou
-            return (provider is DownloadCapability &&
-                (provider !is PluginMusicProvider || provider.supports(MusicCapability.Download))) ||
-                (provider is PlaybackCapability && provider.supports(MusicCapability.Playback))
+            return if (provider is PluginMusicProvider) provider.supports(MusicCapability.Download)
+            else provider is DownloadCapability || (provider is PlaybackCapability && provider.supports(MusicCapability.Playback))
         }
 
         @Volatile private var instance: MeloXProviderDownloadStore? = null

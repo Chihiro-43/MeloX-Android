@@ -129,13 +129,15 @@ UI 按声明隐藏未提供的栏目和操作。全部平台字段转换依然�
 
 | `slot` | 宿主位置 |
 | --- | --- |
-| `extensions`, `pluginDetails`, `services` | 设置扩展及其搜索、插件详情、音乐服务 |
+| `extensions`, `pluginDetails`, `services` | 设置扩展及其搜索、插件管理详情（也是旧版音源操作的兼容入口）、音乐服务中该插件音源的专属操作 |
 | `search` | 搜索页的插件扩展，进入时带入当前查询词 |
 | `home`, `explore`, `library` | 该插件作为音源时的首页、发现、音乐库 |
 | `songMenu`, `playerMenu` | 该插件曲目的歌曲菜单与播放器更多菜单 |
 | `playlist`, `album`, `artist` | 插件目录中的歌单、专辑、歌手详情 |
 | `lyrics`, `queue` | 该插件当前曲目的歌词与队列面板 |
 | `navigation`, `playerPage` | 主导航内的扩展入口、播放器页面选择器内的扩展入口 |
+
+Android 迁移分支在「音乐服务 → 音乐源」为每个已安装的音乐源插件注册一行，与内置来源使用同一列表。启用并通过运行时校验后才可选为当前来源；安装不自动启用或切换来源。插件账号、局域网配置及该插件声明的 `services` / `pluginDetails` 操作出现在当前音源下方；新功能优先使用 `services`。仅解析器或通用 UI 扩展不注册为音乐源。安装、更新、权限、诊断和卸载仍由插件管理处理。
 
 `uiPage(request, context)` 返回 `UiPage`。请求包含入口 `entry`、当前页面 `page`、从 1 开始的页号 `index`、查询词 `query`。资源入口另附带 `scope`，包含本插件拥有的 `type` 和资源 `id`。首次打开时 `page` 等于入口 ID。`link` 将同插件子页加入返回栈。
 

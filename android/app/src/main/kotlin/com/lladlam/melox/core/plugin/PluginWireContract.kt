@@ -201,6 +201,10 @@ internal object PluginWireContract {
     private fun artistRef(v: JSONObject) { text(v, "name", 512); optional(v, "id") { id(v, it) } }
     private fun playlist(v: JSONObject) {
         id(v); text(v, "title", 4096); image(v)
+        optional(v, "privateCollectionId") { key ->
+            id(v, key)
+            require(v.opt(key) == v.opt("id")) { "private playlist identity mismatch" }
+        }
         listOf("creatorName", "description").forEach { key -> optional(v, key) { text(v, it, 4096) } }
         optional(v, "trackCount") { number(v, it, 0, Int.MAX_VALUE.toLong()) }
         optional(v, "playCount") { number(v, it) }

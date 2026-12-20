@@ -80,9 +80,6 @@ internal object ReviewedMediaRoutes {
         return com.lladlam.melox.core.plugin.PluginPackageTrust.sha256("${source.storageValue}\n$identity\n$selected".toByteArray())
     }
 
-    private fun bilibiliDirect(context: Context, track: MusicTrack) = !BilibiliDirectedTrafficPolicy.isActive(context) &&
-        BilibiliPlaybackAssociationStore.read(context, track.id.value.substringBefore(':'), track.id.value.substringAfter(':').toLong()) == null
-
     private fun guest(context: Context, track: MusicTrack): Boolean = when (track.id.sourceId.builtIn) {
         MusicSource.Netease -> PlaybackAccountStore.neteaseCookie(context).isBlank()
         MusicSource.QQMusic -> PlaybackAccountStore.qqSession(context).let { it.cookie.isBlank() && it.musicKey.isBlank() }
@@ -91,8 +88,7 @@ internal object ReviewedMediaRoutes {
         MusicSource.Kuwo -> KuwoSessionStore.read(context).token.isBlank() &&
             (!PlaybackAccountStore.isEnabled(context) || KuwoSessionStore.read(context, playback = true).token.isBlank())
         MusicSource.Qishui -> !QishuiSessionStore.read(context).isLoggedIn
-        MusicSource.Bilibili -> BilibiliSessionStore.read(context).sessData.isBlank() &&
-            bilibiliDirect(context, track)
+        MusicSource.Bilibili -> BilibiliSessionStore.read(context).sessData.isBlank()
         else -> false
     }
 
@@ -120,7 +116,7 @@ internal object ReviewedMediaRoutes {
             if (car != null) return QishuiSessionStore.read(context) == car &&
                 (car.ticketExpiresAt <= 0L || car.ticketExpiresAt > System.currentTimeMillis())
             if (linked == null) return guest(context, track)
-            if (route.legacy == MusicSource.Bilibili) return linked.current() && bilibiliDirect(context, track) &&
+            if (route.legacy == MusicSource.Bilibili) return linked.current() &&
                 BilibiliSessionStore.read(context).sessData == linked.token
             if (route.legacy in setOf(MusicSource.Kugou, MusicSource.KugouLite)) {
                 val s = if (route.legacy == MusicSource.Kugou) PlaybackAccountStore.kugouSession(context) else KugouSessionStore.readLite(context)

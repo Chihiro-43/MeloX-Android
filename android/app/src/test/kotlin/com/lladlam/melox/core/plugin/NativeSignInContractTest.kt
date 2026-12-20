@@ -23,6 +23,30 @@ class NativeSignInContractTest {
         val state = PluginManager.State(manifest, PluginManager.Status.Enabled, archiveSha256 = "0".repeat(64), integrityChecked = true)
         assertFalse(PluginNativeSignIn.allowed(state, Mode.QQ))
     }
+    @Test fun qqSmsAcceptsOnlyTheNativeModeAndVerifiedSecurityOrigin() {
+        assertTrue(PluginNativeSignIn.supports(MusicSource.QQMusic, Mode.QQSms))
+        assertFalse(PluginNativeSignIn.supports(MusicSource.Kuwo, Mode.QQSms))
+        PluginUiContract.page(page("qqSms"))
+        val url = "https://aq.qq.com/verify?ticket=fixture"
+        assertEquals(url, PluginNativeSignIn.verifiedQQSecurityUrl(url))
+        for (bad in listOf("http://aq.qq.com/verify", "https://aq.qq.com.example.test/verify",
+            "https://aq.qq.com:444/verify", "https://fixture@aq.qq.com/verify", "https://aq.qq.com/verify#fragment")) {
+            assertNull(PluginNativeSignIn.verifiedQQSecurityUrl(bad))
+        }
+    }
+
+    @Test fun neteaseNativeLoginIsFixedToItsSourceAndExtractsOnlyMusicU() {
+        assertTrue(PluginNativeSignIn.supports(MusicSource.Netease, Mode.NeteaseSms))
+        assertFalse(PluginNativeSignIn.supports(MusicSource.QQMusic, Mode.NeteaseSms))
+        assertFalse(PluginNativeSignIn.supports(MusicSource.Netease, Mode.QQSms))
+        PluginUiContract.page(page("neteaseSms"))
+        assertEquals("fixture-token", PluginNativeSignIn.neteaseToken("other=private; MUSIC_U=fixture-token; __csrf=unused"))
+        assertNull(PluginNativeSignIn.neteaseToken("other=private"))
+        assertNull(PluginNativeSignIn.neteaseToken("MUSIC_U=bad,value"))
+        assertTrue(com.lladlam.melox.core.network.isNonIdempotentNeteaseApi("/api/sms/captcha/sent"))
+        assertTrue(com.lladlam.melox.core.network.isNonIdempotentNeteaseApi("/api/w/login/cellphone"))
+    }
+
     private fun page(mode: String) = JSONObject().put("title", "Login").put("template", "connection")
         .put("controls", org.json.JSONArray().put(JSONObject().put("type", "nativeSignIn").put("id", "login")
             .put("value", mode).put("label", "Login")))

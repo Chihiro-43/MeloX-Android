@@ -108,7 +108,7 @@ class YouTubeMusicProvider(
     private val newPipeInitialised = AtomicBoolean(false)
     private val lyricsClient = LrcLibLyricsClient(httpClient)
     private val catalogPager = YouTubeCursorPager<YTItem> { "${it.javaClass.simpleName}:${it.id}" }
-    private val playlistPager = YouTubeCursorPager<SongItem> { it.setVideoId ?: it.id }
+    private val playlistPager = YouTubeCursorPager<SongItem>(strictContinuation = true) { it.setVideoId?.takeIf(String::isNotBlank) }
     private val playlistSummaries = java.util.concurrent.ConcurrentHashMap<String, MusicPlaylistSummary>()
 
     private val mutationGeneration = java.util.concurrent.atomic.AtomicLong()
@@ -171,13 +171,16 @@ class YouTubeMusicProvider(
         )
     }
 
-    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        LegacyYouTubeLibrary.read(appContext) { guard -> reviewedLegacyYouTubePlaylists(page, pageSize, guard) }?.let { result ->
+    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
+        val pin = YouTubeSessionStore.catalogPin(appContext)
+        return LegacyYouTubeLibrary.read(appContext, pin) { guard -> reviewedLegacyYouTubePlaylists(page, pageSize, guard) }?.let { result ->
             result.copy(items = result.items.map { it.copy(id = LegacyYouTubeLibrary.legacy(it.id)) })
-        } ?: rawUserPlaylists(page, pageSize)
+        } ?: rawUserPlaylists(page, pageSize, pin)
+    }
 
-    internal suspend fun rawUserPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        libraryPage(page, pageSize, LIKED_PLAYLISTS_BROWSE_ID, includeLiked = true) {
+    internal suspend fun rawUserPlaylists(page: Int, pageSize: Int,
+        pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext), current: () -> Boolean = { true }): MusicPage<MusicPlaylistSummary> =
+        libraryPage(page, pageSize, LIKED_PLAYLISTS_BROWSE_ID, includeLiked = true, pin = pin, current = current) {
             (it as? PlaylistItem)?.toPlaylistSummary()
         }
 
@@ -200,10 +203,11 @@ class YouTubeMusicProvider(
 
     private fun edit(action: String, playlist: MusicPlaylistSummary): JSONObject {
         require(playlist.id.source == source)
-        check(playlist.isEditable != false && playlist.id.value.removePrefix("VL") != LIKED_SONGS_PLAYLIST_ID) {
+        val id = LegacyYouTubeLibrary.playlistId(playlist.id.value)
+        check(playlist.isEditable != false && id != LIKED_SONGS_PLAYLIST_ID) {
             "这个 YouTube 歌单不可编辑"
         }
-        return JSONObject().put("action", action).put("playlist", playlist.id.value)
+        return JSONObject().put("action", action).put("playlist", id)
     }
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
         require(track.id.source == source)
@@ -213,29 +217,35 @@ class YouTubeMusicProvider(
     }
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
         require(track.id.source == source && playlist.id.source == source)
-        if (playlist.id.value == LIKED_SONGS_PLAYLIST_ID) return setFavorite(track, true)
+        if (LegacyYouTubeLibrary.playlistId(playlist.id.value) == LIKED_SONGS_PLAYLIST_ID) return setFavorite(track, true)
         mutate(edit("append", playlist).put("song", track.id.value)) {
             YouTube.addToPlaylist(it.getString("playlist"), it.getString("song")).getOrThrow()
         }
     }
 
-    override suspend fun savedAlbums(page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> =
-        LegacyYouTubeLibrary.read(appContext) { guard -> savedAlbums(page, pageSize, guard) }?.let { result ->
+    override suspend fun savedAlbums(page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> {
+        val pin = YouTubeSessionStore.catalogPin(appContext)
+        return LegacyYouTubeLibrary.read(appContext, pin) { guard -> savedAlbums(page, pageSize, guard) }?.let { result ->
             result.copy(items = result.items.map { row -> row.copy(id = LegacyYouTubeLibrary.legacy(row.id), artists = row.artists.map {
                 it.copy(id = it.id?.let(LegacyYouTubeLibrary::legacy))
             }) })
-        } ?: rawAlbums(page, pageSize)
+        } ?: rawAlbums(page, pageSize, pin)
+    }
 
-    internal suspend fun rawAlbums(page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> =
-        libraryPage(page, pageSize, SAVED_ALBUMS_BROWSE_ID) { (it as? AlbumItem)?.toAlbumSummary() }
+    internal suspend fun rawAlbums(page: Int, pageSize: Int,
+        pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext), current: () -> Boolean = { true }): MusicPage<MusicAlbumSummary> =
+        libraryPage(page, pageSize, SAVED_ALBUMS_BROWSE_ID, pin = pin, current = current) { (it as? AlbumItem)?.toAlbumSummary() }
 
-    override suspend fun followedArtists(page: Int, pageSize: Int): MusicPage<MusicArtistSummary> =
-        LegacyYouTubeLibrary.read(appContext) { guard -> followedArtists(page, pageSize, guard) }?.let { result ->
+    override suspend fun followedArtists(page: Int, pageSize: Int): MusicPage<MusicArtistSummary> {
+        val pin = YouTubeSessionStore.catalogPin(appContext)
+        return LegacyYouTubeLibrary.read(appContext, pin) { guard -> followedArtists(page, pageSize, guard) }?.let { result ->
             result.copy(items = result.items.map { it.copy(id = LegacyYouTubeLibrary.legacy(it.id)) })
-        } ?: rawArtists(page, pageSize)
+        } ?: rawArtists(page, pageSize, pin)
+    }
 
-    internal suspend fun rawArtists(page: Int, pageSize: Int): MusicPage<MusicArtistSummary> =
-        libraryPage(page, pageSize, FOLLOWED_ARTISTS_BROWSE_ID) { (it as? ArtistItem)?.toArtistSummary() }
+    internal suspend fun rawArtists(page: Int, pageSize: Int,
+        pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext), current: () -> Boolean = { true }): MusicPage<MusicArtistSummary> =
+        libraryPage(page, pageSize, FOLLOWED_ARTISTS_BROWSE_ID, pin = pin, current = current) { (it as? ArtistItem)?.toArtistSummary() }
 
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary =
         mutate(JSONObject().put("action", "create").put("name", name.ifBlank { "New playlist" })) {
@@ -260,9 +270,16 @@ class YouTubeMusicProvider(
 
     override suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
         require(track.id.source == source && playlist.id.source == source)
-        if (playlist.id.value == LIKED_SONGS_PLAYLIST_ID) return setFavorite(track, false)
-        val input = edit("remove", playlist).put("song", track.id.value).put("member", member(track))
-        mutate(input) {
+        if (LegacyYouTubeLibrary.playlistId(playlist.id.value) == LIKED_SONGS_PLAYLIST_ID) return setFavorite(track, false)
+        val before = session
+        check(before.isLoggedIn) { "请先登录 YouTube Music" }
+        val target = member(track)
+        val input = edit("remove", playlist).put("song", track.id.value).put("member", target)
+        val all = loadAllPlaylistTracks(playlist)
+        check(session == before && all.summary.isEditable == true && all.tracks.count {
+            it.id == track.id && (it.providerMetadata as? ProviderTrackMetadata.YouTube)?.setVideoId == target
+        } == 1) { "歌单成员或频道已变化，请刷新" }
+        mutate(input, before) {
             YouTube.removeFromPlaylist(it.getString("playlist"), it.getString("song"), it.getString("member")).getOrThrow()
         }
     }
@@ -312,29 +329,55 @@ class YouTubeMusicProvider(
         MusicPage(tracks.drop(offset).take(size), page, size, tracks.size.toLong(), false)
     }
 
-    override suspend fun playlistDetail(
-        playlist: MusicPlaylistSummary,
-        page: Int,
-        pageSize: Int,
-    ): MusicPlaylistDetail =
-        guestCatalog.playlistDetail(playlist, page, pageSize) ?: withContext(Dispatchers.IO) {
-        require(playlist.id.source == source)
-        YouTubeSessionStore.apply(appContext)
-        val key = requestKey("playlist:${playlist.id.value}")
-        val result = playlistPager.page(key, page, pageSize, first = {
-            val initial = YouTube.playlist(playlist.id.value).getOrThrow()
-            if (playlistSummaries.size >= 24) playlistSummaries.clear()
-            playlistSummaries[key] = initial.playlist.toPlaylistSummary()
-            YouTubeCursorPager.Batch(initial.songs, initial.songsContinuation ?: initial.continuation)
-        }, next = { cursor ->
-            val more = YouTube.playlistContinuation(cursor).getOrThrow()
-            YouTubeCursorPager.Batch(more.songs, more.continuation)
-        })
-        // An unknown total must still tell the shared all-tracks loader to ask
-        // for another page; never report the first server batch as the total.
-        val total = result.total ?: (page.toLong() * pageSize + 1)
-        check(key == requestKey("playlist:${playlist.id.value}")) { "YouTube Music 频道或歌单已变更" }
-        MusicPlaylistDetail(playlistSummaries[key] ?: playlist, result.items.map { it.toMusicTrack() }, total, result.hasMore)
+    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
+        require(playlist.id.sourceId.builtIn == source)
+        val pin = YouTubeSessionStore.catalogPin(appContext)
+        if (!pin.session.isLoggedIn) {
+            guestCatalog.playlistDetail(playlist, page, pageSize)?.let { return it }
+        } else {
+            LegacyYouTubeLibrary.read(appContext, pin) { guard ->
+                val target = playlist.copy(id = LegacyYouTubeLibrary.pluginId(playlist.id))
+                LegacyYouTubeLibrary.detailWindow(playlist, target, page, pageSize) { p, n ->
+                    reviewedLegacyYouTubeDetail(target, p, n, guard)
+                }
+            }?.let { return it }
+        }
+        return rawPlaylistDetail(playlist, page, pageSize, pin)
+    }
+
+    internal suspend fun rawPlaylistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int,
+        pin: YouTubeSessionStore.CatalogPin, current: () -> Boolean = { true }): MusicPlaylistDetail = withContext(Dispatchers.IO) {
+        val requested = playlist.id.value
+        require(playlist.id.sourceId.builtIn == source && LegacyYouTubeLibrary.binding.accepts(requested))
+        val normalized = LegacyYouTubeLibrary.playlistId(requested)
+        val key = requestKey("playlist:$requested:${pin.revision}")
+        fun verify() = check(current() && YouTubeSessionStore.current(appContext, pin) && key == requestKey("playlist:$requested:${pin.revision}")) {
+            "YouTube Music 频道或歌单已变更，请刷新"
+        }
+        val result = YouTubeSessionStore.catalog(appContext, pin, current) { channel ->
+            playlistPager.page(key, page, pageSize, first = {
+                verify()
+                val initial = channel.playlist(normalized).getOrThrow()
+                verify()
+                require(LegacyYouTubeLibrary.playlistId(initial.playlist.id) == normalized && initial.playlist.title.isNotBlank()) {
+                    "当前频道未返回可用的 YouTube Music 歌单"
+                }
+                if (playlistSummaries.size >= 24) playlistSummaries.clear()
+                playlistSummaries[key] = initial.playlist.toPlaylistSummary().copy(id = playlist.id,
+                    description = initial.playlist.description?.takeIf(String::isNotBlank),
+                    isEditable = initial.playlist.isEditable && normalized != LIKED_SONGS_PLAYLIST_ID)
+                YouTubeCursorPager.Batch(initial.songs, initial.songsContinuation ?: initial.continuation)
+            }, next = { cursor ->
+                verify()
+                val more = channel.playlistContinuation(cursor).getOrThrow()
+                verify()
+                YouTubeCursorPager.Batch(more.songs, more.continuation)
+            })
+        }
+        verify()
+        val summary = playlistSummaries[key] ?: playlist.copy(isEditable = false)
+        MusicPlaylistDetail(summary, result.items.map { it.toMusicTrack() }, result.total, result.hasMore,
+            preservesRepeatedTracks = true)
     }
 
     override suspend fun isPlaylistSubscribed(playlist: MusicPlaylistSummary): Boolean =
@@ -482,25 +525,37 @@ class YouTubeMusicProvider(
         browseId: String,
         includeLiked: Boolean = false,
         writableOnly: Boolean = false,
+        pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext),
+        current: () -> Boolean = { true },
         map: (YTItem) -> T?,
     ): MusicPage<T> = withContext(Dispatchers.IO) {
-        if (!session.isLoggedIn) return@withContext MusicPage(emptyList(), page, pageSize, 0)
-        YouTubeSessionStore.apply(appContext)
+        check(current() && YouTubeSessionStore.current(appContext, pin)) { "YouTube Music 频道已变更" }
+        if (!pin.session.isLoggedIn) return@withContext MusicPage(emptyList(), page, pageSize, 0)
         fun select(items: List<YTItem>) = (if (writableOnly) {
             items.filter { it is PlaylistItem && it.isEditable && it.id != LIKED_SONGS_PLAYLIST_ID }
         } else items).filter { map(it) != null }
-        val libraryKey = requestKey("library:$browseId:$writableOnly:$includeLiked")
-        val result = catalogPager.page(libraryKey, page, pageSize, first = {
-            val initial = YouTube.library(browseId).getOrThrow()
-            val liked = if (includeLiked && initial.items.none { it.id == LIKED_SONGS_PLAYLIST_ID }) {
-                listOf(PlaylistItem(id = LIKED_SONGS_PLAYLIST_ID, title = "Liked songs", author = null, songCountText = null, thumbnail = null, playEndpoint = null, shuffleEndpoint = null, radioEndpoint = null))
-            } else emptyList()
-            YouTubeCursorPager.Batch(liked + select(initial.items), initial.continuation)
-        }, next = { cursor ->
-            val more = YouTube.libraryContinuation(cursor).getOrThrow()
-            YouTubeCursorPager.Batch(select(more.items), more.continuation)
-        })
-        check(libraryKey == requestKey("library:$browseId:$writableOnly:$includeLiked")) { "YouTube Music 频道已变更" }
+        val resource = "library:$browseId:$writableOnly:$includeLiked:${pin.revision}"
+        val libraryKey = requestKey(resource)
+        fun verify() = check(current() && YouTubeSessionStore.current(appContext, pin) && libraryKey == requestKey(resource)) {
+            "YouTube Music 频道已变更"
+        }
+        val result = YouTubeSessionStore.catalog(appContext, pin, current) { channel ->
+            catalogPager.page(libraryKey, page, pageSize, first = {
+                verify()
+                val initial = channel.library(browseId).getOrThrow()
+                verify()
+                val liked = if (includeLiked && initial.items.none { it.id == LIKED_SONGS_PLAYLIST_ID }) {
+                    listOf(PlaylistItem(id = LIKED_SONGS_PLAYLIST_ID, title = "Liked songs", author = null, songCountText = null, thumbnail = null, playEndpoint = null, shuffleEndpoint = null, radioEndpoint = null))
+                } else emptyList()
+                YouTubeCursorPager.Batch(liked + select(initial.items), initial.continuation)
+            }, next = { cursor ->
+                verify()
+                val more = channel.libraryContinuation(cursor).getOrThrow()
+                verify()
+                YouTubeCursorPager.Batch(select(more.items), more.continuation)
+            })
+        }
+        verify()
         MusicPage(result.items.mapNotNull(map), page, pageSize, result.total, result.hasMore)
     }
 

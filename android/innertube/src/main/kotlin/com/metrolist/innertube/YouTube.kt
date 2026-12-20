@@ -983,10 +983,12 @@ object YouTube {
             }
         }
 
-    suspend fun playlist(playlistId: String): Result<PlaylistPage> =
+    suspend fun playlist(playlistId: String): Result<PlaylistPage> = playlist(playlistId, innerTube)
+
+    private suspend fun playlist(playlistId: String, transport: InnerTube): Result<PlaylistPage> =
         runCatching {
             val response =
-                innerTube
+                transport
                     .browse(
                         client = WEB_REMIX,
                         browseId = "VL$playlistId",
@@ -1201,10 +1203,12 @@ object YouTube {
             )
         }
 
-    suspend fun playlistContinuation(continuation: String): Result<PlaylistContinuationPage> =
+    suspend fun playlistContinuation(continuation: String): Result<PlaylistContinuationPage> = playlistContinuation(continuation, innerTube)
+
+    private suspend fun playlistContinuation(continuation: String, transport: InnerTube): Result<PlaylistContinuationPage> =
         runCatching {
             val response =
-                innerTube
+                transport
                     .browse(
                         client = WEB_REMIX,
                         continuation = continuation,
@@ -1860,13 +1864,12 @@ object YouTube {
             )
         }
 
-    suspend fun library(
-        browseId: String,
-        tabIndex: Int = 0,
-    ): Result<LibraryPage> =
+    suspend fun library(browseId: String, tabIndex: Int = 0): Result<LibraryPage> = library(browseId, tabIndex, innerTube)
+
+    private suspend fun library(browseId: String, tabIndex: Int, transport: InnerTube): Result<LibraryPage> =
         runCatching {
             val response =
-                innerTube
+                transport
                     .browse(
                         client = WEB_REMIX,
                         browseId = browseId,
@@ -1937,10 +1940,12 @@ object YouTube {
             }
         }
 
-    suspend fun libraryContinuation(continuation: String) =
+    suspend fun libraryContinuation(continuation: String) = libraryContinuation(continuation, innerTube)
+
+    private suspend fun libraryContinuation(continuation: String, transport: InnerTube): Result<LibraryContinuationPage> =
         runCatching {
             val response =
-                innerTube
+                transport
                     .browse(
                         client = WEB_REMIX,
                         continuation = continuation,
@@ -3392,9 +3397,11 @@ object YouTube {
      * official app's account switcher shows. [YouTubeChannel.pageId] is what
      * selects one; the personal channel has none.
      */
-    suspend fun accounts(): Result<List<YouTubeChannel>> =
+    suspend fun accounts(): Result<List<YouTubeChannel>> = accounts(innerTube)
+
+    private suspend fun accounts(transport: InnerTube): Result<List<YouTubeChannel>> =
         runCatching {
-            val raw = innerTube.accountsList(YouTubeClient.WEB_ACCOUNTS).bodyAsText()
+            val raw = transport.accountsList(YouTubeClient.WEB_ACCOUNTS).bodyAsText()
             // Found wherever they are, rather than walked down a path.
             //
             // Two attempts at that path both missed: the response is a popup
@@ -3465,6 +3472,27 @@ object YouTube {
         set(value) { innerTube.authUser = value }
 
     suspend fun accountInfo(): Result<AccountInfo> = accountInfo(innerTube)
+
+    /** Authenticated catalog reads use an isolated transport; never change the live player's account. */
+    class ChannelCatalog internal constructor(private val transport: InnerTube) {
+        suspend fun accounts(): Result<List<YouTubeChannel>> = YouTube.accounts(transport)
+        suspend fun playlist(id: String): Result<PlaylistPage> = YouTube.playlist(id, transport)
+        suspend fun playlistContinuation(cursor: String): Result<PlaylistContinuationPage> = YouTube.playlistContinuation(cursor, transport)
+        suspend fun library(id: String): Result<LibraryPage> = YouTube.library(id, 0, transport)
+        suspend fun libraryContinuation(cursor: String): Result<LibraryContinuationPage> = YouTube.libraryContinuation(cursor, transport)
+    }
+
+    suspend fun <T> withChannelCatalog(cookie: String, visitor: String, syncId: String, channel: String,
+        authIndex: String, requestLocale: YouTubeLocale, read: suspend (ChannelCatalog) -> T): T =
+        InnerTube(useDiskCache = false).use { transport ->
+            transport.locale = requestLocale
+            transport.visitorData = visitor.takeIf(String::isNotBlank)
+            transport.dataSyncId = syncId.takeIf(String::isNotBlank)
+            transport.pageId = channel.takeIf(String::isNotBlank)
+            transport.authUser = authIndex
+            transport.cookie = cookie.takeIf(String::isNotBlank)
+            read(ChannelCatalog(transport))
+        }
 
     /** Validate a challenge or channel without mutating the running player's account or disk cache. */
     suspend fun probeAccount(cookie: String, visitor: String, syncId: String, channel: String,

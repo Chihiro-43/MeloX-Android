@@ -87,6 +87,8 @@ internal class ReviewedGuestCatalog(
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     if (previous != null || !current()) restart(e)
+                    if ((route.legacy == MusicSource.Kuwo || route === ReviewedMigrationPackages.qq && operation == "home") &&
+                        com.lladlam.melox.core.plugin.PluginErrors.code(e) == "RATE_LIMITED") throw e
                     return@withLock null
                 }
                 if (!current()) restart()
@@ -97,26 +99,35 @@ internal class ReviewedGuestCatalog(
         }
     }
 
+    // QQ uses different effective widths per RPC. Keep the old caller's absolute offset even
+    // when its page size is not a multiple of the provider's smaller window.
+    private suspend fun <T> catalogWindow(page: Int, size: Int, qqLimit: Int,
+        fetch: suspend (Int, Int) -> MusicPage<T>): MusicPage<T> =
+        if (route === ReviewedMigrationPackages.qq) cappedPluginPageWindow(page, size, qqLimit, fetch)
+        else pluginPageWindow(page, size, get = fetch)
+
     suspend fun songs(q: String, page: Int, size: Int) = read(MusicCapability.Search, "songs", q, page, size) { guard ->
-        val result = pluginPageWindow(page, size) { p, n -> searchSongs(q, p, n, guard) }
+        val result = if (route.legacy == MusicSource.Kuwo) {
+            cappedPluginPageWindow(page, size, 50) { p, n -> searchSongs(q, p, n, guard) }
+        } else catalogWindow(page, size, 20) { p, n -> searchSongs(q, p, n, guard) }
         result.copy(items = result.items.map(track))
     }
     suspend fun playlists(q: String, page: Int, size: Int) = read(MusicCapability.Playlists, "playlists", q, page, size) { guard ->
-        val result = pluginPageWindow(page, size) { p, n -> searchPlaylists(q, p, n, guard) }
+        val result = catalogWindow(page, size, 20) { p, n -> searchPlaylists(q, p, n, guard) }
         result.copy(items = result.items.map(::playlist))
     }
     suspend fun albums(q: String, page: Int, size: Int) = read(MusicCapability.Albums, "albums", q, page, size) { guard ->
-        val result = pluginPageWindow(page, size) { p, n -> searchAlbums(q, p, n, guard) }
+        val result = catalogWindow(page, size, 20) { p, n -> searchAlbums(q, p, n, guard) }
         result.copy(items = result.items.map(::album))
     }
     suspend fun artists(q: String, page: Int, size: Int) = read(MusicCapability.Artists, "artists", q, page, size) { guard ->
-        val result = pluginPageWindow(page, size) { p, n -> searchArtists(q, p, n, guard) }
+        val result = catalogWindow(page, size, 20) { p, n -> searchArtists(q, p, n, guard) }
         result.copy(items = result.items.map(::artist))
     }
     suspend fun playlistDetail(row: MusicPlaylistSummary, page: Int, size: Int) = read(MusicCapability.Playlists, "playlist", row.id.value, page, size) { guard ->
         val target = row.copy(id = external(row.id))
         var summary = row
-        val window = pluginPageWindow(page, size) { p, n ->
+        val window = catalogWindow(page, size, 30) { p, n ->
             val part = playlistDetail(target, p, n, guard)
             require(part.summary.id == target.id)
             summary = playlist(part.summary)
@@ -127,7 +138,7 @@ internal class ReviewedGuestCatalog(
     suspend fun albumDetail(row: MusicAlbumSummary, page: Int, size: Int) = read(MusicCapability.Albums, "album", row.id.value, page, size) { guard ->
         val target = row.copy(id = external(row.id))
         var summary = row
-        val window = pluginPageWindow(page, size) { p, n ->
+        val window = catalogWindow(page, size, 30) { p, n ->
             val part = albumDetail(target, p, n, guard)
             require(part.summary.id == target.id)
             summary = album(part.summary)
@@ -138,7 +149,7 @@ internal class ReviewedGuestCatalog(
     suspend fun artistDetail(row: MusicArtistSummary, page: Int, size: Int) = read(MusicCapability.Artists, "artist", row.id.value, page, size) { guard ->
         val target = row.copy(id = external(row.id))
         var summary = row
-        val window = pluginPageWindow(page, size) { p, n ->
+        val window = catalogWindow(page, size, 30) { p, n ->
             val part = artistDetail(target, p, n, guard)
             require(part.summary.id == target.id)
             summary = artist(part.summary)
@@ -173,12 +184,12 @@ internal class ReviewedGuestCatalog(
         MusicArtistDetail(row, tracks, tracks.size.toLong(), false)
     }
     suspend fun rankingTracks(row: MusicRankingSummary, page: Int, size: Int) = read(MusicCapability.Rankings, "ranking", row.id.value, page, size) { guard ->
-        val result = pluginPageWindow(page, size) { p, n -> rankingTracks(row.copy(id = rankingId(row.id, true)), p, n, guard) }
+        val result = catalogWindow(page, size, 30) { p, n -> rankingTracks(row.copy(id = rankingId(row.id, true)), p, n, guard) }
         result.copy(items = result.items.map(track))
     }
     suspend fun home(p: Int, n: Int, r: Int) = read(MusicCapability.HomeRecommendations, "home", "$p:$n:$r", 1, 1) { guard ->
         val result = homeFeed(p, n, r, guard)
-        if (route === ReviewedMigrationPackages.youtube) {
+        if (route === ReviewedMigrationPackages.youtube || route === ReviewedMigrationPackages.qq) {
             require((p == 0 || result.recommendedPlaylists.isNotEmpty()) && (n == 0 || result.newSongs.isNotEmpty()) &&
                 (r == 0 || result.rankings.isNotEmpty()))
         }
