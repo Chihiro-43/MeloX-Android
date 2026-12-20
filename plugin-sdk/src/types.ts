@@ -106,7 +106,7 @@ export type AuthenticationState =
   | { type: "expired"; accountId?: string };
 
 export type PluginErrorCode = "UNSUPPORTED_OPERATION" | "INVALID_ARGUMENT" | "LOGIN_REQUIRED" | "AUTH_EXPIRED" |
-  "PERMISSION_DENIED" | "RATE_LIMITED" | "NETWORK_REQUEST_FAILED" | "NOT_FOUND" | "PLUGIN_ERROR";
+  "PERMISSION_DENIED" | "RATE_LIMITED" | "NETWORK_REQUEST_FAILED" | "NOT_FOUND" | "CONFLICT" | "PLUGIN_ERROR";
 export class PluginError extends Error {
   constructor(readonly code: PluginErrorCode, message = code) { super(message); this.name = "PluginError"; }
 }

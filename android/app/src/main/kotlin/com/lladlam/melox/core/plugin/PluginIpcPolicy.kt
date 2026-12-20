@@ -4,7 +4,7 @@ package com.lladlam.melox.core.plugin
 internal object PluginIpcPolicy {
     const val MAX_HOST_CALLS = 32
     val remoteErrors = setOf("UNSUPPORTED_OPERATION", "INVALID_ARGUMENT", "LOGIN_REQUIRED", "AUTH_EXPIRED",
-        "PERMISSION_DENIED", "RATE_LIMITED", "NETWORK_REQUEST_FAILED", "NOT_FOUND", "PLUGIN_ERROR")
+        "PERMISSION_DENIED", "RATE_LIMITED", "NETWORK_REQUEST_FAILED", "NOT_FOUND", "CONFLICT", "PLUGIN_ERROR")
     fun validToken(expected: String, actual: String?): Boolean = actual != null && actual.length <= 64 &&
         java.security.MessageDigest.isEqual(expected.toByteArray(Charsets.US_ASCII), actual.toByteArray(Charsets.US_ASCII))
     fun validHostCall(id: Int, count: Int, bytes: Int): Boolean = id in 1..MAX_HOST_CALLS && count in 1..MAX_HOST_CALLS && bytes in 0..48 * 1024

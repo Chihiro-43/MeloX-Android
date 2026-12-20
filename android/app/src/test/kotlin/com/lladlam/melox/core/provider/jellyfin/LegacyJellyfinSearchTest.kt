@@ -64,10 +64,11 @@ class LegacyJellyfinSearchTest {
     }
 
     @Test fun playlistDetailKeepsTheOriginalPageOffset() {
-        assertEquals(listOf(5, 6) to 100, LegacyJellyfinSearch.detailWindow(3, 200))
-        assertEquals(listOf(2) to 80, LegacyJellyfinSearch.detailWindow(2, 80))
-        assertEquals(listOf(4, 5, 6) to 35, LegacyJellyfinSearch.detailWindow(2, 105))
-        assertThrows(IllegalArgumentException::class.java) { LegacyJellyfinSearch.detailWindow(2, 107) }
+        assertEquals(LegacyJellyfinSearch.DetailWindow(5..6, 100, 0, 200), LegacyJellyfinSearch.detailWindow(3, 200))
+        assertEquals(LegacyJellyfinSearch.DetailWindow(2..2, 80, 0, 80), LegacyJellyfinSearch.detailWindow(2, 80))
+        assertEquals(LegacyJellyfinSearch.DetailWindow(2..3, 100, 7, 107), LegacyJellyfinSearch.detailWindow(2, 107))
+        assertEquals(LegacyJellyfinSearch.DetailWindow(2..4, 100, 99, 199), LegacyJellyfinSearch.detailWindow(2, 199))
+        assertThrows(IllegalArgumentException::class.java) { LegacyJellyfinSearch.detailWindow(Int.MAX_VALUE, 200) }
     }
 
     @Test fun fallsBackOnlyBeforeDispatch() = runBlocking {

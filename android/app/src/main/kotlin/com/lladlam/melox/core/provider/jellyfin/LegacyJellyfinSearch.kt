@@ -118,14 +118,17 @@ internal object LegacyJellyfinSearch {
         album = track.album?.let { it.copy(id = it.id?.let(::legacyId)) },
     )
 
-    /** Keep the legacy offset when the requested page needs two V1 calls. */
-    internal fun detailWindow(page: Int, size: Int): Pair<List<Int>, Int> {
+    internal data class DetailWindow(val pages: IntRange, val width: Int, val skip: Int, val take: Int)
+
+    /** Use at most three aligned wire pages, including odd legacy sizes above the wire cap. */
+    internal fun detailWindow(page: Int, size: Int): DetailWindow {
         require(page > 0 && size in 1..200)
-        val chunks = if (size <= 100) 1 else if (size % 2 == 0) 2 else 3
-        val chunk = size / chunks
-        require(chunk * chunks == size && page.toLong() * chunks <= Int.MAX_VALUE)
-        val last = page * chunks
-        return ((last - chunks + 1)..last).toList() to chunk
+        val width = size.coerceAtMost(100)
+        val start = (page - 1L) * size
+        val first = start / width + 1
+        val last = (start + size - 1) / width + 1
+        require(last <= Int.MAX_VALUE)
+        return DetailWindow(first.toInt()..last.toInt(), width, (start % width).toInt(), size)
     }
 
     suspend fun write(
