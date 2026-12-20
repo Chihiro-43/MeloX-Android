@@ -91,9 +91,9 @@ internal object QishuiParsing {
         .flatMap { objects(it.optJSONArray("data")) }
         .ifEmpty { objects(body.optJSONArray("tracks")) }
 
-    data class Audio(val url: String, val bitrate: Int, val format: String?, val durationMs: Long?, val expiresAtMs: Long?, val preview: Boolean)
+    data class Audio(val url: String, val bitrate: Int, val format: String?, val durationMs: Long?, val expiresAtMs: Long?, val preview: Boolean, val tier: AudioQualityTier? = null)
 
-    fun audio(body: JSONObject, fullDurationMs: Long?, quality: AudioQualityTier): Audio? {
+    fun audio(body: JSONObject, fullDurationMs: Long?, quality: AudioQualityTier, requireFull: Boolean = false): Audio? {
         val player = body.optJSONObject("track_player") ?: return null
         val model = player.optJSONObject("video_model") ?: runCatching { JSONObject(text(player, "video_model")) }.getOrNull() ?: return null
         val rawList = model.opt("video_list")
@@ -109,6 +109,19 @@ internal object QishuiParsing {
                 .firstOrNull(::isAudioUrl) ?: return@mapNotNull null
             Triple(variant, url, variant.optJSONObject("video_meta")?.optInt("bitrate", 0) ?: 0)
         }.sortedBy { it.third }
+        if (requireFull) {
+            val duration = carDuration(model.optDouble("video_duration"))
+            val expiry = carExpiry(player.optLong("expire_at"), model.optLong("url_expire"))
+            if (!matchesFullDuration(duration, fullDurationMs) || carPreview(player) || carPreview(model) ||
+                expiry?.let { it <= System.currentTimeMillis() } == true || carEncrypted(player) || carEncrypted(model)) return null
+            return candidates.mapNotNull { (entry, url, bitrate) ->
+                val meta = entry.optJSONObject("video_meta")
+                val format = text(meta, "vtype").takeIf(String::isNotBlank)
+                val tier = knownCarQuality(text(meta, "quality")) ?: return@mapNotNull null
+                if (carEncrypted(entry) || carPreview(entry) || tier > quality || bitrate <= 0 && format == null) return@mapNotNull null
+                Audio(url, bitrate, format, duration, expiry, preview = false, tier = tier)
+            }.maxWithOrNull(compareBy<Audio> { requireNotNull(it.tier) }.thenBy { it.bitrate })
+        }
         val selected = (if (quality == AudioQualityTier.Standard) candidates.firstOrNull() else candidates.lastOrNull()) ?: return null
         val duration = (model.optDouble("video_duration", 0.0) * 1_000).toLong().takeIf { it > 0 }
         val expiry = player.optLong("expire_at", model.optLong("url_expire", 0)).takeIf { it > 0 }?.let { if (it < 10_000_000_000L) it * 1_000 else it }
@@ -208,10 +221,15 @@ internal object QishuiParsing {
      * `player_info.{full|preview}.video_model_info.video_model`（可能是 JSON 字符串）→ `video_list[]`，
      * 每项 `{main_url, video_meta:{quality,bitrate}, encrypt_info}`。只取明文、https 且被信任主机的地址。
      */
-    fun carAudio(trackEntity: JSONObject, fullDurationMs: Long?, quality: AudioQualityTier): Audio? {
-        val player = trackEntity.optJSONObject("player_info") ?: return null
+    fun carAudio(trackEntity: JSONObject, fullDurationMs: Long?, quality: AudioQualityTier): Audio? =
+        carCandidates(trackEntity, fullDurationMs, quality).firstOrNull()
+
+    internal fun carCandidates(trackEntity: JSONObject, fullDurationMs: Long?, quality: AudioQualityTier,
+        strictMetadata: Boolean = false): List<Audio> {
+        val player = trackEntity.optJSONObject("player_info") ?: return emptyList()
         for (variant in listOf("full", "preview")) {
-            val info = player.optJSONObject(variant)?.optJSONObject("video_model_info") ?: continue
+            val entry = player.optJSONObject(variant) ?: continue
+            val info = entry.optJSONObject("video_model_info") ?: continue
             val model = info.opt("video_model").let { raw ->
                 when (raw) {
                     is JSONObject -> raw
@@ -219,35 +237,59 @@ internal object QishuiParsing {
                     else -> null
                 }
             } ?: continue
+            if (carEncrypted(model) || carEncrypted(info)) continue
             val candidates = objects(model.optJSONArray("video_list")).mapNotNull { item ->
                 if (carEncrypted(item)) return@mapNotNull null
                 val url = text(item, "main_url").takeIf(::isAudioUrl) ?: return@mapNotNull null
                 val meta = item.optJSONObject("video_meta")
-                CarVariant(url, carQuality(meta?.optString("quality")), meta?.optInt("bitrate", 0) ?: 0)
+                val rawQuality = text(meta, "quality")
+                val tier = (if (strictMetadata) knownCarQuality(rawQuality) else carQuality(rawQuality)) ?: return@mapNotNull null
+                CarVariant(url, tier, meta?.optInt("bitrate", 0) ?: 0,
+                    text(meta, "vtype").takeIf(String::isNotBlank))
             }
             if (candidates.isEmpty()) continue
             val rank = { tier: AudioQualityTier -> carQualityRank(tier) }
             val allowed = candidates.filter { rank(it.quality) <= rank(quality) }
-            val best = (allowed.ifEmpty { candidates }).maxWith(compareBy({ rank(it.quality) }, { it.bitrate }))
-            val expiry = info.optLong("expire_at", 0).takeIf { it > 0 }
-                ?.let { if (it < 10_000_000_000L) it * 1_000 else it }
-            return Audio(best.url, best.bitrate, "mp3", null, expiry, preview = variant == "preview")
+            val expiry = carExpiry(info.optLong("expire_at"), model.optLong("url_expire"))
+            if (expiry != null && expiry <= System.currentTimeMillis()) continue
+            val duration = carDuration(model.optDouble("video_duration"))
+            if (strictMetadata && variant == "full" && !matchesFullDuration(duration, fullDurationMs)) continue
+            val preview = variant == "preview" || carPreview(entry) || carPreview(info) || carPreview(model) ||
+                (duration != null && fullDurationMs != null && duration + 2000 < fullDurationMs)
+            val eligible = if (strictMetadata) allowed else allowed.ifEmpty { candidates }
+            if (eligible.isEmpty()) continue
+            return eligible.sortedWith(compareByDescending<CarVariant> { rank(it.quality) }
+                .thenByDescending { it.bitrate }).map { Audio(it.url, it.bitrate, it.format, duration, expiry, preview, it.quality) }
         }
-        return null
+        return emptyList()
     }
 
-    private fun carEncrypted(item: JSONObject): Boolean {
+    internal fun carEncrypted(item: JSONObject): Boolean {
         val enc = item.optJSONObject("encrypt_info")
-        return enc?.optBoolean("encrypt", false) == true || text(enc, "spade_a").isNotBlank() ||
+        return text(item, "spade_a").isNotBlank() || enc?.optBoolean("encrypt", false) == true || text(enc, "spade_a").isNotBlank() ||
             text(item, "PlayAuth").isNotBlank() || item.optInt("Encrypt", 0) != 0
     }
 
     /** node playback.cjs：medium→standard, higher→high, highest→high, lossless→lossless, hi_res→hires。 */
-    internal fun carQuality(raw: String?): AudioQualityTier = when (raw?.lowercase()) {
+    internal fun carDuration(seconds: Double): Long? = seconds.takeIf { it.isFinite() && it > 0 && it <= 86_400 }
+        ?.let { (it * 1_000).toLong().takeIf { ms -> ms > 0 } }
+
+    internal fun matchesFullDuration(actual: Long?, expected: Long?): Boolean =
+        actual != null && expected != null && expected in 1..86_400_000L && actual in (expected - 2_000)..(expected + 2_000)
+
+    internal fun carExpiry(vararg values: Long): Long? = values.filter { it > 0 }
+        .minOfOrNull { if (it < 10_000_000_000L) it * 1_000 else it }
+
+    internal fun carPreview(item: JSONObject): Boolean = item.optBoolean("is_preview") || item.optInt("is_preview") == 1 ||
+        item.optBoolean("IsPreview") || item.optInt("IsPreview") == 1
+
+    internal fun carQuality(raw: String?): AudioQualityTier = knownCarQuality(raw) ?: AudioQualityTier.Standard
+    internal fun knownCarQuality(raw: String?): AudioQualityTier? = when (raw?.lowercase()) {
+        "medium", "standard" -> AudioQualityTier.Standard
         "higher", "highest", "high" -> AudioQualityTier.High
         "lossless" -> AudioQualityTier.Lossless
         "hi_res", "hires" -> AudioQualityTier.HiResolution
-        else -> AudioQualityTier.Standard
+        else -> null
     }
 
     internal fun carQualityRank(tier: AudioQualityTier): Int = when (tier) {
@@ -257,7 +299,7 @@ internal object QishuiParsing {
         AudioQualityTier.HiResolution, AudioQualityTier.Immersive, AudioQualityTier.Master -> 3
     }
 
-    internal data class CarVariant(val url: String, val quality: AudioQualityTier, val bitrate: Int)
+    internal data class CarVariant(val url: String, val quality: AudioQualityTier, val bitrate: Int, val format: String? = null)
 
     /**
      * KRC（逐字时间轴）→ LRC。车机歌词 `lyric_entity.content` 形如

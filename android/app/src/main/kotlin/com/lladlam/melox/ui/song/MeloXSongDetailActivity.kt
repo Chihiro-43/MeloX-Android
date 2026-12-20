@@ -128,7 +128,7 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val haptic = meloXHaptic()
     val operations = remember(app) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext)
     }
     var liked by remember(song.id) { mutableStateOf<Boolean?>(null) }
     // Invalidates pending favorite lookups so a slow initial load cannot
@@ -151,7 +151,7 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
                 val session = NeteaseSessionStore(app)
                 if (session.profile == null) session.refreshProfile()
                 val userId = session.profile?.userId ?: return@withContext null
-                val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+                val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext)
                 client.likedSongIdsBlocking(userId).contains(song.id)
             }
         }.onSuccess { if (generation == favoriteGeneration) liked = it }

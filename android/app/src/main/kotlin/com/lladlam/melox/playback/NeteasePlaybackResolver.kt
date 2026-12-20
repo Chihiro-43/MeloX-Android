@@ -65,6 +65,7 @@ class NeteasePlaybackResolver(
          * 把 B 站 / pyncmd 通道层的解析结果与失败冷却一起清掉。
          */
         val thirdPartyRequest: CrossProviderFallbackRequest? = null,
+        val nativeMediaCurrent: (() -> Boolean)? = null,
     )
     private data class RecentFailure(val error: Throwable, val atMs: Long)
 
@@ -239,6 +240,7 @@ class NeteasePlaybackResolver(
                         headers = fallback.requestHeaders,
                         expiresAtEpochMs = fallback.expiresAtEpochMs,
                         cacheIdentity = fallback.cacheIdentity,
+                        nativeMediaCurrent = fallback.crossProvider?.nativeMediaCurrent,
                     )
                 }
             }
@@ -281,7 +283,18 @@ class NeteasePlaybackResolver(
         }
         val currentCookieHeader = cookieProvider()
         val fallbackRequest = fallbackRequest(uri, songId, requestedQuality)
+        if (usesReviewedPlayback() && providerPlaybackEnabled(MusicSource.Netease)) {
+            localSourceProvider(songId)?.let { return dataSpec.withUri(it) }
+            val track = MusicTrack(MusicResourceId(MusicSource.Netease, songId.toString()), uri.getQueryParameter(TITLE_QUERY).orEmpty(), emptyList(),
+                durationMs = uri.getQueryParameter(DURATION_QUERY)?.toLongOrNull(),
+                providerMetadata = ProviderTrackMetadata.Netease(songId))
+            providerDelegate()?.resolveReviewedMedia(dataSpec, track, requestedQuality.toCommonTier(), purpose) { audio ->
+                MusicQualityRuntime.publish(songId, uri.getQueryParameter(ENTRY_QUERY), requestedQuality,
+                    PlaybackAudioReport(audio.actualQuality?.toMusicQuality(requestedQuality), audio.bitrate, audio.format))
+            }?.let { return it }
+        }
         val resolved = resolveSongRequest(songId, requestedQuality, fallbackRequest, currentCookieHeader)
+        resolved.nativeMediaCurrent?.let { NativeMediaRequest(it).verify() }
         Log.i(TAG, "Audio route: purpose=$purpose song=$songId requested=${requestedQuality.apiLevel} actual=${resolved.report.actual?.apiLevel}")
         // The cache and in-flight future hold immutable facts. Binding them to a queue entry
         // happens here, not when a download, AutoMix analysis or explicit prefetch resolves.
@@ -303,6 +316,7 @@ class NeteasePlaybackResolver(
             .setUri(resolved.uri)
             .setHttpRequestHeaders(dataSpec.httpRequestHeaders + resolved.headers)
             .setKey(cacheKey)
+            .setCustomData(resolved.nativeMediaCurrent?.let(::NativeMediaRequest))
             .build()
     }
 
@@ -313,6 +327,7 @@ class NeteasePlaybackResolver(
         if (uri.scheme != MELOX_SCHEME || uri.host != SONG_HOST) return uri
         val songId = uri.lastPathSegment?.toLongOrNull() ?: return uri
         localSourceProvider(songId)?.let { return it }
+        if (usesReviewedPlayback()) return uri
         val requestedQuality = MusicQuality.fromApiLevel(uri.getQueryParameter(QUALITY_QUERY))
             ?: MusicQualityRuntime.selected
         val currentCookieHeader = cookieProvider()
@@ -329,7 +344,7 @@ class NeteasePlaybackResolver(
         val songId = uri.lastPathSegment?.toLongOrNull() ?: return
         val quality = MusicQuality.fromApiLevel(uri.getQueryParameter(QUALITY_QUERY))
             ?: MusicQualityRuntime.selected
-        resolveSongRequest(songId, quality, fallbackRequest(uri, songId, quality))
+        if (!usesReviewedPlayback()) resolveSongRequest(songId, quality, fallbackRequest(uri, songId, quality))
     }
 
     /** 作废指定曲目的已缓存播放直链与失败冷却，供中途断流/过期自愈重连时强制拉取新链接。 */
@@ -382,7 +397,7 @@ class NeteasePlaybackResolver(
 
     private fun cached(key: ResolveKey): ResolvedRequest? = synchronized(cacheLock) {
         resolvedUris[key]?.also { cached ->
-            if (cached.expiresAtEpochMs?.let { System.currentTimeMillis() >= it } == true) {
+            if (cached.expiresAtEpochMs?.let { System.currentTimeMillis() >= it } == true || cached.nativeMediaCurrent?.invoke() == false) {
                 resolvedUris.remove(key)
                 return@synchronized null
             }
@@ -553,6 +568,9 @@ class NeteasePlaybackResolver(
 
         /** 「音源不可用」失败的冷却时长：重试期间不重复跑整条降级链。 */
         private const val FAILURE_COOLDOWN_MS = 15_000L
+
+        internal fun usesReviewedPlayback(): Boolean = ProviderPlaybackRuntime.legacyPlugin(
+            com.lladlam.melox.core.music.model.SourceId.fromBuiltIn(MusicSource.Netease)) != null
 
         fun isSongUri(uri: Uri): Boolean = uri.scheme == MELOX_SCHEME && uri.host == SONG_HOST
 

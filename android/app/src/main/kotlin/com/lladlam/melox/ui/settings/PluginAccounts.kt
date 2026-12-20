@@ -210,6 +210,24 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
                 placeholder = "账号名称",
                 enabled = !busy,
             )
+            val state by manager.plugins.collectAsState()
+            val installed = state[manifest.sourceId]
+            val approved = installed?.takeIf { it.status == PluginManager.Status.Enabled && it.manifest == manifest }
+                ?.let { com.lladlam.melox.core.plugin.LegacyAccountLink.approved(manifest.sourceId, it.archiveSha256, authentication) }
+            if (approved != null && installed != null) {
+                Text("仅授权此插件通过宿主向 ${authentication.domains.joinToString()} 发送当前账号的登录凭据。插件不保存凭据副本，退出原账号后关联失效。")
+                MeloXGlassButton(
+                    onClick = {
+                        action {
+                            check(manager.plugins.value[manifest.sourceId] == installed) { "插件已切换，请刷新" }
+                            vault.linkLegacy(installed.archiveSha256, authentication)
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MeloXGlassButtonStyle.Bordered,
+                ) { Text("关联当前${approved.displayName}账号并使用") }
+            }
             when (authentication.type) {
                 "apiToken" -> {
                     MeloXGlassTextField(

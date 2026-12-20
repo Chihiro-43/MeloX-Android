@@ -193,6 +193,9 @@ data class MusicPlaylistSummary(
     val trackCount: Int? = null,
     val playCount: Long? = null,
     val isEditable: Boolean? = null,
+    val creatorId: String? = null,
+    val collectionType: Int? = null,
+    val isSubscribed: Boolean? = null,
 )
 
 data class MusicPlaylistDetail(
@@ -203,6 +206,8 @@ data class MusicPlaylistDetail(
     val hasMore: Boolean? = null,
     /** Optional source-local member IDs in the same order as tracks. */
     val memberIds: List<String>? = null,
+    /** Positional pages from a provider that does not issue member IDs. */
+    val preservesRepeatedTracks: Boolean = false,
 )
 
 /** A ranking is intentionally not modelled as a playlist: some services expose different semantics. */
@@ -272,6 +277,8 @@ sealed interface PlaybackResolution {
         val expiresAtEpochMs: Long? = null,
         /** Opaque host credential reference; never a token. */
         val credentialReference: String? = null,
+        /** Host-only authorization bound to this result, never serialized to a plugin. */
+        internal val nativeMediaCurrent: (() -> Boolean)? = null,
     ) : PlaybackResolution
 
     data class Preview(
@@ -279,6 +286,7 @@ sealed interface PlaybackResolution {
         val durationMs: Long? = null,
         /** 与 [Playable.requestHeaders] 同理：试听直链也可能需要覆盖全局 Referer/UA。 */
         val requestHeaders: Map<String, String> = emptyMap(),
+        internal val nativeMediaCurrent: (() -> Boolean)? = null,
     ) : PlaybackResolution
 
     data object LoginRequired : PlaybackResolution

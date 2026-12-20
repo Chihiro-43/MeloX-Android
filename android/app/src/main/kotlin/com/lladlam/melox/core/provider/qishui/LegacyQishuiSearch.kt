@@ -99,7 +99,7 @@ internal class LegacyQishuiSearch<P : Any>(
         const val PLAYBACK_DIGEST = "ab2e3eb6ee54787d9498a10f5127e2290c33aa96d7db4c7659070b7b0d51ed81"
         val binding = Binding(
             MusicSource.Qishui, "org.melox.qishui", Regex("[1-9][0-9]{0,31}"),
-            setOf(DIGEST, LRC_DIGEST, PLAYBACK_DIGEST),
+            setOf(DIGEST, LRC_DIGEST, PLAYBACK_DIGEST) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Qishui),
             "legacy_guest_search",
         )
 

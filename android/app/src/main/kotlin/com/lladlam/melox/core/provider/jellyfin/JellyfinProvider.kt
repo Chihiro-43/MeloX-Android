@@ -320,6 +320,28 @@ class JellyfinProvider(
         toPlaylist(json)
     }
 
+    private val deleteRoute get() = com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.jellyfinDelete
+    override val canDeletePlaylists: Boolean
+        get() {
+            val app = context ?: return false
+            deleteRoute.initialize(app)
+            if (!deleteRoute.enabled.value) return false
+            val plugin = com.lladlam.melox.core.music.provider.MeloXMusicProviders.create(app)[deleteRoute.source]
+                as? com.lladlam.melox.core.plugin.PluginMusicProvider ?: return false
+            return deleteRoute.approved(plugin.archiveDigest) && plugin.supports(MusicCapability.PlaylistDelete)
+        }
+
+    override suspend fun deletePlaylist(playlist: MusicPlaylistSummary) {
+        withContext(Dispatchers.IO) {
+            require(playlist.id.sourceId.builtIn == source && playlist.isEditable == true && deleteRoute.accepts(playlist.id.value))
+            val target = playlist.copy(id = LegacyJellyfinSearch.pluginId(playlist.id))
+            check(LegacyJellyfinSearch.write(context, deleteRoute, requireSession(), sessionProvider,
+                MusicCapability.PlaylistDelete) { plugin, guard -> plugin.deletePlaylist(target, guard) }) {
+                "请确认 Jellyfin 插件、服务器与账号后刷新歌单"
+            }
+        }
+    }
+
     override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) {
         withContext(Dispatchers.IO) {
             require(playlist.id.source == source && playlist.isEditable != false)

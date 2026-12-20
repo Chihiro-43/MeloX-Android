@@ -125,7 +125,7 @@ private fun MessagesConversationList(
 ) {
     val context = LocalContext.current.applicationContext
     val ops = remember(context) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val account = remember(context) {
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
@@ -279,7 +279,7 @@ private fun MessageContactsScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val ops = remember(context) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val account = remember(context) {
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
@@ -441,7 +441,7 @@ private fun MessagesDetailScreen(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val ops = remember(context) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val account = remember(context) {
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
@@ -469,7 +469,7 @@ private fun MessagesDetailScreen(
         runCatching {
             val profile = account.accountProfile()
             currentUserId = profile.userId
-            messages = ops.privateMessageHistory(contact.id)
+            messages = ops.privateMessageHistory(contact.id, expectedOwner = contact.accountOwnerId ?: currentUserId)
         }.onFailure { error = it.message ?: context.getString(R.string.message_dm_failed) }
         loading = false
     }
@@ -488,9 +488,9 @@ private fun MessagesDetailScreen(
                 // coroutine, skipped `busy = false` and left the send button
                 // permanently disabled (or crashed the screen).
                 try {
-                    ops.sendPrivateText(text, contact.id)
+                    ops.sendPrivateText(text, contact.id, contact.accountOwnerId ?: currentUserId)
                     draft = ""
-                    messages = ops.privateMessageHistory(contact.id)
+                    messages = ops.privateMessageHistory(contact.id, expectedOwner = contact.accountOwnerId ?: currentUserId)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {

@@ -16,6 +16,17 @@ internal data class PluginMediaRequest(val provider: PluginMusicProvider, val re
     val localTrackId: String? = null,
     val remainsApproved: () -> Boolean = { true })
 
+/** Host-only authorization for an existing native media transport. Not a plugin credential. */
+internal class NativeMediaRequest(private val current: () -> Boolean) {
+    fun verify() { if (!current()) throw IOException("Native media account changed or authorization expired") }
+    fun <T> checked(action: () -> T): T {
+        verify()
+        return action().also { verify() }
+    }
+}
+
+internal fun bypassResolvedMediaCache(customData: Any?): Boolean = customData is NativeMediaRequest || customData is PluginMediaRequest
+
 /** Applies plugin network policy to actual Media3 socket opens, not just resolved URL strings. */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSource {
@@ -51,6 +62,7 @@ class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSour
         delegate = source
         listeners.forEach(source::addTransferListener)
             val size = source.open(dataSpec)
+            request?.let(::checkEnabled)
             if (request != null && size > MAX_MEDIA_BYTES) throw IOException("Plugin media exceeds quota")
             return size
         } catch (error: Throwable) {
@@ -72,6 +84,7 @@ class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSour
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         policy?.let(::checkEnabled)
         val count = (delegate ?: error("data source not opened")).read(buffer, offset, length)
+        policy?.let(::checkEnabled)
         if (count > 0 && policy != null) {
             transferred += count
             if (transferred > MAX_MEDIA_BYTES) throw IOException("Plugin media exceeds quota")
@@ -96,30 +109,41 @@ class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSour
     private companion object { const val MAX_MEDIA_BYTES = 512L * 1024 * 1024 }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun bypassMediaCache(uri: Uri): Boolean {
+    if (NeteasePlaybackResolver.isSongUri(uri)) return NeteasePlaybackResolver.usesReviewedPlayback()
     if (uri.scheme != "melox" || uri.host != "track") return false
     val id = uri.pathSegments.firstOrNull()?.let(com.lladlam.melox.core.music.model.SourceId::parse) ?: return false
     return id.builtIn == null || ProviderPlaybackRuntime.legacyPlugin(id) != null
 }
 
-/** Dynamic media bypasses the shared byte cache so disabling cannot be bypassed by a cache hit. */
+/** Resolve once before selecting the cache. Account-scoped media must always traverse its guard. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class PluginCacheRoutingDataSource(
     private val routes: ResolvedMediaSources,
 ) : DataSource {
     private val listeners = mutableListOf<TransferListener>()
     private var delegate: DataSource? = null
+    private var native: NativeMediaRequest? = null
     override fun addTransferListener(transferListener: TransferListener) { listeners.add(transferListener) }
     override fun open(dataSpec: DataSpec): Long {
         check(delegate == null)
-        val dynamic = bypassMediaCache(dataSpec.uri)
-        val source = routes.createRoute(dynamic)
-        delegate = source
-        listeners.forEach(source::addTransferListener)
-        return try { source.open(dataSpec) } catch (error: Throwable) { close(); throw error }
+        val resolved = routes.resolver.resolveDataSpec(dataSpec)
+        native = resolved.customData as? NativeMediaRequest
+        val guarded = bypassResolvedMediaCache(resolved.customData) || bypassMediaCache(dataSpec.uri)
+        return try {
+            native?.verify()
+            val source = routes.createRoute(guarded)
+            delegate = source
+            listeners.forEach(source::addTransferListener)
+            source.open(resolved).also { native?.verify() }
+        } catch (error: Throwable) { close(); throw error }
     }
-    override fun read(buffer: ByteArray, offset: Int, length: Int) = (delegate ?: error("data source not opened")).read(buffer, offset, length)
-    override fun getUri(): Uri? = delegate?.uri
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val source = delegate ?: error("data source not opened")
+        return native?.checked { source.read(buffer, offset, length) } ?: source.read(buffer, offset, length)
+    }
+    override fun getUri(): Uri? = delegate?.uri?.let(routes.resolver::resolveReportedUri)
     override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders.orEmpty()
-    override fun close() { try { delegate?.close() } finally { delegate = null } }
+    override fun close() { try { delegate?.close() } finally { delegate = null; native = null } }
 }

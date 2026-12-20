@@ -25,7 +25,7 @@ internal class MeloXMediaPrefetcher(
         currentCoroutineContext().ensureActive()
         if (!allowed() || bypassMediaCache(dataSpec(mediaItem).uri)) return
         // 2026-10-24：不再走 CacheWriter —— 它只接受 CacheDataSource，而缓存修复后这条链的
-        // 入口是 ResolvingDataSource.Factory（解析在外层）。直接读穿整条链即可：内层
+        // 入口会先解析资源，再为普通流和受账号保护的流选路。直接读穿整条链即可：内层
         // CacheDataSource 会把读到的字节按「解析后的直链」写进缓存，与播放路径同一键，
         // 语义与 CacheWriter 等价（CacheWriter 本身也只是打开数据源读穿）。
         val source = prefetchSources.createDataSource()

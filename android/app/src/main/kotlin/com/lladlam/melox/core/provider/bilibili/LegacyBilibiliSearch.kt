@@ -26,7 +26,7 @@ internal object LegacyBilibiliSearch {
         "7eee5ca254a2cac8901b61640a9cb000a0d1a09b8fee71efb16db53bf0c66c05",
         "281274c59561fae18794844e90b5b7e22fb8c4decefa7490a6abdc1fd353b1b1",
         FOLDER_RELEASE, DETAIL_RELEASE,
-    )
+    ) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)
     private val resourcePattern = Regex("BV[A-Za-z0-9]{10}:[1-9][0-9]{0,15}")
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests,
@@ -38,7 +38,7 @@ internal object LegacyBilibiliSearch {
 
     val library = LegacyPluginPlayback.Binding(
         MusicSource.Bilibili, "org.melox.bilibili", Regex("(?:season:[1-9][0-9]{0,15}:)?[1-9][0-9]{0,15}"),
-        setOf(FOLDER_RELEASE, DETAIL_RELEASE), preferenceSuffix = "legacy_library",
+        setOf(FOLDER_RELEASE, DETAIL_RELEASE) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili), preferenceSuffix = "legacy_library",
     )
 
     suspend fun folders(
@@ -65,7 +65,7 @@ internal object LegacyBilibiliSearch {
         if (playlist.id.sourceId.builtIn != library.legacy || !library.accepts(playlist.id.value)) return null
         val target = playlist.copy(id = MusicResourceId(library.source, playlist.id.value))
         return libraryCall(context, userId, MusicCapability.Playlists, legacyIsCurrent) { plugin, stillCurrent ->
-            if (plugin.archiveDigest != DETAIL_RELEASE) return@libraryCall null
+            if (plugin.archiveDigest != DETAIL_RELEASE && plugin.archiveDigest !in com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)) return@libraryCall null
             loadFolderDetail(playlist, page, pageSize) { index ->
                 plugin.playlistDetail(target, index, 100, stillCurrent)
             }

@@ -24,8 +24,8 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
     private val app = context.applicationContext
     private val accounts = ProviderAccountManager(app)
     private val cookie = { NeteaseSessionStore.readCookie(app) }
-    private val neteaseLibrary = NeteaseLibraryClient(cookie)
-    private val neteaseOperations = NeteaseMusicOperationsClient(cookieProvider = cookie)
+    private val neteaseLibrary = NeteaseLibraryClient(cookie, context = app)
+    private val neteaseOperations = NeteaseMusicOperationsClient(cookieProvider = cookie, context = app)
 
     data class Source(val id: SourceId, val name: String, val signedIn: Boolean)
     data class Result(

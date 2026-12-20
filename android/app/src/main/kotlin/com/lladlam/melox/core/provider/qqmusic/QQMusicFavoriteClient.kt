@@ -1,5 +1,7 @@
 package com.lladlam.melox.core.provider.qqmusic
 
+import com.lladlam.melox.core.network.singleDispatch
+import com.lladlam.melox.core.network.singleUse
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import java.io.IOException
@@ -24,7 +26,9 @@ internal fun qqMusicLoginType(musicKey: String): Int =
 class QQMusicFavoriteClient(
     private val sessionProvider: () -> QQMusicSession,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
+    private val context: android.content.Context? = null,
 ) {
+    private val writes by lazy { httpClient.singleDispatch() }
     internal data class SongWriteRef(
         val songId: Long,
         val songType: Int,
@@ -37,31 +41,20 @@ class QQMusicFavoriteClient(
 
         val songMid = track.id.value
         val song = resolveWriteRef(songMid, session)
-        val primary = runCatching {
-            val data = postMusicu(
-                session = session,
-                module = "music.musicasset.PlaylistDetailWrite",
-                method = qqFavoriteWriteMethod(favorite),
-                param = buildWriteParam(song),
-            )
-            val retCode = findInt(data, "retCode", "retcode", "code") ?: 0
-            if (retCode != 0) throw IOException("QQ音乐账号写入返回 $retCode")
+        check(sessionProvider() == session) { "QQ 音乐账号已切换" }
+        val plan = LegacyQQFavorite.plan(context, sessionProvider, session, songMid, song, favorite)
+        fun current() = sessionProvider() == session && plan?.current?.invoke() != false
+        val data = postMusicu(session, "music.musicasset.PlaylistDetailWrite",
+            plan?.method ?: qqFavoriteWriteMethod(favorite), plan?.params ?: buildWriteParam(song), ::current)
+        check(current()) { "QQ 音乐账号已切换，请刷新收藏" }
+        // Only an explicit business rejection can use the alternate web endpoint. A missing
+        // response, a transport error or a cancelled request must never become another write.
+        val retCode = findInt(data, "retCode", "retcode", "code") ?: 0
+        if (retCode != 0) {
+            if (plan != null || session.cookie.isBlank()) throw IOException("QQ音乐账号写入返回 $retCode")
+            legacySetFavorite(session, songMid, song, favorite)
+            check(current())
         }
-        if (primary.isSuccess) return@withContext
-
-        // Some QQ accounts reject PlaylistDetailWrite unless the Android client
-        // has a complete device-session/QIMEI context. The authenticated Web
-        // playlist endpoints perform the same user-owned playlist operation and
-        // only consume the QQ cookies already stored locally by MeloX.
-        runCatching { legacySetFavorite(session, songMid, song, favorite) }
-            .getOrElse { fallbackError ->
-                val primaryMessage = primary.exceptionOrNull()?.message.orEmpty()
-                throw IOException(
-                    "QQ音乐${if (favorite) "收藏" else "取消收藏"}失败" +
-                        primaryMessage.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty(),
-                    fallbackError,
-                )
-            }
     }
 
     private fun resolveWriteRef(songMid: String, session: QQMusicSession): SongWriteRef {
@@ -110,6 +103,7 @@ class QQMusicFavoriteClient(
             if (!response.isSuccessful) return null
             val root = runCatching { JSONObject(response.body.string()) }.getOrNull() ?: return null
             val item = root.optJSONArray("data")?.optJSONObject(0) ?: return null
+            if (firstString(item, "mid", "songmid", "songMid") != songMid) return null
             val id = firstLong(item, "id", "songid", "songId")
             if (id <= 0L) return null
             val type = firstInt(item, "type", "songtype", "songType") ?: 0
@@ -135,7 +129,7 @@ class QQMusicFavoriteClient(
         for (index in 0 until tracks.length()) {
             val item = tracks.optJSONObject(index) ?: continue
             val mid = firstString(item, "mid", "songmid", "songMid")
-            if (mid.isNotBlank() && mid != expectedMid) continue
+            if (mid != expectedMid) continue
             val id = firstLong(item, "id", "songid", "songId")
             if (id <= 0L) continue
             val type = firstInt(item, "type", "songtype", "songType") ?: 0
@@ -149,6 +143,7 @@ class QQMusicFavoriteClient(
         module: String,
         method: String,
         param: JSONObject,
+        current: () -> Boolean = { sessionProvider() == session },
     ): JSONObject {
         val payload = JSONObject()
             .put(
@@ -176,10 +171,11 @@ class QQMusicFavoriteClient(
             .header("User-Agent", "QQMusic $AndroidClientVersion(android 15)")
             .header(com.lladlam.melox.core.network.RetryInterceptor.NO_RETRY_HEADER, "true")
             .apply { if (session.cookie.isNotBlank()) header("Cookie", session.cookie) }
-            .post(payload.toString().toRequestBody(JsonMediaType))
+            .post(payload.toString().toRequestBody(JsonMediaType).singleUse())
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
+        check(current())
+        writes.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) throw IOException("QQ音乐账号写入请求失败：HTTP ${response.code}")
             if (body.isBlank()) throw IOException("QQ音乐账号写入返回空响应")
@@ -187,7 +183,7 @@ class QQMusicFavoriteClient(
                 .getOrElse { throw IOException("QQ音乐账号写入返回无法解析的数据", it) }
             val req = root.optJSONObject("req_0")
                 ?: throw IOException("QQ音乐账号写入响应缺少 req_0")
-            val code = req.optInt("code", 0)
+            val code = req.optInt("code", -1)
             if (code != 0) {
                 throw IOException(
                     req.optString("message")
@@ -195,7 +191,7 @@ class QQMusicFavoriteClient(
                         .ifBlank { "QQ音乐账号写入错误码 $code" },
                 )
             }
-            return req.optJSONObject("data") ?: JSONObject()
+            return req.optJSONObject("data") ?: throw IOException("QQ音乐账号响应不完整")
         }
     }
 
@@ -244,11 +240,18 @@ class QQMusicFavoriteClient(
         val request = Request.Builder()
             .url(builder.build())
             .header("User-Agent", DesktopUserAgent)
+            .header(com.lladlam.melox.core.network.RetryInterceptor.NO_RETRY_HEADER, "true")
             .header("Referer", "https://y.qq.com/n/yqq/playlist")
             .header("Cookie", session.cookie)
             .get()
             .build()
-        httpClient.newCall(request).execute().use { response ->
+        check(sessionProvider() == session)
+        val sent = java.util.concurrent.atomic.AtomicBoolean()
+        val once = writes.newBuilder().addNetworkInterceptor { chain ->
+            if (!sent.compareAndSet(false, true) || sessionProvider() != session) throw IOException("收藏请求已变更")
+            chain.proceed(chain.request())
+        }.build()
+        once.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("QQ音乐 Web 收藏请求失败：HTTP ${response.code}")
             val body = response.body.string().trim()
             if (body.isBlank()) throw IOException("QQ音乐 Web 收藏返回空响应")

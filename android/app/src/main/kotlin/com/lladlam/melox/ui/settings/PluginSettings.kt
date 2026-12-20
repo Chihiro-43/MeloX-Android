@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.settings
 
+import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -562,7 +563,18 @@ private fun PluginDetailDialog(
                 )
             }
             val catalogBindings = listOf(
-                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.library to "用同一 Spotify 账号的插件读取个人歌单和已保存专辑",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.community to "用插件读取网易云评论、楼中楼和歌曲百科",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.library to "用关联账号插件读取网易云歌单、收藏与最近播放",
+                com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeMutation.route to "用 YouTube Music 插件处理喜欢、订阅和歌单编辑",
+                com.lladlam.melox.core.provider.qqmusic.LegacyQQFavorite.binding to "用关联插件处理 QQ 音乐喜欢与取消喜欢",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.edits to "用关联插件处理网易云收藏、歌单编辑与订阅（离线生成操作）",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.messages to "用关联插件生成网易云私信读取请求（正文不交给插件）",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.supplemental to "用插件读取网易云云盘、播客订阅和节目详情",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseRecognition.route to "用插件排序网易云识曲候选（不传录音或指纹）",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.charts to "用插件读取网易云排行榜目录",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.radio to "用关联账号插件读取每日推荐、私人 FM 和心动模式",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.library to "用同一 Spotify 账号的插件读取个人歌单、已保存专辑和关注歌手",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.members to "用同一 Spotify 账号的插件按快照排序、取消关注歌单",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.edits to "用同一 Spotify 账号的插件创建、改名和追加可编辑歌单",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyFavorites.binding to "用插件同步同一 Spotify 账号的收藏",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyDetails.binding to "用插件读取同一 Spotify 账号的歌单、专辑和艺人详情",
@@ -572,6 +584,18 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiPlaylist.binding to "用插件读取汽水音乐游客歌单",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiHome.binding to "用插件读取汽水音乐游客推荐",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch.binding to "用插件搜索汽水音乐游客内容",
+                ReviewedMigrationPackages.qq to "用插件读取 QQ 音乐游客歌曲、详情与排行",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.catalog to "用插件离线转换汽水车机搜索和歌单数据（不传凭据）",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.lyrics to "用插件转换汽水车机逐字歌词",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.favorites to "用插件生成汽水车机收藏操作，由宿主核验并签名",
+                com.lladlam.melox.core.plugin.ReviewedQishuiLibrary.binding to "允许插件读取当前汽水车机账号的资料和歌单（不传票据）",
+                com.lladlam.melox.core.provider.qishui.LegacyQishuiLibrary.binding to "用同账号插件读取汽水 PC 资料与歌单（不替代车机）",
+                ReviewedMigrationPackages.standard to "用插件读取旧酷狗游客目录和榜单",
+                com.lladlam.melox.core.provider.kugou.LegacyLiteReward.route to "用已关联的概念版账号查询会员权益、处理签到与奖励",
+                ReviewedMigrationPackages.lite to "用插件读取酷狗概念版游客目录和榜单",
+                com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeLibrary.binding to "允许插件读取当前 YouTube Music 频道的资料、歌单、专辑和艺人",
+                ReviewedMigrationPackages.youtube to "用插件读取 YouTube Music 游客目录",
+                ReviewedMigrationPackages.jellyfinDelete to "允许插件删除旧 Jellyfin 歌单",
                 com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.standard to "用插件搜索旧酷狗游客内容",
                 com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.lite to "用插件搜索酷狗概念版游客内容",
                 com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch.binding to "用插件搜索 B 站游客内容",
@@ -589,7 +613,21 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.playlists to "用插件浏览和编辑本地歌单",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.lyrics to "用插件读取本地缓存歌词",
             )
-            for ((binding, title) in catalogBindings) {
+            val downloads = com.lladlam.melox.core.download.ReviewedMediaRoutes.bindings.map {
+                it to "用插件下载旧${it.legacy.displayName}歌曲（保留原下载记录）"
+            }
+            val privateLibraries = com.lladlam.melox.core.music.provider.LinkedPluginLibrary.routes.map {
+                it to "用已关联的${it.legacy.displayName}账号读取个人歌单"
+            }
+            val writers = com.lladlam.melox.core.provider.kugou.LegacyKugouWriter.routes.map {
+                it to "用已关联的${it.legacy.displayName}账号读取可写歌单并追加歌曲"
+            }
+            val selectors = com.lladlam.melox.core.music.provider.ReviewedMediaSelection.routes.map {
+                it to "用${it.legacy.displayName}插件选择已授权的播放候选（不传媒体地址）"
+            }
+            val lyricLookups = listOf(com.lladlam.melox.core.provider.bilibili.LegacyBilibiliLyricLookup.route to
+                "用插件提取 B 站选集歌词检索词（保留原关联和对齐规则）")
+            for ((binding, title) in catalogBindings + downloads + privateLibraries + writers + selectors + lyricLookups) {
                 if (manifest.sourceId != binding.source || !binding.isTrusted(plugin.archiveSha256) ||
                     plugin.status != PluginManager.Status.Enabled) continue
                 binding.initialize(context)

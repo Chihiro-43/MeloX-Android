@@ -988,7 +988,9 @@ internal object MeloXProviderLyricsLoader {
         snapshot: LyricTrackSnapshot,
     ): LyricsDocument = coroutineScope {
         if (snapshot.durationMs <= 0L) return@coroutineScope LyricsDocument(emptyList())
-        val titleCandidates = BilibiliLyricAlignment.extractTitleCandidates(snapshot.title, snapshot.artist)
+        val titleCandidates = com.lladlam.melox.core.provider.bilibili.LegacyBilibiliLyricLookup
+            .terms(appContext, snapshot.resourceId, snapshot.title, snapshot.artist)
+            ?: BilibiliLyricAlignment.extractTitleCandidates(snapshot.title, snapshot.artist)
         Log.i(
             "MeloXBilibiliLyrics",
             "start id=${snapshot.resourceId.value} duration=${snapshot.durationMs} " +
@@ -1461,6 +1463,10 @@ internal object MeloXProviderLyricsLoader {
         binding: LyricBinding?,
         document: LyricsDocument,
     ): LyricsDocument {
+        if (!generation.isCurrent(snapshot.generation) || (snapshot.usesJellyfin &&
+                snapshot.legacyScope != legacyLyricsCacheSuffix(appContext, snapshot.resourceId, snapshot.binding))) {
+            return LyricsDocument(emptyList())
+        }
         if (MeloXSettingsRuntime.lyricStrongBindingEnabled) {
             binding?.let { LyricBindingStore.write(appContext, snapshot.resourceId, it) }
         }

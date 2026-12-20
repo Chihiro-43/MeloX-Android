@@ -3369,10 +3369,12 @@ object YouTube {
                 }!!
         }
 
-    suspend fun visitorData(): Result<String> =
+    suspend fun visitorData(): Result<String> = visitorData(innerTube)
+
+    private suspend fun visitorData(transport: InnerTube): Result<String> =
         runCatching {
             Json
-                .parseToJsonElement(innerTube.getSwJsData().bodyAsText().substring(5))
+                .parseToJsonElement(transport.getSwJsData().bodyAsText().substring(5))
                 .jsonArray[0]
                 .jsonArray[2]
                 .jsonArray
@@ -3462,17 +3464,32 @@ object YouTube {
         get() = innerTube.authUser
         set(value) { innerTube.authUser = value }
 
-    suspend fun accountInfo(): Result<AccountInfo> =
-        runCatching {
-            innerTube
-                .accountMenu(WEB_REMIX)
-                .body<AccountMenuResponse>()
-                .actions[0]
-                .openPopupAction.popup.multiPageMenuRenderer
-                .header
-                ?.activeAccountHeaderRenderer
-                ?.toAccountInfo()!!
+    suspend fun accountInfo(): Result<AccountInfo> = accountInfo(innerTube)
+
+    /** Validate a challenge or channel without mutating the running player's account or disk cache. */
+    suspend fun probeAccount(cookie: String, visitor: String, syncId: String, channel: String,
+        authIndex: String, requestLocale: YouTubeLocale): Pair<AccountInfo, String> = InnerTube(useDiskCache = false).use { isolated ->
+        isolated.locale = requestLocale
+        isolated.visitorData = visitor.takeIf(String::isNotBlank)
+        isolated.dataSyncId = syncId.takeIf(String::isNotBlank)
+        isolated.pageId = channel.takeIf(String::isNotBlank)
+        isolated.authUser = authIndex
+        var actualVisitor = visitor
+        if (actualVisitor.isBlank()) {
+            val result = visitorData(isolated)
+            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            actualVisitor = result.getOrNull().orEmpty()
+            isolated.visitorData = actualVisitor.takeIf(String::isNotBlank)
         }
+        isolated.cookie = cookie
+        accountInfo(isolated).getOrThrow() to actualVisitor
+    }
+
+    private suspend fun accountInfo(transport: InnerTube): Result<AccountInfo> = runCatching {
+        transport.accountMenu(WEB_REMIX).body<AccountMenuResponse>().actions[0]
+            .openPopupAction.popup.multiPageMenuRenderer.header?.activeAccountHeaderRenderer?.toAccountInfo()
+            ?: error("YouTube Music did not return an authenticated account")
+    }
 
     suspend fun feedback(tokens: List<String>): Result<Boolean> =
         runCatching {

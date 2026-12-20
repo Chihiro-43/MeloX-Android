@@ -177,7 +177,7 @@ internal class PluginLocalMedia(context: Context) {
     }
 
     suspend fun recognize(trackId: String): JSONObject {
-        val outcome = LocalRecognitionCoordinator(appContext, repository).recognize(trackId)
+        val outcome = LocalRecognitionCoordinator(appContext, repository, allowPluginRanking = false).recognize(trackId)
         val matched = outcome.matched
         return JSONObject()
             .put("matched", matched != null)

@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.spotify
 
+import com.lladlam.melox.core.music.provider.ReviewedMediaSelection
 import android.content.Context
 import com.lladlam.melox.core.lyrics.LrcLibLyricsClient
 import com.lladlam.melox.core.lyrics.LyricsDocument
@@ -52,10 +53,19 @@ class SpotifyProvider(
 ) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability, DownloadCapability,
     FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
     AlbumCapability, ArtistCapability, LyricsCapability,
-    LibraryCollectionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability {
+    LibraryCollectionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability,
+    com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability,
+    com.lladlam.melox.core.music.provider.PlaylistReorderCapability {
+    override val allowsUniqueTrackRemovalWithoutMembers = true
+    override suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String) =
+        LegacySpotifyLibrary.remove(appContext, playlist, memberId)
+    override val allowsTrackReorderWithoutMembers = true
+    override suspend fun movePlaylistMember(playlist: MusicPlaylistSummary, memberId: String, anchorId: String, before: Boolean) =
+        LegacySpotifyLibrary.move(appContext, playlist, memberId, anchorId, before)
+
     private val appContext = context.applicationContext
     private val api = SpotifyApiClient(context, clientId, httpClient)
-    private val librespot = SpotifyLibrespotPlayback(appContext, clientId)
+    private val librespot = SpotifyLibrespotPlayback.get(appContext, clientId)
     private val lyricsClient = LrcLibLyricsClient(httpClient)
     private val oauth = SpotifyOAuth(appContext, clientId, httpClient)
 
@@ -87,7 +97,8 @@ class SpotifyProvider(
     override suspend fun accountSummary(): MusicAccountSummary? = api.accountSummary()
     override suspend fun userPlaylists(page: Int, pageSize: Int) =
         LegacySpotifyLibrary.playlists(appContext, page, pageSize) ?: api.userPlaylists(page, pageSize)
-    override suspend fun writablePlaylists(page: Int, pageSize: Int) = api.writablePlaylists(page, pageSize)
+    override suspend fun writablePlaylists(page: Int, pageSize: Int) =
+        LegacySpotifyLibrary.writable(appContext, page, pageSize) ?: api.writablePlaylists(page, pageSize)
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail =
         LegacySpotifyDetails.playlist(appContext, playlist, page, pageSize) ?: api.playlistDetail(playlist, page, pageSize)
     override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail =
@@ -122,7 +133,8 @@ class SpotifyProvider(
 
     override suspend fun savedAlbums(page: Int, pageSize: Int) =
         LegacySpotifyLibrary.albums(appContext, page, pageSize) ?: api.savedAlbums(page, pageSize)
-    override suspend fun followedArtists(page: Int, pageSize: Int) = api.followedArtists(page, pageSize)
+    override suspend fun followedArtists(page: Int, pageSize: Int) =
+        LegacySpotifyLibrary.artists(appContext, page, pageSize) ?: api.followedArtists(page, pageSize)
 
     override suspend fun createPlaylist(name: String) =
         LegacySpotifyLibrary.create(appContext, name) ?: api.createPlaylist(name)
@@ -136,7 +148,7 @@ class SpotifyProvider(
 
     override suspend fun deletePlaylist(playlist: MusicPlaylistSummary) {
         require(playlist.id.source == source)
-        api.deletePlaylist(playlist)
+        if (!LegacySpotifyLibrary.unfollow(appContext, playlist)) api.deletePlaylist(playlist)
     }
 
     override suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
@@ -166,50 +178,66 @@ class SpotifyProvider(
             if (track.id.sourceId.builtIn != MusicSource.Spotify) {
                 return@coroutineScope PlaybackResolution.Unavailable("Spotify provider 只能解析 Spotify 曲目")
             }
-            val spSession = SpotifySessionStore.read(appContext)
-            if (!spSession.isLoggedIn) {
+            val raw = SpotifySessionStore.read(appContext)
+            if (!raw.isLoggedIn) {
                 return@coroutineScope PlaybackResolution.LoginRequired
             }
+            val spSession = try { api.verifiedPlaybackSession(raw) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { return@coroutineScope PlaybackResolution.LoginRequired }
+            fun same() = SpotifySessionStore.read(appContext) == spSession
             // Ensure the librespot session is connected.
-            runCatching { librespot.connect(spSession.accessToken, spSession.accountId) }
-                .onFailure { /* will fall through to the cross-source fallback */ }
+            runCatching { librespot.connect(spSession) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            check(same()) { "Spotify 账号已变更" }
             if (librespot.isConnected) {
                 val result = runCatching {
-                    librespot.resolveToFile(track.id.value).getOrThrow()
+                    librespot.resolveToFile(track.id.value, spSession).getOrThrow()
                 }
+                result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                check(same()) { "Spotify 账号已变更" }
                 result.onSuccess { file ->
-                    return@coroutineScope PlaybackResolution.Playable(
-                        url = Uri.fromFile(file).toString(),
-                        requestedQuality = quality,
-                        actualQuality = AudioQualityTier.High,
-                        format = "ogg",
-                        bitrate = null,
-                    )
+                    return@coroutineScope mediaFile(file, quality, ::same)
                 }
             }
             // Fallback: match against other sources.
-            resolveFallback(track, quality)
+            resolveFallback(track, quality, ::same).also { check(same()) }
         }
 
     override suspend fun resolveDownload(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution {
         if (track.id.sourceId.builtIn != MusicSource.Spotify) {
             return PlaybackResolution.Unavailable("Spotify provider 只能下载 Spotify 曲目")
         }
-        val session = SpotifySessionStore.read(appContext)
-        if (!session.isLoggedIn) return PlaybackResolution.LoginRequired
+        val before = SpotifySessionStore.read(appContext)
+        if (!before.isLoggedIn) return PlaybackResolution.LoginRequired
+        // Unverified queued tasks must not adopt whichever account signs in before retry.
+        val session = try { api.ensureFresh(before).also { check(it.accountId.isNotBlank()) } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { return PlaybackResolution.LoginRequired }
         val file = runCatching {
-            librespot.connect(session.accessToken, session.accountId)
-            librespot.resolveToFile(track.id.value).getOrThrow()
-        }.getOrElse { return PlaybackResolution.Unavailable(it.message ?: "Spotify 下载失败") }
-        return PlaybackResolution.Playable(
-            url = android.net.Uri.fromFile(file).toString(),
-            requestedQuality = quality,
-            actualQuality = AudioQualityTier.High,
-            format = "ogg",
-        )
+            librespot.connect(session)
+            librespot.resolveToFile(track.id.value, session).getOrThrow()
+        }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            return PlaybackResolution.Unavailable(it.message ?: "Spotify 下载失败")
+        }
+        check(SpotifySessionStore.read(appContext) == session) { "Spotify 账号已切换，请重新下载" }
+        val result = mediaFile(file, quality) { SpotifySessionStore.read(appContext) == session }
+        return if (result.actualQuality != null && result.format != null) result
+        else PlaybackResolution.Unavailable("无法确认 Spotify 文件的实际编码或音质")
     }
 
-    private suspend fun resolveFallback(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution {
+    private suspend fun mediaFile(file: java.io.File, quality: AudioQualityTier, current: () -> Boolean): PlaybackResolution.Playable =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            fun accessible() = current() && file.isFile && file.length() > 0L
+            check(accessible()) { "Spotify 账号已切换" }
+            val facts = SpotifyMediaFacts.read(file)
+            check(accessible()) { "Spotify 账号已切换" }
+            PlaybackResolution.Playable(Uri.fromFile(file).toString(), requestedQuality = quality,
+                actualQuality = facts.tier, format = facts.format, bitrate = facts.bitrate, nativeMediaCurrent = ::accessible)
+        }
+
+    private suspend fun resolveFallback(track: MusicTrack, quality: AudioQualityTier, current: () -> Boolean): PlaybackResolution {
         if (track.title.isBlank() || track.artists.isEmpty()) {
             return PlaybackResolution.Unavailable("Spotify fallback 缺少曲目标题或艺人信息")
         }
@@ -221,19 +249,33 @@ class SpotifyProvider(
             providers.map { provider ->
                 async {
                     val search = provider as? SearchCapability ?: return@async emptyList<MusicTrack>()
-                    runCatching { search.searchSongs(query, 1, 10).items }.getOrDefault(emptyList())
+                    try { search.searchSongs(query, 1, 10).items }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { emptyList() }
                 }
             }
         }.awaitAll().flatten()
         val ranked = SpotifyTrackMatcher.rank(track, candidates)
-        for (match in ranked) {
+        val ordered = ReviewedMediaSelection.order(appContext, MusicSource.Spotify, quality, ranked, current) {
+            ReviewedMediaSelection.Choice(score = it.score,
+                priority = if (it.candidate.availability == com.lladlam.melox.core.music.model.TrackAvailability.PreviewOnly) 1 else 0)
+        }
+        var preview: PlaybackResolution.Preview? = null
+        for (match in ordered) {
+            check(current())
             val provider = providers.firstOrNull { it.sourceId == match.candidate.id.sourceId }
             val playback = provider as? PlaybackCapability ?: continue
-            when (val resolution = runCatching { playback.resolvePlayback(match.candidate, quality) }.getOrNull()) {
-                is PlaybackResolution.Playable, is PlaybackResolution.Preview -> return resolution
+            val resolution = try { playback.resolvePlayback(match.candidate, quality) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { continue }
+            when (resolution) {
+                is PlaybackResolution.Playable -> if (resolution.nativeMediaCurrent?.invoke() != false)
+                    return resolution.copy(nativeMediaCurrent = { current() && resolution.nativeMediaCurrent?.invoke() != false })
+                is PlaybackResolution.Preview -> if (preview == null && resolution.nativeMediaCurrent?.invoke() != false)
+                    preview = resolution.copy(nativeMediaCurrent = { current() && resolution.nativeMediaCurrent?.invoke() != false })
                 else -> Unit
             }
         }
-        return PlaybackResolution.Unavailable("未找到可可靠匹配的非 Spotify 音源")
+        return preview ?: PlaybackResolution.Unavailable("未找到可可靠匹配的非 Spotify 音源")
     }
 }

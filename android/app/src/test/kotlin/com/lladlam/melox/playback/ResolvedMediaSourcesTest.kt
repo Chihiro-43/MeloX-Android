@@ -3,7 +3,6 @@ package com.lladlam.melox.playback
 import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import com.lladlam.melox.core.network.MeloXCountedDataSourceFactory
 import com.lladlam.melox.core.network.MeloXNetworkCategory
@@ -22,7 +21,7 @@ class ResolvedMediaSourcesTest {
         override fun addTransferListener(transferListener: TransferListener) = Unit
     }
 
-    @Test fun bothRoutesResolveBeforeAccessAndOnlyOrdinaryUsesCache() {
+    @Test fun routingFactoryDoesNotCreateOrOpenInputsUntilNeeded() {
         val created = mutableListOf<String>()
         val sources = ResolvedMediaSources(
             DataSource.Factory { created += "cache"; Probe() },
@@ -30,10 +29,20 @@ class ResolvedMediaSourcesTest {
         ) { it }
         assertTrue(sources.createDataSource() is PluginCacheRoutingDataSource)
         assertTrue(created.isEmpty())
-        assertTrue(sources.createRoute(dynamic = false) is ResolvingDataSource)
+        assertTrue(sources.createRoute(guarded = false) is Probe)
         assertEquals(listOf("cache"), created)
-        assertTrue(sources.createRoute(dynamic = true) is ResolvingDataSource)
+        assertTrue(sources.createRoute(guarded = true) is Probe)
         assertEquals(listOf("cache", "direct"), created)
+    }
+
+    @Test fun anAccountBoundResultBypassesCacheAndAReadRevokedInFlightIsDiscarded() {
+        var current = true
+        val request = NativeMediaRequest { current }
+        assertTrue(bypassResolvedMediaCache(request))
+        assertTrue(!bypassResolvedMediaCache(null))
+        assertEquals(1, request.checked { 1 })
+        assertTrue(runCatching { request.checked { current = false; 1 } }.exceptionOrNull() is java.io.IOException)
+        assertTrue(runCatching { request.checked { error("must not read") } }.exceptionOrNull() is java.io.IOException)
     }
 
     @Test fun prefetchScopeIsLimitedToUpstreamReads() {

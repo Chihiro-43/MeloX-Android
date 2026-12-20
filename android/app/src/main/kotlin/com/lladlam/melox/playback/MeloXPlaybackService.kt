@@ -1165,11 +1165,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // 重试策略挂在 media source 上 —— 第三方直链失效时，在第一次重试前就作废解析缓存
         // （见 [ProviderStaleLinkRetryPolicy]），让重试真的换一条新直链。
         //
-        // 上游 0.7.2 的插件动态音轨（`melox://track/` 且 builtIn==null）必须绕过共享字节缓存：
-        // 否则插件被禁用后仍可从缓存命中、无法真正失效。为此构造一条**不含字节缓存**的
-        // 解析链（解析 → 中继 → 插件/Default），由 [PluginCacheRoutingDataSource] 在
-        // 普通音轨（走含缓存链）与动态音轨（走无缓存链）之间路由；两条链都以解析后直链
-        // 为 key，守住 2026-10-24 的 cache-after-parse 修复。
+        // 先解析再按媒体授权选路。插件媒体和绑定账号的原生媒体都绕过共享字节缓存，
+        // 这样停用、换号或票据过期不会被旧的缓存命中掩盖；普通音轨仍按解析后的 URI 缓存。
         mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(pluginAwareCache)
             .setLoadErrorHandlingPolicy(

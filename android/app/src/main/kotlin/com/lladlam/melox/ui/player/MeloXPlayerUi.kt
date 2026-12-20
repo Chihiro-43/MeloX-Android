@@ -1087,7 +1087,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     require(NeteaseSessionStore.containsMusicU(cookie)) { "心动模式需要先登录网易云音乐" }
-                    NeteaseLibraryClient(cookieProvider = { cookie }).heartModeSongs(seedId)
+                    NeteaseLibraryClient(cookieProvider = { cookie }, context = appContext).heartModeSongs(seedId)
                 }
             }
             heartModeLoading = false

@@ -25,6 +25,7 @@ internal class NeteaseAuthenticatedWeapi(
     private val cookieProvider: () -> String,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
+    private val writes by lazy { httpClient.singleDispatch() }
     private val random = SecureRandom()
     private val publicKey: RSAPublicKey by lazy {
         val spec = X509EncodedKeySpec(Base64.getDecoder().decode(WEAPI_PUBLIC_KEY_BASE64))
@@ -37,11 +38,26 @@ internal class NeteaseAuthenticatedWeapi(
         return postInternal(uri, data, rawCookie)
     }
 
-    private fun postInternal(uri: String, data: JSONObject, rawCookie: String): JSONObject {
+    fun postMutation(uri: String, data: JSONObject, expected: String, current: () -> Boolean): JSONObject {
+        require(isNonIdempotentNeteaseApi(uri) && NeteaseSessionStore.containsMusicU(expected))
+        check(cookieProvider() == expected && current())
+        return requestOnce(uri, data, expected, current)
+    }
+
+    fun postScopedRead(uri: String, data: JSONObject, expected: String, current: () -> Boolean): JSONObject {
+        require(!isNonIdempotentNeteaseApi(uri) && NeteaseSessionStore.containsMusicU(expected))
+        fun guard() = !Thread.currentThread().isInterrupted && cookieProvider() == expected && current()
+        check(guard()) { "网易云账号或音源已变更" }
+        return postInternal(uri, data, expected, scopedRead = true, current = ::guard).also { check(guard()) { "网易云账号或音源已变更" } }
+    }
+
+    private fun postInternal(uri: String, data: JSONObject, rawCookie: String, scopedRead: Boolean = false,
+        current: () -> Boolean = { true }): JSONObject {
+        if (isNonIdempotentNeteaseApi(uri)) return requestOnce(uri, data, rawCookie)
         var lastError: Throwable? = null
         repeat(3) { attempt ->
             try {
-                return requestOnce(uri, data, rawCookie)
+                return requestOnce(uri, data, rawCookie, current, scopedRead)
             } catch (error: IOException) {
                 lastError = error
                 if (!error.message.orEmpty().contains("空响应") || attempt == 2) throw error
@@ -51,7 +67,10 @@ internal class NeteaseAuthenticatedWeapi(
         throw IOException("网易云 WEAPI 请求失败", lastError)
     }
 
-    private fun requestOnce(uri: String, data: JSONObject, rawCookie: String): JSONObject {
+    private fun requestOnce(uri: String, data: JSONObject, rawCookie: String, current: () -> Boolean = { true },
+        scopedRead: Boolean = false): JSONObject {
+        val write = isNonIdempotentNeteaseApi(uri)
+        val single = write || scopedRead
         val cookies = NeteaseSessionStore.parseCookie(rawCookie).toMutableMap()
         val csrf = cookies["__csrf"].orEmpty()
         val payload = JSONObject(data.toString()).put("csrf_token", csrf)
@@ -69,11 +88,12 @@ internal class NeteaseAuthenticatedWeapi(
             .header("User-Agent", NeteaseDeviceIdentity.WEB_USER_AGENT)
             .header("Referer", "https://music.163.com")
             .header("Cookie", processedCookie(cookies, uri))
-            .apply { if (isNonIdempotentNeteaseApi(uri)) header(RetryInterceptor.NO_RETRY_HEADER, "true") }
-            .post(FormBody.Builder().add("params", params).add("encSecKey", encSecKey).build())
+            .apply { if (single) header(RetryInterceptor.NO_RETRY_HEADER, "true") }
+            .post(FormBody.Builder().add("params", params).add("encSecKey", encSecKey).build().let { if (single) it.singleUse() else it })
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
+        check((!write || cookieProvider() == rawCookie) && current()) { "网易云账号或音源已变更" }
+        (if (single) writes else httpClient).newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) throw NeteaseRequestException(response.code, "网易云请求失败：HTTP ${response.code}")
             if (body.isBlank()) throw IOException("网易云返回了空响应")

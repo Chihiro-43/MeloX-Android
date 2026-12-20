@@ -80,7 +80,7 @@ fun MeloXCloudMusicScreen(
     val context = LocalContext.current
     val app = context.applicationContext
     val client = remember(app) {
-        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app)
     }
     val scope = rememberCoroutineScope()
     var values by rememberRetainedPageState { mutableStateOf<List<MeloXCloudSong>>(emptyList()) }

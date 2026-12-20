@@ -126,7 +126,7 @@ internal fun MeloXPlaybackTitleMenu(
     val sheet = com.lladlam.melox.ui.player.sheet.LocalPlayerSheet.current
     val scope = rememberCoroutineScope()
     val client = remember(app) {
-        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app)
     }
     // 🔴 2026-12-15（用户：「正常是玻璃通透带折射，现在的是白色和灰色不透明」）：
     //   `isMeloXDarkTheme()` 看的是**App 主题**，玩家页是深色封面、App 却是浅色主题

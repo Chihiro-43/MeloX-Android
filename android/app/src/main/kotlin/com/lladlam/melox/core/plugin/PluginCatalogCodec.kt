@@ -21,7 +21,9 @@ internal class PluginCatalogCodec(private val manifest: PluginManifest, private 
         creatorName = optionalText(value, "creatorName"), description = optionalText(value, "description"),
         trackCount = optionalLong(value, "trackCount")?.also { require(it <= Int.MAX_VALUE) }?.toInt(),
         playCount = optionalLong(value, "playCount"), isEditable = value.opt("isEditable") == true &&
-            manifest.capabilities.any { it in editablePlaylistCapabilities })
+            manifest.capabilities.any { it in editablePlaylistCapabilities },
+        creatorId = optionalText(value, "creatorId"), collectionType = optionalLong(value, "collectionType")?.toInt(),
+        isSubscribed = if (value.has("isSubscribed")) value.getBoolean("isSubscribed") else null)
     fun album(value: JSONObject) = MusicAlbumSummary(id(value), text(value, "title"), artworkUrl = artwork(value),
         artists = value.optJSONArray("artists")?.let { list ->
             require(list.length() <= 32)
@@ -33,7 +35,8 @@ internal class PluginCatalogCodec(private val manifest: PluginManifest, private 
     fun artist(value: JSONObject) = MusicArtistSummary(id(value), text(value, "name", 512), artworkUrl = artwork(value),
         description = optionalText(value, "description"), songCount = optionalLong(value, "songCount"),
         albumCount = optionalLong(value, "albumCount"))
-    fun ranking(value: JSONObject) = MusicRankingSummary(id(value), text(value, "title"), artworkUrl = artwork(value), subtitle = optionalText(value, "subtitle"))
+    fun ranking(value: JSONObject) = MusicRankingSummary(id(value), text(value, "title"), artworkUrl = artwork(value), subtitle = optionalText(value, "subtitle"),
+        previewTracks = if (value.has("previewTracks")) list(value, "previewTracks", 3, ::track) else emptyList())
 
     fun <T> page(value: JSONObject, requestedPage: Int, requestedSize: Int, decode: (JSONObject) -> T): MusicPage<T> {
         require(requestedPage > 0 && requestedSize in 1..100)

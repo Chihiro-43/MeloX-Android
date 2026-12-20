@@ -466,6 +466,7 @@ fun ProviderSettingsHub(
                 onClick = {
                     scope.launch {
                         val provider = KugouLiteProvider(
+                            context = context,
                             sessionProvider = { KugouSessionStore.readLite(context) },
                             persistAuth = { auth -> KugouSessionStore.updateLiteEntitlements(context, auth = auth) },
                             persistDfid = { dfid -> KugouSessionStore.updateLiteDfid(context, dfid) },

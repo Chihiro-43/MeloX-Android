@@ -148,7 +148,7 @@ fun MeloXPodcastScreen(
     val onDetailSelected = rememberMeloXDetailSelection()
     val context = LocalContext.current.applicationContext
     val client = remember(context) {
-        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context)
     }
     // 可见性态与内容态必须拆开：返回只清可见性态，内容态留到退出过渡跑完。
     // 同一 state 既驱动 visible 又 let 取内容 ⇒ 返回瞬间详情子树被拆，

@@ -220,6 +220,12 @@ private fun PluginUiDialog(
                     repeat(rows.length()) { item ->
                         val row = rows.getJSONObject(item)
                         key(page, row.getString("id")) {
+                            if (row.optString("type") == "nativeSignIn") {
+                                if (entry.slot == PluginUiSlot.PluginDetails && entry.id == "login" && stack.size == 1) {
+                                    PluginNativeSignInControl(manager, state, row, !working) { message = "已保存插件账号"; revision++ }
+                                }
+                                return@key
+                            }
                             PluginUiControl(row, !working, onLink = {
                                 if (stack.size < 12) {
                                     content = null

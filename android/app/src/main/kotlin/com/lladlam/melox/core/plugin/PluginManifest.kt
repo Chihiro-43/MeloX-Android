@@ -21,6 +21,8 @@ data class PluginManifest(
     val lanCookie: String? = null,
     val lanTokenHeader: String? = null,
     val mediaDomainSuffixes: Set<String> = emptySet(),
+    /** Isolated login jar only. Never a destination for an active credential. */
+    val loginJarHost: String? = null,
 ) {
     /**
      * Resolver-only plugins participate in the third-party playback stage and
@@ -34,7 +36,7 @@ data class PluginManifest(
                 PluginCapability.Search, PluginCapability.Playback, PluginCapability.Lyrics,
                 PluginCapability.Playlists, PluginCapability.Albums, PluginCapability.Artists,
                 PluginCapability.Rankings, PluginCapability.HomeFeed, PluginCapability.UserLibrary,
-                PluginCapability.Favorites, PluginCapability.PlaylistWrite,
+                PluginCapability.Favorites, PluginCapability.PlaylistWrite, PluginCapability.Community, PluginCapability.Recommendations,
             )
         }
 }
@@ -71,6 +73,18 @@ enum class PluginCapability(val wireName: String, val methods: Set<String>) {
     UserLibrary("userLibrary", setOf("accountSummary", "userPlaylists", "savedAlbums", "followedArtists")),
     Favorites("favorites", setOf("isFavorite", "setFavorite")),
     Authentication("authentication", setOf("authenticationStatus")),
+    // Pure adapters for responses requiring an OS-bound transport. No host calls or account data.
+    SupplementalCatalog("supplementalCatalog", setOf("cloudTracks", "podcasts", "podcastEpisodes", "podcastCategories")),
+    RecognitionRanking("recognitionRanking", setOf("recognitionOrder")),
+    LyricLookup("lyricLookup", setOf("lyricLookup")),
+    MediaSelection("mediaSelection", setOf("mediaOrder")),
+    LibraryMutation("libraryMutation", setOf("libraryMutation")),
+    PrivateMessageRead("privateMessageRead", setOf("privateMessageRead")),
+    SessionAdapter("sessionAdapter", setOf("sessionTracks", "sessionPlaylists", "sessionFavorite", "sessionLyrics")),
+    LibraryHistory("libraryHistory", setOf("favoriteTrackIds", "recentTracks")),
+    SubscriptionStatus("subscriptionStatus", setOf("subscriptionStatus")),
+    Community("community", setOf("trackComments", "commentReplies", "trackWiki")),
+    Recommendations("recommendations", setOf("recommendations")),
     Download("download", setOf("resolveDownload")),
     /**
      * Resolves a track owned by another source. Unlike [Playback], the input
@@ -275,7 +289,13 @@ object PluginManifestParser {
                 "local media plugins cannot use network access"
             }
         }
+        val loginJarHost = if (value.has("loginJarHost")) {
+            val host = value.opt("loginJarHost") as? String ?: error("invalid login jar host")
+            require(authentication?.type == "apiToken" && authentication.header.equals("Cookie", true) &&
+                host in networkDomains && host !in authentication.domains && PluginCapability.UserInterface in capabilities)
+            host
+        } else null
         return PluginManifest(sourceId, name, version, apiVersion, entry, capabilities, networkDomains,
-            authentication, author, homepage, contributions, lanCookie, lanTokenHeader, mediaDomainSuffixes)
+            authentication, author, homepage, contributions, lanCookie, lanTokenHeader, mediaDomainSuffixes, loginJarHost)
     }
 }

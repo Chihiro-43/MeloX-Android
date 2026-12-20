@@ -18,6 +18,102 @@ internal object PluginWireContract {
         }
         val value = JSONObject(raw)
         when (method) {
+            "trackComments" -> {
+                array(value, "hotComments", 0, 100, ::comment)
+                array(value, "comments", 0, 100, ::comment)
+                val next = number(value, "nextOffset", 0, Int.MAX_VALUE.toLong())
+                number(value, "totalCount", next, Int.MAX_VALUE.toLong())
+                number(value, "beforeTime"); boolean(value, "hasMore")
+                require(!value.getBoolean("hasMore") || value.getJSONArray("comments").length() > 0)
+            }
+            "commentReplies" -> {
+                optional(value, "owner") { comment(value.getJSONObject(it)) }
+                array(value, "replies", 0, 100, ::comment)
+                val n = value.getJSONArray("replies").length()
+                number(value, "totalCount", n.toLong(), Int.MAX_VALUE.toLong()); boolean(value, "hasMore")
+                val cursor = number(value, "nextTime", -1)
+                require(!value.getBoolean("hasMore") || (n > 0 && cursor > 0))
+            }
+            "trackWiki" -> array(value, "sections", 0, 64) { section ->
+                text(section, "title", 512)
+                val lines = section.getJSONArray("lines")
+                require(lines.length() in 1..128)
+                for (i in 0 until lines.length()) {
+                    val line = lines.get(i)
+                    require(line is String && line.isNotBlank() && line.length <= 4096)
+                }
+            }
+            "subscriptionStatus" -> {
+                boolean(value, "active"); boolean(value, "premium"); boolean(value, "freeListen")
+                number(value, "tier", 0, Int.MAX_VALUE.toLong()); number(value, "expiresAtSeconds", 0, 253402300799L)
+            }
+            "favoriteTrackIds" -> {
+                val ids = value.getJSONArray("ids")
+                require(ids.length() <= 10000)
+                val seen = mutableSetOf<String>()
+                for (i in 0 until ids.length()) {
+                    val item = ids.get(i)
+                    require(item is String && item.isNotBlank() && item.toByteArray().size <= 4096 && seen.add(item))
+                }
+            }
+            "sessionPlaylists" -> array(value, "items", 0, 100, ::playlist)
+            "cloudTracks" -> {
+                supplementalPage(value)
+                number(value, "usedBytes"); number(value, "maxBytes")
+                array(value, "items", 0, 200) { item ->
+                    id(item); number(item, "fileSize"); number(item, "bitrate", 0, Int.MAX_VALUE.toLong())
+                    number(item, "addedAt"); track(item.getJSONObject("track"))
+                }
+            }
+            "podcastCategories" -> {
+                supplementalPage(value)
+                array(value, "items", 0, 100) { id(it); text(it, "title", 1024); image(it) }
+            }
+            "podcasts", "podcastEpisodes" -> {
+                supplementalPage(value)
+                array(value, "items", 0, 100) { item ->
+                    id(item); text(item, "title", 1024); image(item)
+                    optional(item, "description") { text(item, it, 4096) }
+                    optional(item, "host") { key ->
+                        val host = item.getJSONObject(key); id(host); text(host, "title", 1024); image(host)
+                    }
+                    if (method == "podcastEpisodes") {
+                        id(item, "podcastId"); text(item, "podcastTitle", 1024)
+                        number(item, "durationMs", 0, 86_400_000)
+                        number(item, "createdAt"); number(item, "listenerCount"); number(item, "likedCount"); number(item, "commentCount")
+                        optional(item, "track") { track(item.getJSONObject(it)) }
+                    } else {
+                        optional(item, "categoryId") { id(item, it) }
+                        optional(item, "category") { text(item, it, 1024) }
+                        optional(item, "recommendation") { text(item, it, 4096) }
+                        number(item, "episodeCount", 0, Int.MAX_VALUE.toLong()); number(item, "subscribers"); number(item, "playCount")
+                        boolean(item, "subscribed")
+                    }
+                }
+            }
+            "lyricLookup" -> array(value, "items", 0, 24) { row ->
+                text(row, "title", 512)
+                optional(row, "artist") { text(row, it, 512) }
+            }
+            "mediaOrder", "recognitionOrder" -> {
+                val keys = value.getJSONArray("keys")
+                require(keys.length() in 1..(if (method == "recognitionOrder") 32 else 128))
+                val unique = mutableSetOf<String>()
+                for (i in 0 until keys.length()) {
+                    val k = keys.get(i)
+                    require(k is String && k.matches(Regex("[0-9]{1,3}")) && unique.add(k))
+                }
+            }
+            "privateMessageRead" -> {
+                require(value.length() == 2 && text(value, "operation", 64) in setOf("contacts", "conversations", "history"))
+                text(value, "payload", 4096)
+            }
+            "libraryMutation" -> { text(value, "operation", 64); text(value, "payload", 4096) }
+            "sessionLyrics" -> text(value, "lrc", 24000, blank = true)
+            "sessionFavorite" -> {
+                id(value); boolean(value, "favorite"); text(value, "operation", 64); text(value, "payload", 4096)
+            }
+            "sessionTracks", "recentTracks", "recommendations" -> array(value, "items", 0, 100, ::track)
             "search", "rankingTracks" -> page(value, ::track)
             "playlists", "searchPlaylists", "userPlaylists", "writablePlaylists" -> page(value, ::playlist)
             "searchAlbums", "savedAlbums" -> page(value, ::album)
@@ -85,6 +181,11 @@ internal object PluginWireContract {
         }
     }
 
+    private fun comment(v: JSONObject) {
+        id(v); text(v, "user", 512); image(v, "avatarUrl"); text(v, "content", 4096)
+        number(v, "likedCount"); text(v, "timeText", 128, blank = true)
+        number(v, "replyCount", 0, Int.MAX_VALUE.toLong())
+    }
     private fun track(v: JSONObject) {
         id(v); text(v, "title", 1024)
         array(v, "artists", 1, 32, ::artistRef)
@@ -104,6 +205,9 @@ internal object PluginWireContract {
         optional(v, "trackCount") { number(v, it, 0, Int.MAX_VALUE.toLong()) }
         optional(v, "playCount") { number(v, it) }
         optional(v, "isEditable") { boolean(v, it) }
+        optional(v, "creatorId") { id(v, it) }
+        optional(v, "collectionType") { number(v, it, 0, Int.MAX_VALUE.toLong()) }
+        optional(v, "isSubscribed") { boolean(v, it) }
     }
     private fun album(v: JSONObject) {
         id(v); text(v, "title", 4096); image(v)
@@ -115,10 +219,21 @@ internal object PluginWireContract {
         optional(v, "description") { text(v, it, 4096) }
         listOf("songCount", "albumCount").forEach { key -> optional(v, key) { number(v, it) } }
     }
-    private fun ranking(v: JSONObject) { id(v); text(v, "title", 4096); image(v); optional(v, "subtitle") { text(v, it, 4096) } }
+    private fun ranking(v: JSONObject) {
+        id(v); text(v, "title", 4096); image(v); optional(v, "subtitle") { text(v, it, 4096) }
+        optional(v, "previewTracks") { array(v, it, 0, 3, ::track) }
+    }
     private fun account(v: JSONObject) {
         id(v); text(v, "displayName", 512); image(v, "avatarUrl")
         optional(v, "subtitle") { text(v, it, 4096) }
+    }
+    private fun supplementalPage(v: JSONObject) {
+        val offset = number(v, "offset", 0, Int.MAX_VALUE.toLong())
+        val limit = number(v, "limit", 1, 200)
+        val count = v.getJSONArray("items").length()
+        number(v, "total", count.toLong(), Int.MAX_VALUE.toLong())
+        boolean(v, "hasMore")
+        require(count <= limit && (!v.getBoolean("hasMore") || count > 0 && offset + limit <= Int.MAX_VALUE))
     }
     private fun page(v: JSONObject, decode: (JSONObject) -> Unit) {
         number(v, "page", 1, Int.MAX_VALUE.toLong())
@@ -146,6 +261,7 @@ internal object PluginWireContract {
                 }
             }
             "localTrack" -> id(v, "id")
+            "nativeAccountMedia" -> { require(v.length() == 2); id(v, "id") }
             "preview" -> {
                 val url = text(v, "url", 4096)
                 optional(v, "durationMs") { number(v, it, 1, 86_400_000) }

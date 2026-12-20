@@ -80,6 +80,7 @@ internal data class CrossProviderFallbackResult(
     val requestHeaders: Map<String, String>,
     val actualQuality: AudioQualityTier?,
     val expiresAtEpochMs: Long?,
+    val nativeMediaCurrent: (() -> Boolean)? = null,
 )
 
 class CrossProviderPlaybackFallbackResolver(
@@ -195,7 +196,7 @@ class CrossProviderPlaybackFallbackResolver(
                                 for (candidateQuality in qualities) {
                                     lastQuality = candidateQuality
                                     val attempt = playback.resolvePlayback(match, candidateQuality)
-                                    if (attempt is PlaybackResolution.Playable) {
+                                    if (attempt is PlaybackResolution.Playable && attempt.nativeMediaCurrent?.invoke() != false) {
                                         return@withTimeoutOrNull attempt
                                     }
                                     lastResolution = attempt
@@ -216,7 +217,7 @@ class CrossProviderPlaybackFallbackResolver(
                             )
                             continue
                         }
-                        if (resolution is PlaybackResolution.Playable) {
+                        if (resolution is PlaybackResolution.Playable && resolution.nativeMediaCurrent?.invoke() != false) {
                             eventLogger("resolved song=${request.songId} via ${provider.source.storageValue}")
                             return@withTimeoutOrNull CrossProviderFallbackResult(
                                 source = provider.source,
@@ -225,6 +226,7 @@ class CrossProviderPlaybackFallbackResolver(
                                 requestHeaders = resolution.requestHeaders,
                                 actualQuality = resolution.actualQuality,
                                 expiresAtEpochMs = resolution.expiresAtEpochMs,
+                                nativeMediaCurrent = resolution.nativeMediaCurrent,
                             )
                         }
                         eventLogger(

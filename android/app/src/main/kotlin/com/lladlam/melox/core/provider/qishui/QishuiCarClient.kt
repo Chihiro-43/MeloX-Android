@@ -1,5 +1,8 @@
 package com.lladlam.melox.core.provider.qishui
 
+import com.lladlam.melox.core.music.provider.ReviewedMediaSelection
+import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.network.singleUse
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicPlaylistDetail
@@ -35,22 +38,33 @@ internal class QishuiCarClient(
     private val sessionProvider: () -> QishuiSession,
     private val deviceIdProvider: () -> String,
     httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
+    private val context: android.content.Context? = null,
 ) {
+    private val adapter = LegacyCarAdapter(context, sessionProvider)
     private val http = httpClient.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
+    private val writes = http.newBuilder().retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     private val carAuth = QishuiCarAuth(http)
     private val tokenLock = Any()
-    private val searchIds = ConcurrentHashMap<String, String>()
-    /** playlist_id → owner_id。车机 `/playlist/detail/` 需要 owner_id 才能读私人歌单（如“我喜欢的音乐”）。 */
-    private val playlistOwners = ConcurrentHashMap<String, String>()
-    /** 歌单详情的游标分页缓存，key = playlist:size:page。 */
-    private val cursors = ConcurrentHashMap<String, String>()
-    /** “我喜欢的音乐”歌单 id（车机里它是 type=1 的普通歌单，id 每个账号不同）。 */
-    @Volatile
-    private var likedPlaylistId: String? = null
-    @Volatile
-    private var likedIds: Set<String>? = null
-    @Volatile
-    private var likedIdsAt: Long = 0L
+    // Rotate the entire cache together. A late callback can only mutate its detached instance.
+    private class Cache(val scope: String) {
+        val searchIds = ConcurrentHashMap<String, String>()
+        val owners = ConcurrentHashMap<String, String>()
+        val cursors = ConcurrentHashMap<String, String>()
+        @Volatile var library: List<MusicPlaylistSummary>? = null
+        @Volatile var likedPlaylist: String? = null
+        @Volatile var likes: Pair<Long, Set<String>>? = null
+    }
+    @Volatile private var activeCache: Cache? = null
+    @Synchronized private fun cache(before: QishuiSession): Cache {
+        check(before == session()) { "汽水账号已切换" }
+        val key = com.lladlam.melox.core.plugin.PluginPackageTrust.sha256(
+            listOf(before.userId, before.ticket, before.carDeviceId, before.guardTsSign, before.guardCert, before.guardKey)
+                .joinToString("\u0000").toByteArray())
+        return activeCache?.takeIf { it.scope == key } ?: Cache(key).also { activeCache = it }
+    }
+    private fun verify(before: QishuiSession, state: Cache) {
+        check(before == session() && activeCache === state) { "汽水账号或歌单已变更，请刷新" }
+    }
 
     @Volatile
     private var clientToken: String? = null
@@ -59,7 +73,7 @@ internal class QishuiCarClient(
 
     private fun credential(): QishuiCarAuth.CarCredential? {
         val s = session()
-        if (s.ticket.isBlank()) return null
+        if (s.ticket.isBlank() || s.ticketExpiresAt > 0L && s.ticketExpiresAt <= System.currentTimeMillis()) return null
         return QishuiCarAuth.CarCredential(
             ticket = s.ticket,
             guardTsSign = s.guardTsSign,
@@ -78,7 +92,9 @@ internal class QishuiCarClient(
     suspend fun search(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
         val size = pageSize.coerceIn(1, 50)
         if (query.isBlank()) return MusicPage(emptyList(), page, size, 0, false)
-        val searchId = searchIds.computeIfAbsent(query.trim()) { java.util.UUID.randomUUID().toString() }
+        val before = session()
+        val state = cache(before)
+        val searchId = state.searchIds.computeIfAbsent(query.trim()) { java.util.UUID.randomUUID().toString() }
         val offset = (page - 1).coerceAtLeast(0) * size
         val body = platform("/search/", JSONObject()
             .put("q", query.trim())
@@ -90,38 +106,51 @@ internal class QishuiCarClient(
             .put("search_scene", "normal")
             .put("scene_name", "search")
             .put("ab_param", "")
-            .put("last_viewed_media", JSONObject()))
+            .put("last_viewed_media", JSONObject()), pinned = before)
         val groups = QishuiParsing.objects(body.optJSONArray("result_groups"))
         val group = groups.firstOrNull { QishuiParsing.text(it, "id").endsWith("tracks") } ?: groups.firstOrNull()
-        val tracks = QishuiParsing.carSearchTracks(body).mapNotNull(QishuiParsing::carTrack).distinctBy { it.id }
+        val rows = QishuiParsing.carSearchTracks(body)
+        val tracks = (adapter.tracks(rows) ?: rows.mapNotNull(QishuiParsing::carTrack)).distinctBy { it.id }
         val more = group?.optBoolean("has_more", false) == true && tracks.isNotEmpty()
         // 车机搜索批次由上游决定，不丢弃返回条目。
+        verify(before, state)
         return MusicPage(tracks, page, tracks.size.coerceAtLeast(size), hasMore = more)
     }
 
     // ============ 歌词 ============
 
     suspend fun lyrics(track: MusicTrack): String? {
+        val before = session()
         val entity = trackDetail(track.id.value) ?: return null
         val lyricInfo = entity.optJSONObject("display_info")?.optJSONObject("lyric_info") ?: return null
         val lyricEntity = lyricInfo.optJSONObject("lyric_entity") ?: return null
         val content = lyricEntity.optString("content").ifBlank { lyricInfo.optString("content") }
         if (content.isBlank()) return null
-        return QishuiParsing.krcToLrc(content)
+        val converted = adapter.convertLyrics(content) ?: QishuiParsing.krcToLrc(content)
+        check(session() == before) { "汽水账号已切换" }
+        return converted
     }
 
     // ============ 播放 ============
 
-    suspend fun audio(track: MusicTrack, quality: AudioQualityTier): QishuiParsing.Audio? {
+    suspend fun audio(track: MusicTrack, quality: AudioQualityTier, strictMetadata: Boolean = false): QishuiParsing.Audio? {
         // 车机 media/mget 是公开读：client_token + common_params.user_id（对齐 node client.cjs platform）。
         // ⚠ 不能用 ticket-guard 签名请求 media/mget——平台只把 guard 用于 me/* 账号接口，
         //   对公开读取端点用 guard 会被判 28001003（真机已验证）。
+        val before = session()
         val entity = trackDetail(track.id.value, useGuard = false) ?: return null
         // 1) 直接读 video_model_info.video_model.video_list（明文 https 音源）。
-        val direct = QishuiParsing.carAudio(entity, track.durationMs, quality)
+        val fullDuration = entity.optJSONObject("base_info")?.optLong("duration_ms")?.takeIf { it > 0 }
+            ?: entity.optLong("duration_ms").takeIf { it > 0 } ?: track.durationMs
+        val choices = QishuiParsing.carCandidates(entity, fullDuration, quality, strictMetadata)
+        val direct = ReviewedMediaSelection.order(context, MusicSource.Qishui, quality, choices, { session() == before }) {
+            ReviewedMediaSelection.Choice(it.tier, it.bitrate, it.format.orEmpty())
+        }.firstOrNull()
+        check(session() == before)
         if (direct != null && !direct.preview) return direct
         // 2) 车机有时只给 url_player_info（VOD PlayInfoList），对齐 node playback.cjs。
-        val vod = resolvePlayerInfoVod(entity, quality)
+        val vod = resolvePlayerInfoVod(entity, quality, before, fullDuration, strictMetadata)
+        check(session() == before)
         if (vod != null) return vod
         // 只有片段也返回，交给上层按 Preview 处理；彻底拿不到则返回 null 由 luna 兜底。
         return direct
@@ -131,10 +160,13 @@ internal class QishuiCarClient(
      * 从 player_info.{full,preview}.video_model_info.url_player_info 取 VOD 播放清单。
      * node playback.cjs：GET → PlayInfoList[]，逐项过滤加密/不可信主机后按码率排序。
      */
-    private suspend fun resolvePlayerInfoVod(entity: JSONObject, quality: AudioQualityTier): QishuiParsing.Audio? {
+    private suspend fun resolvePlayerInfoVod(entity: JSONObject, quality: AudioQualityTier, before: QishuiSession,
+        fullDurationMs: Long?, strictMetadata: Boolean): QishuiParsing.Audio? {
         val player = entity.optJSONObject("player_info") ?: return null
         for (variant in listOf("full", "preview")) {
-            val info = player.optJSONObject(variant)?.optJSONObject("video_model_info") ?: continue
+            val entry = player.optJSONObject(variant) ?: continue
+            val info = entry.optJSONObject("video_model_info") ?: continue
+            if (QishuiParsing.carEncrypted(entry) || QishuiParsing.carEncrypted(info)) continue
             val rawUrl = QishuiParsing.text(info, "url_player_info").ifBlank { continue }
             val url = runCatching { rawUrl.toHttpUrl() }.getOrNull() ?: run {
                 android.util.Log.i("MeloXQishui", "vod: untrusted url host skipped")
@@ -145,9 +177,12 @@ internal class QishuiCarClient(
                 continue
             }
             val json = try {
-                withContext(Dispatchers.IO) { getJson(url, "读取车机播放清单") }
+                kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                    check(session() == before) { "CANCELLED" }
+                    getJson(url, "读取车机播放清单")
+                }
             } catch (e: Exception) {
-                android.util.Log.i("MeloXQishui", "vod: GET failed=" + e.message)
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 continue
             }
             val list = json.optJSONArray("PlayInfoList")
@@ -155,20 +190,34 @@ internal class QishuiCarClient(
                 ?: json.optJSONObject("Result")?.optJSONObject("Data")?.optJSONArray("PlayInfoList")
                 ?: continue
             val candidates = QishuiParsing.objects(list).mapNotNull { item ->
+                if (QishuiParsing.carEncrypted(item)) return@mapNotNull null
                 val audioUrl = QishuiParsing.text(item, "MainPlayUrl")
                     .takeIf(QishuiParsing::isAudioUrl) ?: return@mapNotNull null
                 val meta = item.optJSONObject("video_meta")
-                QishuiParsing.CarVariant(
-                    audioUrl,
-                    QishuiParsing.carQuality(meta?.optString("quality")?.ifBlank { QishuiParsing.text(item, "Quality") }),
+                val rawQuality = QishuiParsing.text(meta, "quality").ifBlank { QishuiParsing.text(item, "Quality") }
+                val tier = (if (strictMetadata) QishuiParsing.knownCarQuality(rawQuality) else QishuiParsing.carQuality(rawQuality))
+                    ?: return@mapNotNull null
+                val duration = QishuiParsing.carDuration(item.optDouble("Duration"))
+                    ?: QishuiParsing.carDuration(info.optDouble("video_duration"))
+                val preview = variant == "preview" || QishuiParsing.carPreview(entry) || QishuiParsing.carPreview(info) ||
+                    QishuiParsing.carPreview(item) || (duration != null && fullDurationMs != null && duration + 2000 < fullDurationMs)
+                if (strictMetadata && !preview && !QishuiParsing.matchesFullDuration(duration, fullDurationMs)) return@mapNotNull null
+                val expires = QishuiParsing.carExpiry(info.optLong("expire_at"), item.optLong("ExpireTime"))
+                if (expires != null && expires <= System.currentTimeMillis()) return@mapNotNull null
+                QishuiParsing.Audio(audioUrl,
                     meta?.optInt("bitrate", 0)?.takeIf { it > 0 } ?: item.optInt("Bitrate", 0),
-                )
+                    QishuiParsing.text(item, "Format").takeIf(String::isNotBlank), duration, expires, preview, tier)
             }
             if (candidates.isEmpty()) continue
             val rank = { tier: AudioQualityTier -> QishuiParsing.carQualityRank(tier) }
-            val allowed = candidates.filter { rank(it.quality) <= rank(quality) }
-            val best = (allowed.ifEmpty { candidates }).maxWith(compareBy({ rank(it.quality) }, { it.bitrate }))
-            return QishuiParsing.Audio(best.url, best.bitrate, "mp3", null, null, preview = variant == "preview")
+            val allowed = candidates.filter { rank(requireNotNull(it.tier)) <= rank(quality) }
+            val eligible = if (strictMetadata) allowed else allowed.ifEmpty { candidates }
+            if (eligible.isEmpty()) continue
+            val choices = eligible.filterNot { it.preview }.ifEmpty { eligible }
+                .sortedWith(compareByDescending<QishuiParsing.Audio> { rank(requireNotNull(it.tier)) }.thenByDescending { it.bitrate })
+            return ReviewedMediaSelection.order(context, MusicSource.Qishui, quality, choices, { session() == before }) {
+                ReviewedMediaSelection.Choice(it.tier, it.bitrate, it.format.orEmpty())
+            }.firstOrNull()
         }
         return null
     }
@@ -184,9 +233,10 @@ internal class QishuiCarClient(
         }
         val list = QishuiParsing.objects(body.optJSONArray("media_list"))
         val media = list.firstOrNull {
-            QishuiParsing.text(it, "media_id") == id ||
-                it.optJSONObject("track_entity")?.optJSONObject("base_info")?.optString("id") == id
-        } ?: list.firstOrNull()
+            val outer = QishuiParsing.text(it, "media_id")
+            val inner = it.optJSONObject("track_entity")?.optJSONObject("base_info")?.optString("id").orEmpty()
+            (outer == id || inner == id) && (outer.isBlank() || outer == id) && (inner.isBlank() || inner == id)
+        }
         return media?.optJSONObject("track_entity")
     }
 
@@ -194,14 +244,14 @@ internal class QishuiCarClient(
 
     /** 读 me/info 的账号资料（id/nickname/头像），仅在持票时有效；未登录返回 null。 */
     suspend fun profile(): QishuiCarAuth.CarProfile? {
+        val before = session()
         val cred = credential() ?: return null
-        return carAuth.profile(cred, deviceId())
+        check(session() == before && cred.ticket == before.ticket)
+        return carAuth.profile(cred, deviceId()).also { check(session() == before) }
     }
 
     // ============ 音乐库（ticket-guard） ============
 
-    @Volatile private var libraryCache: List<MusicPlaylistSummary>? = null
-    @Volatile private var libraryCacheUser: String? = null
 
     /**
      * 账号歌单（音乐库）。车机 `/me/playlist/` 用 ticket-guard，游标分页。
@@ -210,8 +260,11 @@ internal class QishuiCarClient(
     suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
         val size = pageSize.coerceIn(1, 100)
         val offset = (page - 1).coerceAtLeast(0) * size
-        val user = session().userId
-        val all = libraryCache?.takeIf { libraryCacheUser == user } ?: run {
+        val before = session()
+        val state = cache(before)
+        val all = state.library ?: run {
+            val owners = mutableMapOf<String, String>()
+            var liked: String? = null
             if (credential() == null) throw IOException("请先登录汽水音乐")
             val collected = mutableListOf<MusicPlaylistSummary>()
             var cursor = ""
@@ -219,29 +272,34 @@ internal class QishuiCarClient(
             while (guard++ < 20) {
                 val body = platform("/me/playlist/", JSONObject()
                     .put("count", 100).put("cursor", cursor)
-                    .put("item_types", JSONArray().put("playlist")), useGuard = true)
+                    .put("item_types", JSONArray().put("playlist")), useGuard = true, pinned = before)
                 val rows = QishuiParsing.objects(body.optJSONArray("playlists"))
                     .ifEmpty { QishuiParsing.objects(body.optJSONArray("playlist_list")) }
-                rows.mapNotNull(QishuiParsing::carPlaylist).forEach(collected::add)
+                collected.addAll(adapter.playlists(rows) ?: rows.mapNotNull(QishuiParsing::carPlaylist))
                 // 记住每个歌单的 owner_id：车机 /playlist/detail/ 读私人歌单必须带 owner_id。
                 rows.forEach { row ->
                     val pl = row.optJSONObject("playlist") ?: row
                     val base = pl.optJSONObject("base_info") ?: pl
                     val pid = QishuiParsing.text(base, "id").ifBlank { QishuiParsing.text(pl, "id") }
                     val owner = QishuiParsing.text(base, "owner_id").ifBlank { QishuiParsing.text(pl, "owner_id") }
-                    if (pid.isNotBlank() && owner.isNotBlank()) playlistOwners[pid] = owner
+                    if (pid.isNotBlank() && owner.isNotBlank()) owners[pid] = owner
                     if (base.optInt("type", 0) == 1) {
-                        likedPlaylistId = pid
+                        liked = pid.takeIf { it.isNotBlank() }
                     }
                 }
                 val next = QishuiParsing.text(body, "next_cursor")
-                if (!body.optBoolean("has_more", false) || next.isBlank() || next == cursor) break
+                if (!body.optBoolean("has_more", false)) break
+                if (next.isBlank() || next == cursor || guard >= 20) throw IOException("汽水歌单分页不完整")
                 cursor = next
             }
-            collected.distinctBy { it.id }.also { libraryCache = it; libraryCacheUser = user }
+            verify(before, state)
+            state.owners.putAll(owners)
+            state.likedPlaylist = liked
+            collected.distinctBy { it.id }.also { state.library = it }
         }
+        verify(before, state)
         val slice = all.drop(offset).take(size)
-        return MusicPage(slice, page, all.size, hasMore = offset + size < all.size)
+        return MusicPage(slice, page, size, total = all.size.toLong(), hasMore = offset + size < all.size)
     }
 
     /**
@@ -256,28 +314,33 @@ internal class QishuiCarClient(
         pageSize: Int,
     ): MusicPlaylistDetail {
         val size = pageSize.coerceIn(1, 100)
+        val before = session()
+        val state = cache(before)
         val key = "playlist:${playlist.id.value}:$size:"
-        val cursor = if (page <= 1) "" else cursors[key + page] ?: return MusicPlaylistDetail(playlist, emptyList())
-        val owner = playlistOwners[playlist.id.value].orEmpty()
+        val cursor = if (page <= 1) "" else state.cursors[key + page] ?: throw IOException("请从歌单第一页刷新")
+        val owner = state.owners[playlist.id.value].orEmpty()
         val body = platform("/playlist/detail/", JSONObject()
             .put("playlist_id", playlist.id.value)
             .put("owner_id", owner)
             .put("count", size)
             .put("cursor", cursor)
-            .put("type", 1))
+            .put("type", 1), pinned = before)
         val rows = QishuiParsing.objects(body.optJSONArray("media_entities"))
             .ifEmpty { QishuiParsing.objects(body.optJSONArray("media_list")) }
-        val tracks = rows.mapNotNull(QishuiParsing::carTrack).distinctBy { it.id }
+        val tracks = adapter.tracks(rows) ?: rows.mapNotNull(QishuiParsing::carTrack)
         val next = QishuiParsing.text(body, "next_cursor")
         val more = next.isNotBlank() && next != cursor && body.optBoolean("has_more", true) && tracks.isNotEmpty()
-        if (more) cursors[key + (page + 1)] = next
+        verify(before, state)
+        if (page <= 1) state.cursors.keys.filter { it.startsWith(key) }.forEach { state.cursors.remove(it) }
+        if (more) state.cursors[key + (page + 1)] = next
         val summary = body.optJSONObject("playlist")?.let(QishuiParsing::carPlaylist) ?: playlist
+        require(summary.id == playlist.id)
         val declared = summary.trackCount?.takeIf { it > 0 }
         val total = declared?.toLong()
             ?: body.optLong("total", 0).takeIf { it > 0 }
             ?: body.optJSONObject("stats")?.optLong("track_cnt", 0)?.takeIf { it > 0 }
             ?: ((page - 1L) * size + tracks.size + if (more) 1 else 0)
-        return MusicPlaylistDetail(summary, tracks, total, more)
+        return MusicPlaylistDetail(summary, tracks, total, more, preservesRepeatedTracks = true)
     }
 
     // ============ 喜欢（写入 / 状态） ============
@@ -288,54 +351,74 @@ internal class QishuiCarClient(
      */
     suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
         if (credential() == null) throw IOException("请先登录汽水音乐")
+        val before = session()
+        require(track.id.sourceId.builtIn == com.lladlam.melox.core.music.model.MusicSource.Qishui)
+        val plan = adapter.plan(track.id.value, favorite)
+        check(session() == before) { "汽水账号已切换" }
         val ref = JSONArray().put(JSONObject().put("id", track.id.value).put("type", "track"))
-        if (favorite) {
-            platform("/media/collect/", JSONObject()
-                .put("media", ref).put("scene", "").put("collect_action", 1), useGuard = true)
-        } else {
-            platform("/media/cancel/collect/", JSONObject().put("media", ref), useGuard = true)
+        try {
+            if (plan != null) {
+                platform(plan.first, plan.second, useGuard = true, expected = before)
+            } else if (favorite) {
+                platform("/media/collect/", JSONObject()
+                    .put("media", ref).put("scene", "").put("collect_action", 1), useGuard = true, expected = before)
+            } else {
+                platform("/media/cancel/collect/", JSONObject().put("media", ref), useGuard = true, expected = before)
+            }
+            check(session() == before) { "汽水账号已切换，请刷新收藏状态" }
+        } finally {
+            activeCache = null
         }
-        libraryCache = null
-        cursors.clear()
-        likedIds = null
     }
 
     suspend fun isFavorite(track: MusicTrack): Boolean = track.id.value in likedTrackIds()
 
     /** 读“我喜欢的音乐”全部曲目 id（分页），缓存 2 分钟。 */
     private suspend fun likedTrackIds(force: Boolean = false): Set<String> {
-        val cached = likedIds
-        if (!force && cached != null && System.currentTimeMillis() - likedIdsAt < 120_000L) return cached
-        val pid = likedPlaylistId ?: run { userPlaylists(1, 100); likedPlaylistId } ?: return emptySet()
+        val before = session()
+        val state = cache(before)
+        val cached = state.likes
+        if (!force && cached != null && System.currentTimeMillis() - cached.first in 0L..119_999L) return cached.second
+        if (state.library == null) userPlaylists(1, 100)
+        verify(before, state)
+        val pid = state.likedPlaylist ?: return emptySet()
         val ids = mutableSetOf<String>()
         var cursor = ""
         var guard = 0
         while (guard++ < 20) {
             val body = platform("/playlist/detail/", JSONObject()
                 .put("playlist_id", pid)
-                .put("owner_id", playlistOwners[pid].orEmpty())
-                .put("count", 100).put("cursor", cursor).put("type", 1))
+                .put("owner_id", state.owners[pid].orEmpty())
+                .put("count", 100).put("cursor", cursor).put("type", 1), pinned = before)
             val rows = QishuiParsing.objects(body.optJSONArray("media_entities"))
                 .ifEmpty { QishuiParsing.objects(body.optJSONArray("media_list")) }
-            rows.mapNotNull(QishuiParsing::carTrack).forEach { ids += it.id.value }
+            (adapter.tracks(rows) ?: rows.mapNotNull(QishuiParsing::carTrack)).forEach { ids += it.id.value }
             val next = QishuiParsing.text(body, "next_cursor")
-            if (!body.optBoolean("has_more", false) || next.isBlank() || next == cursor) break
+            if (!body.optBoolean("has_more", false)) break
+            if (next.isBlank() || next == cursor || guard >= 20) throw IOException("汽水收藏分页不完整")
             cursor = next
         }
-        likedIds = ids
-        likedIdsAt = System.currentTimeMillis()
+        verify(before, state)
+        state.likes = System.currentTimeMillis() to ids
         return ids
     }
 
     // ============ 平台请求核心 ============
 
-    private suspend fun platform(path: String, body: JSONObject, useGuard: Boolean = false): JSONObject {
+    private suspend fun platform(path: String, body: JSONObject, useGuard: Boolean = false, expected: QishuiSession? = null,
+        pinned: QishuiSession = expected ?: session()): JSONObject {
+        check(session() == pinned)
         val cred = credential()
+        check(session() == pinned)
+        if (useGuard && cred?.ticket != pinned.ticket) throw IOException("汽水音乐车机登录已过期")
+        if (useGuard && cred == null) throw IOException("请先登录汽水音乐")
         val useGuardNow = useGuard && cred != null
         var attempt = 0
         while (true) {
             try {
-                return withContext(Dispatchers.IO) { requestRaw(path, body, useGuardNow, cred) }
+                return withContext(Dispatchers.IO) {
+                    requestRaw(path, body, useGuardNow, cred, expected, pinned)
+                }.also { check(session() == pinned) { "汽水账号已切换" } }
             } catch (expired: TokenExpired) {
                 // 仅公开 token 过期可刷新重试；ticket-guard 失败直接报错。
                 if (useGuardNow || attempt >= 1) throw IOException("汽水音乐请求未获通过（28001008）")
@@ -345,12 +428,12 @@ internal class QishuiCarClient(
         }
     }
 
-    private fun requestRaw(path: String, body: JSONObject, useGuard: Boolean, cred: QishuiCarAuth.CarCredential?): JSONObject {
+    private fun requestRaw(path: String, body: JSONObject, useGuard: Boolean, cred: QishuiCarAuth.CarCredential?, expected: QishuiSession?, pinned: QishuiSession): JSONObject {
         val url = "https://open.douyin.com$Prefix$path".toHttpUrl().newBuilder()
             .apply { carAuth.platformParams(deviceId()).forEach { (k, v) -> addQueryParameter(k, v) } }
             .build()
         val payload = JSONObject().put("common_params", JSONObject().apply {
-            val uid = session().userId
+            val uid = pinned.userId
             if (uid.isNotBlank()) put("user_id", uid)
         })
         body.keys().forEach { payload.put(it, body.get(it)) }
@@ -358,10 +441,16 @@ internal class QishuiCarClient(
             .header("Accept", "application/json")
             .header("User-Agent", UserAgent)
             .header("Content-Type", "application/json; charset=utf-8")
-            .post(payload.toString().toRequestBody(Json))
+            .post(payload.toString().toRequestBody(Json).let { if (expected != null) it.singleUse() else it })
         val headers = if (useGuard) carAuth.guardHeaders(cred!!, path) else mapOf("access-token" to clientToken())
         headers.forEach { (k, v) -> builder.header(k, v) }
-        return http.newCall(builder.build()).execute().use { response ->
+        val transport = if (expected != null) {
+            check(session() == expected && cred?.ticket == expected.ticket) { "汽水账号已切换" }
+            builder.header(com.lladlam.melox.core.network.RetryInterceptor.NO_RETRY_HEADER, "true")
+            writes
+        } else http
+        check(session() == pinned)
+        return transport.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("汽水音乐请求失败：HTTP ${response.code}（$path）")
             val text = response.body.string()
             if (text.isBlank()) throw IOException("汽水音乐返回了空响应（$path）")

@@ -89,7 +89,7 @@ internal class LegacyQishuiPlaylist(private val context: Context, private val se
 
     companion object {
         val binding = Binding(MusicSource.Qishui, "org.melox.qishui", Regex("[1-9][0-9]{0,31}"),
-            setOf(LegacyQishuiSearch.PLAYBACK_DIGEST), "legacy_guest_playlists")
+            setOf(LegacyQishuiSearch.PLAYBACK_DIGEST) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Qishui), "legacy_guest_playlists")
 
         internal fun legacyDetail(original: MusicPlaylistSummary, detail: MusicPlaylistDetail): MusicPlaylistDetail {
             val summary = detail.summary

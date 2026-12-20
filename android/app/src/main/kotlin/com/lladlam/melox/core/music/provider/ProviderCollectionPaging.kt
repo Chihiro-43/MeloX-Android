@@ -84,6 +84,9 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
                     members += member
                 }
             }
+        } else if (first.preservesRepeatedTracks) {
+            require(next.preservesRepeatedTracks && next.summary.id == first.summary.id && next.hasMore != null)
+            tracks += next.tracks
         } else {
             tracks += next.tracks
             val distinct = tracks.distinctBy {

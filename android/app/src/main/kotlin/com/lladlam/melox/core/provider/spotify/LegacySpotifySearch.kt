@@ -15,7 +15,8 @@ internal object LegacySpotifySearch {
     const val DIGEST = "ff6fff0f43116d5809b1f4c582c401bc8cdfc754519ebe864f24ab5676e38c28"
     const val CATALOG_DIGEST = "a3cbf2a2c1d290a2781f0069b9b8cd52abd11be347a020288ff341ae09f0b44b"
     const val RELEASE_020 = "6cedd037a17f47cfce47a357384097d62b65b886d89e97189f7367c303babbb4"
-    val catalogArchives = setOf(CATALOG_DIGEST, RELEASE_020)
+    val reviewed = com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Spotify)
+    val catalogArchives = setOf(CATALOG_DIGEST, RELEASE_020) + reviewed
     private val spotifyId = Regex("[A-Za-z0-9]{22}")
     val binding = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, catalogArchives + DIGEST, "legacy_song_search")
     val catalog = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, catalogArchives, "legacy_catalog_search")
@@ -59,8 +60,8 @@ internal object LegacySpotifySearch {
         route.initialize(context)
         if (!route.enabled.value) return null
         return try {
-            val legacy = SpotifySessionStore.read(context)
-            if (!legacy.isLoggedIn || legacy.accountId.isBlank()) return null
+            val initial = SpotifySessionStore.read(context)
+            if (!initial.isLoggedIn || initial.accountId.isBlank()) return null
             val registry = MeloXMusicProviders.create(context)
             val plugin = registry[route.source] as? PluginMusicProvider ?: return null
             if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability) ||
@@ -68,6 +69,11 @@ internal object LegacySpotifySearch {
             val vault = PluginAccountVault(context, route.source)
             val stamp = vault.sessionStamp() ?: return null
             if (stamp.substringBefore('\n').isBlank()) return null
+            vault.prepareLinkedAccount(plugin.archiveDigest, plugin.manifest.authentication) {
+                route.approved(plugin.archiveDigest) && registry[route.source] === plugin && vault.sessionStamp() == stamp
+            }
+            val legacy = SpotifySessionStore.read(context)
+            check(legacy.accountId == initial.accountId && legacy.isLoggedIn)
             fun current() = route.approved(plugin.archiveDigest) && registry[route.source] === plugin &&
                 vault.sessionStamp() == stamp && SpotifySessionStore.read(context) == legacy
             if (plugin.accountSummary(::current)?.id != legacy.accountId || !current()) return null

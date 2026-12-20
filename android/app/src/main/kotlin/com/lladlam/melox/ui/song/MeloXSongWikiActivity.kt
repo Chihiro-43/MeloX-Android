@@ -126,7 +126,7 @@ internal fun MeloXSongWikiPage(intent: Intent, onBack: () -> Unit) {
 private fun MeloXSongWikiScreen(song: SearchSong, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext
     val client = remember(app) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext)
     }
     var sections by rememberRetainedPageState(song.id) { mutableStateOf<List<MeloXWikiSection>>(emptyList()) }
     var loading by remember(song.id) { mutableStateOf(true) }

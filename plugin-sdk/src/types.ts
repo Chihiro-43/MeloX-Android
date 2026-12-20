@@ -37,6 +37,7 @@ export type PlaybackResolution =
   | { type: "playable"; url: string; headers?: Record<string, string>; actualQuality?: AudioQualityTier;
       bitrate?: number; format?: string; expiresAtEpochMs?: number; credential?: "active" }
   | { type: "localTrack"; id: string }
+  | { type: "nativeAccountMedia"; id: string }
   | { type: "preview"; url: string; durationMs?: number }
   | { type: "loginRequired" | "subscriptionRequired" | "regionRestricted" | "copyrightRestricted" }
   | { type: "unavailable"; reason?: string };
@@ -67,6 +68,8 @@ export interface HostContext {
   /** Opaque host account identity. No raw credentials are exposed. */
   readonly account: (AccountSummary & { accountId?: string }) | null;
   http: { request(request: { url: string; method?: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string; maxResponseBytes?: number; responseEncoding?: "utf8" | "base64"; credential?: "active"; jar?: "login"; bindings?: HttpBinding[] }): Promise<HttpResponse> };
+  /** Reviewed account-bound host catalog. Method, resource, and pagination are bound to the active provider call. */
+  nativeCatalog?: {library(): Promise<AccountSummary | AuthenticationState | PlaylistDetail | MusicPage<PlaylistSummary | AlbumSummary | ArtistSummary> | null>};
   /** Anonymous, permission-checked progressive media metadata during resolvePlayback. */
   localMedia?: {
     search(query: string, page: number, pageSize: number): Promise<MusicPage<MusicTrack>>;
@@ -81,6 +84,10 @@ export interface HostContext {
     recognize?(id: string): Promise<{ matched: boolean; title?: string; artists?: string; album?: string }>;
   };
   auth?: {
+    /** Ephemeral, cleared on account change, plugin close, clearJar, commit or expiry. */
+    pendingLogin?(): Promise<string | null>;
+    setPendingLogin?(state: string): Promise<null>;
+    loginReady?(): Promise<boolean>;
     commitSession(spec: { displayName: string; accountId?: string; fields?: Record<string, string>; jarFields?: Record<string, string> }): Promise<null>;
     signOut(): Promise<null>;
     clearJar(): Promise<null>;
@@ -104,12 +111,21 @@ export class PluginError extends Error {
   constructor(readonly code: PluginErrorCode, message = code) { super(message); this.name = "PluginError"; }
 }
 
-export interface PlaylistSummary { id: string; title: string; artworkUrl?: string; creatorName?: string; description?: string; trackCount?: number; playCount?: number; isEditable?: boolean }
+export interface PlaylistSummary { id: string; title: string; artworkUrl?: string; creatorName?: string; description?: string; trackCount?: number; playCount?: number; isEditable?: boolean; creatorId?: string; collectionType?: number; isSubscribed?: boolean }
 export interface AlbumSummary { id: string; title: string; artists?: Array<{ id?: string; name: string }>; artworkUrl?: string; trackCount?: number; releaseDate?: string }
 export interface ArtistSummary { id: string; name: string; artworkUrl?: string; description?: string; songCount?: number; albumCount?: number }
-export interface RankingSummary { id: string; title: string; subtitle?: string; artworkUrl?: string }
+export interface RankingSummary { previewTracks?: MusicTrack[]; id: string; title: string; subtitle?: string; artworkUrl?: string }
 export interface CollectionDetail<T> { summary: T; tracks: MusicPage<MusicTrack> }
 export interface PlaylistDetail extends CollectionDetail<PlaylistSummary> { memberIds?: string[] }
+export interface CommunityComment {
+  id: string; user: string; avatarUrl?: string; content: string; timeText: string; likedCount: number; replyCount: number;
+}
+export interface CommunityPage {
+  hotComments: CommunityComment[]; comments: CommunityComment[]; totalCount: number; hasMore: boolean; nextOffset: number; beforeTime: number;
+}
+export interface RepliesPage {
+  owner?: CommunityComment; replies: CommunityComment[]; totalCount: number; hasMore: boolean; nextTime: number;
+}
 export interface HomeFeed { recommendedPlaylists: PlaylistSummary[]; newSongs: MusicTrack[]; rankings: RankingSummary[] }
 
 export interface MusicPlugin extends PluginUiMethods {
@@ -136,7 +152,29 @@ export interface MusicPlugin extends PluginUiMethods {
   artistDetail?(id: string, page: number, pageSize: number, context: HostContext): Promise<CollectionDetail<ArtistSummary>>;
   rankings?(page: number, pageSize: number, context: HostContext): Promise<MusicPage<RankingSummary>>;
   rankingTracks?(id: string, page: number, pageSize: number, context: HostContext): Promise<MusicPage<MusicTrack>>;
+  trackComments?(id: string, offset: number, beforeTime: number, limit: number, context: HostContext): Promise<CommunityPage>;
+  commentReplies?(id: string, parentId: string, time: number, limit: number, context: HostContext): Promise<RepliesPage>;
+  trackWiki?(id: string, context: HostContext): Promise<{ sections: { title: string; lines: string[] }[] }>;
+  recommendations?(mode: "daily" | "explore" | "familiar" | "heart", seed: string, playlist: string, limit: number, context: HostContext): Promise<{items: MusicTrack[]}>;
   homeFeed?(playlistLimit: number, newSongLimit: number, rankingLimit: number, context: HostContext): Promise<HomeFeed>;
+  /** Offline only: host calls are forbidden and no active account is supplied. */
+  sessionTracks?(rows: Record<string,unknown>[]): Promise<{items:MusicTrack[]}>;
+  sessionPlaylists?(rows: Record<string,unknown>[]): Promise<{items:PlaylistSummary[]}>;
+  cloudTracks?(input: SupplementalCatalogQuery, host: HostContext): Promise<SupplementalPage<CloudCatalogTrack> & {usedBytes:number;maxBytes:number}>;
+  podcastCategories?(input: SupplementalCatalogQuery, host: HostContext): Promise<SupplementalPage<PodcastCatalogHost>>;
+  podcasts?(input: SupplementalCatalogQuery, host: HostContext): Promise<SupplementalPage<PodcastCatalogItem>>;
+  podcastEpisodes?(input: SupplementalCatalogQuery, host: HostContext): Promise<SupplementalPage<PodcastCatalogEpisode>>;
+  lyricLookup?(title:string, artist:string): Promise<{items:Array<{title:string;artist?:string}>}>;
+  recognitionOrder?(options: Array<{key:string; resultOrder:number; durationMs:number; startTimeMs:number}>): Promise<{keys:string[]}>;
+  mediaOrder?(requested:string, options: Array<{key:string; tier:string; bitrate:number; codec:string; score:number; priority:number}>): Promise<{keys:string[]}>;
+  /** Offline plan only; receives no account credentials or private message response. */
+  privateMessageRead?(input: {action:"contacts" | "conversations"; limit:number} | {action:"history"; peer:string; limit:number}): Promise<{operation:"contacts" | "conversations" | "history"; payload:string}>;
+  libraryMutation?(input: {action:string; kind?:string; resource?:string; room?:string; user?:string; song?:string; songType?:number; playlist?:string; member?:string; successor?:string; name?:string; value?:boolean}): Promise<{operation:string;payload:string}>;
+  sessionLyrics?(krc:string): Promise<{lrc:string}>;
+  sessionFavorite?(id:string, favorite:boolean): Promise<{id:string;favorite:boolean;operation:string;payload:string}>;
+  favoriteTrackIds?(context: HostContext): Promise<{ids: string[]}>;
+  recentTracks?(limit: number, context: HostContext): Promise<{items: MusicTrack[]}>;
+  subscriptionStatus?(context: HostContext): Promise<{active:boolean; premium:boolean; tier:number; expiresAtSeconds:number; freeListen:boolean}>;
   accountSummary?(context: HostContext): Promise<AccountSummary | null>;
   userPlaylists?(page: number, pageSize: number, context: HostContext): Promise<MusicPage<PlaylistSummary>>;
   savedAlbums?(page: number, pageSize: number, context: HostContext): Promise<MusicPage<AlbumSummary>>;
@@ -148,3 +186,16 @@ export interface MusicPlugin extends PluginUiMethods {
 }
 
 export function definePlugin<T extends MusicPlugin>(plugin: T): T { return plugin; }
+
+export interface SupplementalCatalogQuery {mode:string; id?:string; offset:number; limit:number; ascending:boolean}
+export interface SupplementalPage<T> {items:T[]; offset:number; limit:number; total:number; hasMore:boolean}
+export interface CloudCatalogTrack {id:string; track:MusicTrack; fileSize:number; bitrate:number; addedAt:number}
+export interface PodcastCatalogHost {id:string; title:string; artworkUrl?:string}
+export interface PodcastCatalogItem extends PodcastCatalogHost {
+  host?:PodcastCatalogHost; description?:string; recommendation?:string; category?:string; categoryId?:string;
+  episodeCount:number; subscribers:number; playCount:number; subscribed:boolean;
+}
+export interface PodcastCatalogEpisode extends PodcastCatalogHost {
+  host?:PodcastCatalogHost; description?:string; track?:MusicTrack; podcastId:string; podcastTitle:string; durationMs:number;
+  createdAt:number; listenerCount:number; likedCount:number; commentCount:number;
+}

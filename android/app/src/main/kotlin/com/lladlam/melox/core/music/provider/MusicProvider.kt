@@ -37,6 +37,8 @@ enum class MusicCapability {
     Albums,
     Artists,
     Favorites,
+    LibraryHistory,
+    SubscriptionStatus,
     Comments,
     HomeRecommendations,
     DailyRecommendations,
@@ -183,10 +185,13 @@ interface PlaylistRenameCapability {
 }
 
 interface PlaylistRemoveMemberCapability {
+    val allowsUniqueTrackRemovalWithoutMembers: Boolean get() = false
     suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String)
 }
 
 interface PlaylistReorderCapability {
+    /** Only for legacy lists whose original API has no member IDs. Never retry a dispatched move. */
+    val allowsTrackReorderWithoutMembers: Boolean get() = false
     suspend fun movePlaylistMember(playlist: MusicPlaylistSummary, memberId: String, anchorId: String, before: Boolean)
 }
 
@@ -414,6 +419,18 @@ class DynamicMusicProviders {
             val implemented = when (capability) {
                 MusicCapability.Search -> provider is SearchCapability
                 MusicCapability.Playback -> provider is PlaybackCapability
+                MusicCapability.Download -> provider is DownloadCapability
+                MusicCapability.Playlists -> provider is PlaylistCapability
+                MusicCapability.Albums -> provider is AlbumCapability
+                MusicCapability.Artists -> provider is ArtistCapability
+                MusicCapability.Rankings -> provider is RankingCapability
+                MusicCapability.HomeRecommendations -> provider is HomeFeedCapability
+                MusicCapability.Library -> provider is UserLibraryCapability
+                MusicCapability.LibraryHistory -> provider is LibraryHistoryCapability
+                MusicCapability.SubscriptionStatus -> provider is SubscriptionStatusCapability
+                MusicCapability.Comments -> provider is CommunityCapability
+                MusicCapability.DailyRecommendations, MusicCapability.PrivateFm, MusicCapability.HeartMode -> provider is RecommendationCapability
+                MusicCapability.Favorites -> provider is FavoriteCapability
                 MusicCapability.Lyrics -> provider is LyricsCapability
                 MusicCapability.Resolver -> provider is FallbackPlaybackCapability
                 MusicCapability.PlaylistWrite -> provider is PlaylistWriteCapability

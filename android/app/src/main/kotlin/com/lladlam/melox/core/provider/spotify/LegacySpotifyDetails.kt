@@ -14,9 +14,13 @@ internal object LegacySpotifyDetails {
     suspend fun playlist(context: Context, original: MusicPlaylistSummary, page: Int, size: Int) =
         detail(context, original.id, page, size, MusicCapability.Playlists) { id, current ->
             val result = playlistDetail(original.copy(id = id), page, size, current)
-            val summary = result.summary.copy(id = original.id, isEditable = original.isEditable)
+            val reviewed = archiveDigest in LegacySpotifySearch.reviewed
+            val summary = result.summary.copy(id = original.id, isEditable = if (reviewed) result.summary.isEditable else original.isEditable)
+            LegacySpotifyLibrary.members.initialize(context)
+            val members = result.memberIds?.takeIf { summary.isEditable == true &&
+                LegacySpotifyLibrary.members.approved(archiveDigest) && it.size == result.tracks.size }
             result.copy(summary = if (id.value == LikedSongs) summary.copy(title = "Liked songs") else summary,
-                tracks = result.tracks.map(LegacySpotifySearch::legacyTrack))
+                tracks = result.tracks.map(LegacySpotifySearch::legacyTrack), memberIds = members)
         }
 
     suspend fun album(context: Context, original: MusicAlbumSummary, page: Int, size: Int) =

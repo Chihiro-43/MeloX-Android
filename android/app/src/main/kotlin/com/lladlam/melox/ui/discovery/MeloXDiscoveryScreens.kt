@@ -420,7 +420,7 @@ private fun NeteaseHomeDataScreen(
     val context = LocalContext.current.applicationContext
     val cache = remember(context) { NeteaseLibraryCache(context) }
     val client by remember(context) {
-        lazy { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(context) }) }
+        lazy { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(context) }, context = context.applicationContext) }
     }
     val scope = rememberCoroutineScope()
     val session = rememberNeteaseSessionStore()

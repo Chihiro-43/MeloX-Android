@@ -3336,7 +3336,7 @@ private fun ContentFeatureSettings(context: android.content.Context) {
 @Composable
 private fun MessagesSettings(context: android.content.Context) {
     val ops = remember(context) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val account = remember(context) {
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
@@ -3363,7 +3363,7 @@ private fun MessagesSettings(context: android.content.Context) {
                 val follows = ops.messageContacts(profile.userId)
                 contacts = (recent + follows).filter { it.id != profile.userId }.distinctBy(MeloXMessageContact::id)
             } else {
-                messages = ops.privateMessageHistory(contact.id)
+                messages = ops.privateMessageHistory(contact.id, expectedOwner = contact.accountOwnerId ?: currentUserId)
             }
         }.onFailure { error = it.message ?: "私信读取失败" }
         busy = false
@@ -3452,11 +3452,15 @@ private fun MessagesSettings(context: android.content.Context) {
             modifier = Modifier.clickable(enabled = !busy && draft.isNotBlank()) {
                 val text = draft.trim()
                 busy = true
+                val owner = contact.accountOwnerId ?: currentUserId
                 scope.launch {
-                    runCatching { ops.sendPrivateText(text, contact.id) }
-                        .onSuccess { draft = ""; messages = ops.privateMessageHistory(contact.id) }
-                        .onFailure { error = it.message ?: "发送失败" }
-                    busy = false
+                    try {
+                        ops.sendPrivateText(text, contact.id, owner)
+                        draft = ""
+                        messages = ops.privateMessageHistory(contact.id, expectedOwner = owner)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { error = e.message ?: "发送失败" }
+                    finally { busy = false }
                 }
             }.padding(horizontal = 10.dp, vertical = 8.dp),
         )
@@ -3695,7 +3699,7 @@ private fun ListenTogetherSettings(context: android.content.Context) {
     val room = state.room
     val scope = rememberCoroutineScope()
     val ops = remember(app) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext)
     }
     var invitation by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }

@@ -46,11 +46,7 @@ object MusicProviderSelectionStore {
 
     /** Keep optional providers visible so their setup/login screen is reachable. */
     fun visibleSources(): List<MusicSource> =
-        MusicSource.entries.filter { source ->
-            source != MusicSource.AppleMusic &&
-                source != MusicSource.Kugou &&
-                source != MusicSource.Kuwo
-        }
+        MusicSource.entries.filterNot { it == MusicSource.AppleMusic }
 
     fun selectedSource(context: Context): MusicSource {
         val preferences = context.applicationContext
@@ -60,11 +56,6 @@ object MusicProviderSelectionStore {
         // on resume silently switches providers and discards source-keyed pages.
         val stored = SourceId.parse(preferences.getString(KeySelectedSourceId, null).orEmpty())?.builtIn
             ?: MusicSource.fromStorageValue(preferences.getString(KeySelectedSource, null))
-        if (stored == MusicSource.Kugou) {
-            // Switch only the selected source; standard and Lite credentials remain isolated.
-            preferences.edit().putString(KeySelectedSource, MusicSource.KugouLite.storageValue).apply()
-            return MusicSource.KugouLite
-        }
         return stored
             .takeIf { it in visibleSources() }
             ?: MusicSource.Netease
@@ -74,8 +65,8 @@ object MusicProviderSelectionStore {
         context.applicationContext
             .getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
             .edit()
-            .putString(KeySelectedSource, (if (source == MusicSource.Kugou) MusicSource.KugouLite else source).storageValue)
-            .putString(KeySelectedSourceId, (if (source == MusicSource.Kugou) MusicSource.KugouLite else source).storageValue)
+            .putString(KeySelectedSource, source.storageValue)
+            .putString(KeySelectedSourceId, source.storageValue)
             .apply()
         selectionRevision.value = selectionRevision.value + 1
     }

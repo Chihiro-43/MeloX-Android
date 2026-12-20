@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.qqmusic
 
 import android.content.Context
+import com.lladlam.melox.core.music.provider.LinkedPluginLibrary
 import com.lladlam.melox.core.lyrics.withoutPlaceholderLyrics
 
 import com.lladlam.melox.core.lyrics.LyricsDocument
@@ -38,7 +39,7 @@ import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import okhttp3.OkHttpClient
 
 class QQMusicProvider(
-    sessionProvider: () -> QQMusicSession = { QQMusicSession("", "", "") },
+    private val sessionProvider: () -> QQMusicSession = { QQMusicSession("", "", "") },
     httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
     saveRefreshedSession: ((QQMusicSession, QQMusicSession) -> Boolean)? = null,
     private val context: Context? = null,
@@ -90,6 +91,7 @@ class QQMusicProvider(
         httpClient = authenticatedClient,
     )
     private val favorites = QQMusicFavoriteClient(
+        context = context,
         sessionProvider = sessionProvider,
         httpClient = authenticatedClient,
     )
@@ -106,8 +108,13 @@ class QQMusicProvider(
         httpClient = authenticatedClient,
     )
 
+    private val guestCatalog = com.lladlam.melox.core.music.provider.ReviewedGuestCatalog(
+        context, com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.qq,
+        { sessionProvider().takeIf { it.cookie.isBlank() && it.musicKey.isBlank() } }, LegacyQQMusicCatalog::legacyTrack,
+    )
+
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
-        catalog.searchTracks(query, page, pageSize)
+        guestCatalog.songs(query, page, pageSize) ?: catalog.searchTracks(query, page, pageSize)
 
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
         LegacyQQMusicCatalog.search(context, MusicCapability.Playlists, page, pageSize,
@@ -197,7 +204,9 @@ class QQMusicProvider(
     override suspend fun accountSummary(): MusicAccountSummary? = api.accountSummary()
 
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        api.userPlaylists(page, pageSize)
+        LinkedPluginLibrary.playlists(context, source, page, pageSize) {
+            sessionProvider().takeIf { it.isLoggedIn }?.uin
+        } ?: api.userPlaylists(page, pageSize)
 
     override suspend fun aggregationTracks(page: Int, pageSize: Int): MusicPage<MusicTrack> {
         val playlists = api.userPlaylists(page = 1, pageSize = 20).items
@@ -212,25 +221,29 @@ class QQMusicProvider(
         playlist: MusicPlaylistSummary,
         page: Int,
         pageSize: Int,
-    ): MusicPlaylistDetail = playlists.detail(playlist, page, pageSize)
+    ): MusicPlaylistDetail =
+        guestCatalog.playlistDetail(playlist, page, pageSize) ?: playlists.detail(playlist, page, pageSize)
 
     override suspend fun rankingTracks(
         ranking: MusicRankingSummary,
         page: Int,
         pageSize: Int,
-    ): MusicPage<MusicTrack> = rankings.tracks(ranking, page, pageSize)
+    ): MusicPage<MusicTrack> =
+        guestCatalog.rankingTracks(ranking, page, pageSize) ?: rankings.tracks(ranking, page, pageSize)
 
     override suspend fun albumDetail(
         album: MusicAlbumSummary,
         page: Int,
         pageSize: Int,
-    ): MusicAlbumDetail = catalog.albumDetail(album, page, pageSize)
+    ): MusicAlbumDetail =
+        guestCatalog.albumDetail(album, page, pageSize) ?: catalog.albumDetail(album, page, pageSize)
 
     override suspend fun artistDetail(
         artist: MusicArtistSummary,
         page: Int,
         pageSize: Int,
-    ): MusicArtistDetail = catalog.artistDetail(artist, page, pageSize)
+    ): MusicArtistDetail =
+        guestCatalog.artistDetail(artist, page, pageSize) ?: catalog.artistDetail(artist, page, pageSize)
 
     private fun mergeFallbackAnnotations(
         rich: LyricsDocument,

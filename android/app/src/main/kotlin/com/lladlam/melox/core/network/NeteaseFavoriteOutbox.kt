@@ -1,75 +1,71 @@
 package com.lladlam.melox.core.network
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.lladlam.melox.core.account.NeteaseSessionStore
+import com.lladlam.melox.core.plugin.PluginPackageTrust
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
-/**
- * 网易云收藏写库失败的「补写队列」。
- *
- * 背景：收藏点赞是一次 `POST /api/song/like` 的**非幂等**写库。以前一旦这条请求
- * 在网络抖动 / 限流 / 短暂未登录时失败，本地歌单照样乐观更新——用户以为收藏好了，
- * 第二天「我喜欢的音乐」服务端真值一刷新，这首歌就消失了。
- *
- * 队列设计原则：
- *  - 只记 `(songId, desired)`，不记时间戳；同首歌反复点按最后一次意图为准。
- *  - 一次成功或被服务端明确拒绝都会从队列里删掉。
- *  - 没登录 / cookie 过期不排进队列（那种失败重试多少次都不会成功）。
- *  - 顺序持久化（`SharedPreferences` 一个 JSON 数组），重启进程后仍在。
- */
+internal data class FavoriteIntent(
+    val owner: String, val song: Long, val liked: Boolean,
+    val revision: String = UUID.randomUUID().toString(), val pending: Boolean = false,
+) {
+    val key get() = owner to song
+    init { require(owner.matches(Regex("[0-9a-f]{64}")) && song > 0 && revision.isNotBlank()) }
+}
+
+/** Only a committed queued -> pending transition permits transport. Pending is never replayed. */
+internal class FavoriteJournal(private val read: () -> String, private val persist: (String) -> Boolean) {
+    private fun rows(): List<FavoriteIntent> {
+        val array = JSONArray(read())
+        return List(array.length()) { i ->
+            val row = array.getJSONObject(i)
+            FavoriteIntent(row.get("owner") as String, row.getLong("id"), row.get("liked") as Boolean,
+                row.get("revision") as String, row.get("pending") as Boolean)
+        }.also { list -> check(list.distinctBy { it.key }.size == list.size) }
+    }
+    private fun save(items: List<FavoriteIntent>) {
+        val array = JSONArray()
+        items.forEach { item -> array.put(JSONObject().put("owner", item.owner).put("id", item.song)
+            .put("liked", item.liked).put("revision", item.revision).put("pending", item.pending)) }
+        check(persist(array.toString())) { "无法安全保存收藏状态" }
+    }
+    @Synchronized fun put(item: FavoriteIntent) {
+        require(!item.pending)
+        val other = rows().filterNot { it.key == item.key }
+        check(other.size < 500) { "收藏队列已满，请刷新音乐库" }
+        save(other + item)
+    }
+    @Synchronized fun select(owner: String, pending: Boolean) = rows().filter { it.owner == owner && it.pending == pending }
+    @Synchronized fun contains(item: FavoriteIntent) = item in rows()
+    @Synchronized fun dispatch(item: FavoriteIntent) {
+        val all = rows()
+        check(!item.pending && item in all) { "收藏操作已更新" }
+        save(all.map { if (it == item) it.copy(pending = true) else it })
+    }
+    @Synchronized fun clear(items: Set<FavoriteIntent>) {
+        if (items.isEmpty()) return
+        val all = rows()
+        val remaining = all.filterNot(items::contains)
+        if (remaining.size != all.size) save(remaining)
+    }
+    fun reconcile(snapshot: List<FavoriteIntent>, ids: Set<Long>) =
+        clear(snapshot.filter { it.pending && (it.song in ids) == it.liked }.toSet())
+}
+
 object NeteaseFavoriteOutbox {
-    private const val PREFS_NAME = "melox_netease_favorite_outbox"
-    private const val KEY_QUEUE = "queue"
-    private const val MAX_ENTRIES = 500
+    @Volatile internal var journal: FavoriteJournal? = null
+        private set
+    internal fun owner(cookie: String): String? = NeteaseSessionStore.parseCookie(cookie)["MUSIC_U"]
+        ?.takeIf(String::isNotBlank)?.let { PluginPackageTrust.sha256(it.toByteArray()) }
 
-    private var prefs: SharedPreferences? = null
-
-    /** 由 Application 启动时注入（与 [NeteaseFavoriteSync] 的 cookie supplier 同一处）。 */
     fun install(context: Context) {
-        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    }
-
-    fun contains(songId: Long): Boolean = read().any { it.first == songId }
-
-    fun enqueue(songId: Long, liked: Boolean) {
-        if (songId <= 0L) return
-        synchronized(this) {
-            val current = read().filterNot { it.first == songId }
-            val next = (current + (songId to liked)).takeLast(MAX_ENTRIES)
-            write(next)
-        }
-    }
-
-    fun clear(songId: Long) {
-        synchronized(this) {
-            val next = read().filterNot { it.first == songId }
-            if (next.size != read().size) write(next)
-        }
-    }
-
-    /** 弹出一条待补写项（用于重试驱动器）。 */
-    fun peek(): Pair<Long, Boolean>? = synchronized(this) { read().firstOrNull() }
-
-    /** 队列大小，仅供诊断日志 / 设置页显示。 */
-    fun size(): Int = read().size
-
-    private fun read(): List<Pair<Long, Boolean>> {
-        val raw = prefs?.getString(KEY_QUEUE, null) ?: return emptyList()
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val array = org.json.JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    val id = item.optLong("id", 0L)
-                    if (id > 0L) add(id to item.optBoolean("liked", false))
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun write(queue: List<Pair<Long, Boolean>>) {
-        val array = org.json.JSONArray()
-        queue.forEach { (id, liked) -> array.put(org.json.JSONObject().put("id", id).put("liked", liked)) }
-        prefs?.edit()?.putString(KEY_QUEUE, array.toString())?.apply()
+        val app = context.applicationContext
+        // The original 'queue' has no provenance. Preserve it without assigning it to the next login.
+        val prefs = app.getSharedPreferences("melox_netease_favorite_outbox", Context.MODE_PRIVATE)
+        journal = FavoriteJournal({ prefs.getString("scoped_v2", null) ?: "[]" },
+            { prefs.edit().putString("scoped_v2", it).commit() })
+        NeteaseFavoriteSync.install(app)
     }
 }

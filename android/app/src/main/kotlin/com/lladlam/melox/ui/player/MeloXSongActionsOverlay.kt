@@ -173,9 +173,9 @@ fun MeloXSongActionsOverlay(
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
     val cookieProvider = remember(app) { { NeteaseSessionStore.readCookie(app) } }
-    val library = remember(app) { NeteaseLibraryClient(cookieProvider = cookieProvider) }
-    val ops = remember(app) { NeteaseMusicOperationsClient(cookieProvider = cookieProvider) }
-    val social = remember(app) { NeteaseSocialExtrasClient(cookieProvider = cookieProvider) }
+    val library = remember(app) { NeteaseLibraryClient(cookieProvider = cookieProvider, context = app) }
+    val ops = remember(app) { NeteaseMusicOperationsClient(cookieProvider = cookieProvider, context = app) }
+    val social = remember(app) { NeteaseSocialExtrasClient(cookieProvider = cookieProvider, context = app) }
     val account = remember(app) { NeteaseSearchClient(cookieProvider = cookieProvider) }
 
     val downloads = remember(app) { MeloXDownloadStore.get(app) }

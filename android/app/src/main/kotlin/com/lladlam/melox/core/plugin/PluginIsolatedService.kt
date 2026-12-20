@@ -158,6 +158,7 @@ class PluginIsolatedService : Service() {
                 apiVersion: 1, platform: 'android',
                 get account() { return account; },
                 http: Object.freeze({request: request => callHost({operation:'http', request})}),
+                nativeCatalog: Object.freeze({library: () => callHost({operation:'nativeCatalog.library'})}),
                 localMedia: Object.freeze({
                   search: (query, page, pageSize) => callHost({operation:'localMedia.search', query, page, pageSize}),
                   lyrics: id => callHost({operation:'localMedia.lyrics', id}),
@@ -170,6 +171,9 @@ class PluginIsolatedService : Service() {
                   recognize: id => callHost({operation:'localMedia.recognize', id})
                 }),
                 auth: Object.freeze({
+                  pendingLogin: () => callHost({operation:'auth.pendingLogin'}),
+                  setPendingLogin: state => callHost({operation:'auth.setPendingLogin', state}),
+                  loginReady: () => callHost({operation:'auth.loginReady'}),
                   commitSession: spec => callHost({operation:'auth.commitSession', spec}),
                   signOut: () => callHost({operation:'auth.signOut'}),
                   clearJar: () => callHost({operation:'auth.clearJar'})

@@ -1184,7 +1184,7 @@ fun MeloXApp(
         heartModeLaunchAttempted = true
         if (neteaseSession.profile == null) neteaseSession.refreshProfile(force = true)
         val userId = neteaseSession.profile?.userId ?: return@LaunchedEffect
-        val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
         val songs = runCatching {
             val snapshot = client.snapshot(userId)
             val seed = snapshot.likedSongs.randomOrNull() ?: error("收藏歌曲为空")
@@ -3061,7 +3061,7 @@ fun MeloXApp(
                 onConfirm = {
                     onClipboardLinkConsumed()
                     playerScope.launch {
-                        val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+                        val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
                         val songs = withContext(Dispatchers.IO) {
                             runCatching {
                                 when (target) {

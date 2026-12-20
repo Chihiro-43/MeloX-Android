@@ -1,5 +1,7 @@
 package com.lladlam.melox.core.provider.spotify
 
+import com.lladlam.melox.core.network.singleDispatch
+import com.lladlam.melox.core.network.singleUse
 import android.content.Context
 import com.lladlam.melox.core.music.provider.ProviderAccountProfile
 import com.lladlam.melox.core.music.model.MusicAccountSummary
@@ -126,13 +128,36 @@ class SpotifyApiClient(
 ) {
     private val appContext = context.applicationContext
     private val oauth = SpotifyOAuth(appContext, clientId, httpClient)
-    private val refreshMutex = Mutex()
+    private val writes by lazy { httpClient.singleDispatch() }
+    internal suspend fun ensureFresh(expected: SpotifySession): SpotifySession {
+        check(SpotifySessionStore.read(appContext) == expected) { "Spotify 账号已更换" }
+        if (!expected.isLoggedIn) throw IOException("请先登录 Spotify")
+        if (!expected.needsRefresh()) return expected
+        val result = refresh(expected)
+        check(result.accountId == expected.accountId && SpotifySessionStore.read(appContext) == result) { "Spotify 账号已更换" }
+        return result
+    }
+
+    private suspend fun verifiedProfile(initial: SpotifySession = SpotifySessionStore.read(appContext)): Pair<JSONObject, SpotifySession> =
+        withContext(Dispatchers.IO) {
+            val expected = ensureFresh(initial)
+            var verified: SpotifySession? = null
+            val profile = request("GET", "me", expectedSession = expected) { responseSession, root ->
+                val id = root.optString("id").takeIf(String::isNotBlank) ?: throw IOException("Spotify 账号响应缺少 id")
+                SpotifySessionStore.acceptVerifiedAccount(appContext, responseSession, id)
+                verified = responseSession.copy(accountId = id)
+            }
+            val scope = checkNotNull(verified)
+            check(SpotifySessionStore.read(appContext) == scope) { "Spotify 账号已更换" }
+            profile to scope
+        }
+
+    internal suspend fun verifiedPlaybackSession(initial: SpotifySession): SpotifySession =
+        if (initial.accountId.isNotBlank()) ensureFresh(initial) else verifiedProfile(initial).second
 
     suspend fun accountSummary(): MusicAccountSummary = withContext(Dispatchers.IO) {
-        val root = get("me")
-        val id = root.optString("id").takeIf(String::isNotBlank)
-            ?: throw IOException("Spotify 账号响应缺少 id")
-        SpotifySessionStore.updateAccountId(appContext, id)
+        val root = verifiedProfile().first
+        val id = root.getString("id")
         MusicAccountSummary(
             source = MusicSource.Spotify,
             id = id,
@@ -143,9 +168,8 @@ class SpotifyApiClient(
     }
 
     suspend fun accountProfile(): ProviderAccountProfile = withContext(Dispatchers.IO) {
-        val root = get("me")
-        val id = root.optString("id").takeIf(String::isNotBlank)
-            ?: throw IOException("Spotify 账号响应缺少 id")
+        val root = verifiedProfile().first
+        val id = root.getString("id")
         ProviderAccountProfile(
             id = id,
             nickname = root.optString("display_name").ifBlank { id },
@@ -335,27 +359,66 @@ class SpotifyApiClient(
             ids?.length() == 1 && ids.optBoolean(0, false)
         }
 
-    suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("uris", JSONArray().put("spotify:track:${track.id.value}"))
-        request("DELETE", "playlists/${playlist.id.value}/items", body)
-        Unit
+    private data class Position(val index: Int, val size: Int, val snapshot: String, val account: String)
+
+    // Old records do not carry a member ID. Resolve only an unambiguous occurrence;
+    // use raw positions and reject hidden/local rows rather than shifting the destination.
+    private suspend fun uniquePosition(track: MusicTrack, playlist: MusicPlaylistSummary): Position {
+        val path = "playlists/${playlist.id.value}"
+        val valid = Regex("[A-Za-z0-9]{22}")
+        require(valid.matches(playlist.id.value) && valid.matches(track.id.value))
+        val account = SpotifySessionStore.read(appContext).accountId
+        require(account.isNotBlank())
+        suspend fun snapshot(): String {
+            val item = get(path, mapOf("fields" to "id,owner(id),collaborative,snapshot_id"))
+            check(item.getString("id") == playlist.id.value && (item.optBoolean("collaborative") ||
+                item.getJSONObject("owner").getString("id") == account)) { "歌单不可编辑" }
+            return item.getString("snapshot_id").also { require(it.isNotBlank()) }
+        }
+        val version = snapshot()
+        var offset = 0
+        var found = -1
+        var total = -1
+        do {
+            val page = get("$path/items", mapOf("limit" to "50", "offset" to offset.toString(),
+                "fields" to "items(item(id,name,type,is_local),track(id,name,type,is_local)),total,offset"))
+            if (total < 0) total = page.getInt("total")
+            check(total in 1..10000 && total == page.getInt("total") && page.getInt("offset") == offset)
+            val items = page.getJSONArray("items")
+            check(items.length() in 1..minOf(50, total - offset))
+            for (i in 0 until items.length()) {
+                val row = items.getJSONObject(i)
+                val item = row.optJSONObject("item") ?: row.getJSONObject("track")
+                check(item.getString("type") == "track" && !item.optBoolean("is_local") &&
+                    valid.matches(item.getString("id")) && item.getString("name").isNotBlank()) { "歌单含不可定位项目，请刷新" }
+                if (item.getString("id") == track.id.value) {
+                    check(found < 0) { "存在重复曲目，请使用带成员位置的歌单" }
+                    found = offset + i
+                }
+            }
+            offset += items.length()
+        } while (offset < total)
+        check(found >= 0 && snapshot() == version && SpotifySessionStore.read(appContext).accountId == account) { "歌单已变更，请刷新" }
+        return Position(found, total, version, account)
     }
 
-    /**
-     * Spotify counts [insert_before] against the list before the move, so a song
-     * moving down has to aim one past the index the caller asked for.
-     */
+    suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) = withContext(Dispatchers.IO) {
+        val member = uniquePosition(track, playlist)
+        val entry = JSONObject().put("uri", "spotify:track:${track.id.value}").put("positions", JSONArray().put(member.index))
+        val body = JSONObject().put("tracks", JSONArray().put(entry)).put("snapshot_id", member.snapshot)
+        val updated = request("DELETE", "playlists/${playlist.id.value}/tracks", body, expectedAccount = member.account)
+        check(updated.getString("snapshot_id").let { it.isNotBlank() && it != member.snapshot }) { "结果待确认，请刷新" }
+    }
+
     suspend fun reorderPlaylistTrack(playlist: MusicPlaylistSummary, track: MusicTrack, newIndex: Int) =
         withContext(Dispatchers.IO) {
-            val current = pageItems("playlists/${playlist.id.value}/items", 1, 100, SpotifyJsonMapper::playlistItem)
-                .items.indexOfFirst { it.id.value == track.id.value }
-            if (current < 0) error("这首歌不在歌单里，无法调整顺序")
-            val insertBefore = if (newIndex > current) newIndex + 1 else newIndex
-            request(
-                "PUT",
-                "playlists/${playlist.id.value}/items",
-                JSONObject().put("range_start", current).put("insert_before", insertBefore.coerceAtLeast(0)).put("range_length", 1),
-            )
+            val member = uniquePosition(track, playlist)
+            require(newIndex in 0 until member.size)
+            if (newIndex == member.index) return@withContext
+            val insertBefore = if (newIndex > member.index) newIndex + 1 else newIndex
+            request("PUT", "playlists/${playlist.id.value}/items",
+                JSONObject().put("range_start", member.index).put("insert_before", insertBefore)
+                    .put("range_length", 1).put("snapshot_id", member.snapshot), expectedAccount = member.account)
             Unit
         }
 
@@ -431,13 +494,19 @@ class SpotifyApiClient(
         body: JSONObject? = null,
         query: Map<String, String> = emptyMap(),
         retried: Boolean = false,
+        expectedAccount: String? = null,
+        expectedSession: SpotifySession? = null,
+        checkedResponse: ((SpotifySession, JSONObject) -> Unit)? = null,
     ): JSONObject {
         var session = SpotifySessionStore.read(appContext)
+        check(expectedSession == null || session == expectedSession) { "Spotify 账号已更换" }
         if (!session.isLoggedIn) throw IOException("请先登录 Spotify")
-        if (session.needsRefresh()) session = refresh(session.accessToken)
+        if (session.needsRefresh()) session = ensureFresh(session)
+        check((expectedAccount == null || session.accountId == expectedAccount) && SpotifySessionStore.read(appContext) == session) { "Spotify 账号已更换" }
         val url = apiUrl(path, query)
-        val requestBody = body?.toString()?.toRequestBody(JsonMediaType)
-            ?: "".toRequestBody().takeIf { method == "PUT" }
+        val reading = method == "GET" || method == "HEAD"
+        val requestBody = if (reading) null else (body?.toString()?.toRequestBody(JsonMediaType)
+            ?: "".toRequestBody()).singleUse()
         val request = Request.Builder().url(url)
             .header("Authorization", "Bearer ${session.accessToken}")
             .header("Accept", "application/json")
@@ -448,11 +517,13 @@ class SpotifyApiClient(
             }
             .method(method, requestBody.takeIf { method != "GET" })
             .build()
-        httpClient.newCall(request).execute().use { response ->
+        check(SpotifySessionStore.read(appContext) == session) { "Spotify 账号已更换" }
+        (if (reading) httpClient else writes).newCall(request).execute().use { response ->
             val responseBody = response.body.string()
-            if (response.code == 401 && !retried) {
-                refresh(session.accessToken)
-                return request(method, path, body, query, retried = true)
+            if (response.code == 401 && !retried && method == "GET") {
+                val next = refresh(session)
+                return request(method, path, body, query, retried = true, expectedAccount = session.accountId,
+                    expectedSession = next, checkedResponse = checkedResponse)
             }
             if (response.code == 429) {
                 val retryAfter = response.header("Retry-After")?.let { value ->
@@ -466,18 +537,22 @@ class SpotifyApiClient(
                 }.getOrNull()?.takeIf(String::isNotBlank)
                 throw IOException("Spotify API ${response.code}: ${apiMessage ?: "请求失败"}")
             }
-            return if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
+            check(SpotifySessionStore.read(appContext) == session) { "Spotify 账号已更换，请刷新" }
+            val result = if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
+            checkedResponse?.invoke(session, result)
+            return result
         }
     }
 
-    private suspend fun refresh(failedAccessToken: String): SpotifySession = refreshMutex.withLock {
+    private suspend fun refresh(expected: SpotifySession): SpotifySession = refreshMutex.withLock {
         val current = SpotifySessionStore.read(appContext)
-        if (current.accessToken.isNotBlank() && current.accessToken != failedAccessToken && !current.needsRefresh()) {
-            current
-        } else {
-            if (clientId.isBlank()) throw IOException("未配置 Spotify Client ID；请设置 Gradle property meloxSpotifyClientId")
-            oauth.refresh(current)
+        if (current != expected) {
+            check(current.accountId.isNotBlank() && current.accountId == expected.accountId &&
+                !current.needsRefresh() && current.isLoggedIn) { "Spotify 账号已更换" }
+            return@withLock current
         }
+        if (clientId.isBlank()) throw IOException("未配置 Spotify Client ID；请先配置 OAuth 客户端")
+        oauth.refresh(current)
     }
 
     private fun apiUrl(path: String, query: Map<String, String>): HttpUrl = ApiBase.toHttpUrl().newBuilder()
@@ -488,6 +563,7 @@ class SpotifyApiClient(
     private data class PageResult<T>(val items: List<T>, val total: Long?)
 
     private companion object {
+        val refreshMutex = Mutex()
         const val ApiBase = "https://api.spotify.com/v1/"
         const val LikedSongsPlaylistId = "liked-songs"
         const val MaximumSearchLimit = 10

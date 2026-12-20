@@ -66,6 +66,7 @@ fun QishuiLoginScreen(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
             qr = created
             status = instruction
             val deviceId = QishuiSessionStore.carDeviceId(context)
+            val opening = QishuiSessionStore.read(context)
             val deadline = android.os.SystemClock.elapsedRealtime() + 300_000
             var pollDelay = 2_500L
             while (android.os.SystemClock.elapsedRealtime() + pollDelay < deadline) {
@@ -76,9 +77,6 @@ fun QishuiLoginScreen(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
                         status = context.getString(R.string.qishui_qr_confirmed)
                         val credential = carAuth.exchange(state.authCode, guard, deviceId)
                         val identity = runCatching { carAuth.profile(credential, deviceId) }.getOrNull()
-                        android.util.Log.i("MeloXQishui", "login confirmed: profile=" +
-                            (identity?.let { "id=" + it.id.take(12) + " nick=" + it.nickname + " avatar=" + (it.avatarUrl?.take(50) ?: "null") } ?: "null") +
-                            " openId=" + credential.openId.take(12))
                         coroutineContext.ensureActive()
                         val savedUserId = identity?.id?.takeIf(String::isNotBlank) ?: credential.openId
                         val savedNickname = identity?.nickname.orEmpty()
@@ -94,6 +92,7 @@ fun QishuiLoginScreen(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
                             userId = savedUserId,
                             nickname = savedNickname,
                             avatarUrl = savedAvatar,
+                            expected = opening,
                         )
                         // 账号卡（设置页/账号中心）读的是这张缓存，登录时拿到资料就写入，别丢头像。
                         if (savedNickname.isNotBlank()) {

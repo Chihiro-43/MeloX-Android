@@ -23,7 +23,6 @@ import com.lladlam.melox.core.provider.bilibili.BilibiliDirectedTrafficPolicy
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
 import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
 import com.lladlam.melox.core.provider.bilibili.BilibiliSessionStore
-import com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch
 import com.lladlam.melox.core.provider.jellyfin.JellyfinSessionStore
 import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.provider.qishui.QishuiApiClient
@@ -89,11 +88,12 @@ class ProviderPlaybackResolver(
         val actual: AudioQualityTier? = null,
         val bitrate: Int? = null,
         val format: String? = null,
+        val nativeMediaCurrent: (() -> Boolean)? = null,
     )
 
     private val resolvedUris = PlaybackResolutionCache<ResolveKey, ResolvedRequest>(
         capacity = MAX_RESOLVED_URIS,
-        expired = { it.expiresAtEpochMs?.let { expires -> System.currentTimeMillis() >= expires } == true },
+        expired = { it.expiresAtEpochMs?.let { expires -> System.currentTimeMillis() >= expires } == true || it.nativeMediaCurrent?.invoke() == false },
         waitTimeoutMs = PROVIDER_RESOLVE_TIMEOUT_MS,
     )
 
@@ -116,6 +116,15 @@ class ProviderPlaybackResolver(
             if (resource != null) {
                 val id = MusicResourceId(legacy, resource)
                 when (legacy) {
+                    MusicSource.QQMusic, MusicSource.Kuwo, MusicSource.Kugou, MusicSource.KugouLite, MusicSource.Netease -> {
+                        localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
+                        val track = MusicTrack(id, uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList(),
+                            durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull(), providerMetadata = providerMetadata(uri, id))
+                        val requested = currentQuality(uri, purpose)
+                        resolveReviewedMedia(dataSpec, track, requested, purpose) { result ->
+                            ProviderPlaybackQualityRuntime.recordActual(id, requested, result.actualQuality, result.bitrate, result.format)
+                        }?.let { return it }
+                    }
                     MusicSource.Jellyfin -> resolveJellyfinRequest(dataSpec, id, purpose)?.let { return it }
                     MusicSource.Bilibili -> resolveBilibiliRequest(dataSpec, id, purpose)?.let { return it }
                     MusicSource.Qishui -> resolveQishuiRequest(dataSpec, id, replacement, purpose)?.let { return it }
@@ -135,8 +144,28 @@ class ProviderPlaybackResolver(
             //   媒体而走 `mediaClient(credentialRequested=true)`，给 CDN 加上认证/Cookie 头
             //   → douyinvod 直接回 403（真机实测：裸 OkHttp 请求同一 URL 是 206）。
             //   清除后走普通 `fallback` DataSource，与 curl 行为一致。
-            .setCustomData(null)
+            .setCustomData(resolved.nativeMediaCurrent?.let(::NativeMediaRequest))
             .build()
+    }
+
+    internal fun resolveReviewedMedia(dataSpec: DataSpec, track: MusicTrack, requested: AudioQualityTier,
+        purpose: MediaReadPurpose, publish: (PlaybackResolution.Playable) -> Unit): DataSpec? {
+        val app = ProviderPlaybackRuntime.appContext ?: return null
+        val route = LegacyPluginPlayback.forLegacy(track.id.sourceId.builtIn) ?: return null
+        val generation = providers.generation
+        val selected = runBlocking(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(PROVIDER_RESOLVE_TIMEOUT_MS) {
+                com.lladlam.melox.core.download.ReviewedMediaRoutes.resolve(app, track, requested, route)
+            }
+        } ?: return null
+        if (!selected.current() || providers.generation != generation || providers[route.source] !== selected.provider)
+            throw IOException("音源或账号已更换，请重新播放")
+        val audio = selected.resolution
+        if (purpose.publishesQuality) publish(audio)
+        return dataSpec.buildUpon().setUri(audio.url).setHttpRequestHeaders(audio.requestHeaders)
+            .setCustomData(PluginMediaRequest(selected.provider, providers, generation, remainsApproved = selected.current,
+                reResolve = if (audio.nativeMediaCurrent == null) ({ resolveDataSpec(dataSpec, purpose) }) else null))
+            .setKey("plugin:${route.source.value}:$generation:${requested.name}:${audio.url}").build()
     }
 
     private fun resolveJellyfinRequest(dataSpec: DataSpec, id: MusicResourceId, purpose: MediaReadPurpose): DataSpec? {
@@ -176,28 +205,12 @@ class ProviderPlaybackResolver(
         localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
         val context = ProviderPlaybackRuntime.appContext ?: return null
         val (bvid, cid) = BilibiliProvider.parseIdentity(id.value) ?: return null
-        val revision = BilibiliSessionStore.revision(context)
-        if (BilibiliPlaybackAssociationStore.read(context, bvid, cid) != null) return null
-        val route = LegacyBilibiliSearch.playback
-        val track = MusicTrack(MusicResourceId(route.source, id.value), dataSpec.uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList())
-        return runBlocking(Dispatchers.IO) {
-            kotlinx.coroutines.withTimeoutOrNull(PROVIDER_RESOLVE_TIMEOUT_MS) {
-                LegacyBilibiliSearch.guestCall(context, route, MusicCapability.Playback, legacyIsGuest = {
-                    BilibiliSessionStore.revision(context) == revision &&
-                        BilibiliSessionStore.read(context).sessData.isBlank() &&
-                        !BilibiliDirectedTrafficPolicy.isActive(context) &&
-                        BilibiliPlaybackAssociationStore.read(context, bvid, cid) == null
-                }) { plugin, stillCurrent ->
-                    val generation = providers.generation
-                    if (providers[plugin.sourceId] !== plugin) return@guestCall null
-                    val result = plugin.resolvePlayback(track, currentQuality(dataSpec.uri, purpose), stillCurrent)
-                        as? PlaybackResolution.Playable ?: return@guestCall null
-                    if (result.credentialReference != null) return@guestCall null
-                    dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(result.requestHeaders)
-                        .setCustomData(PluginMediaRequest(plugin, providers, generation, remainsApproved = stillCurrent))
-                        .setKey("plugin:${plugin.sourceId.value}:$generation:${result.url}").build()
-                }
-            }
+        val requested = currentQuality(dataSpec.uri, purpose)
+        val legacyTrack = MusicTrack(id, dataSpec.uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList(),
+            durationMs = dataSpec.uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull(),
+            providerMetadata = ProviderTrackMetadata.Bilibili(bvid, cid))
+        return resolveReviewedMedia(dataSpec, legacyTrack, requested, purpose) { result ->
+            ProviderPlaybackQualityRuntime.recordActual(id, requested, result.actualQuality, result.bitrate, result.format)
         }
     }
 
@@ -205,6 +218,15 @@ class ProviderPlaybackResolver(
         localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
         val context = ProviderPlaybackRuntime.appContext ?: return null
         val session = QishuiSessionStore.read(context)
+        if (session.ticket.isNotBlank()) {
+            val uri = dataSpec.uri
+            val quality = currentQuality(uri, purpose)
+            val track = MusicTrack(id, uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList(),
+                durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull())
+            return resolveReviewedMedia(dataSpec, track, quality, purpose) { audio ->
+                ProviderPlaybackQualityRuntime.recordActual(id, quality, audio.actualQuality, audio.bitrate, audio.format)
+            }
+        }
         if (session.isLoggedIn) return null
         val binding = LegacyPluginPlayback.forLegacy(MusicSource.Qishui) ?: return null
         val plugin = providers[source] as? PluginMusicProvider ?: return null
@@ -280,17 +302,20 @@ class ProviderPlaybackResolver(
         }
         val (url, headers) = when (resolution) {
             is PlaybackResolution.Playable -> resolution.url to resolution.requestHeaders
-            is PlaybackResolution.Preview -> resolution.url to emptyMap()
+            is PlaybackResolution.Preview -> resolution.url to resolution.requestHeaders
             else -> throw IOException("Plugin audio unavailable: ${resolution.javaClass.simpleName}")
         }
         val playable = resolution as? PlaybackResolution.Playable
+        val nativeCurrent = playable?.nativeMediaCurrent ?: (resolution as? PlaybackResolution.Preview)?.nativeMediaCurrent
+        if (nativeCurrent?.invoke() == false) throw IOException("Plugin media authorization changed")
         if (purpose.publishesQuality) ProviderPlaybackQualityRuntime.recordActual(legacyDownload ?: track.id, requested,
             playable?.actualQuality, playable?.bitrate, playable?.format)
         return dataSpec.buildUpon().setUri(url).setHttpRequestHeaders(headers)
             .setCustomData(PluginMediaRequest(provider, providers, generation, (resolution as? PlaybackResolution.Playable)?.credentialReference == "active",
-                reResolve = { resolveDynamicRequest(dataSpec, source, purpose, provider, legacyDownload) },
+                reResolve = if (nativeCurrent == null) ({ resolveDynamicRequest(dataSpec, source, purpose, provider, legacyDownload) }) else null,
                 localTrackId = value.takeIf { url.startsWith("content://") },
-                remainsApproved = { legacyDownload == null || ProviderPlaybackRuntime.legacyPlugin(legacyDownload.sourceId) == source }))
+                remainsApproved = { nativeCurrent?.invoke() != false &&
+                    (legacyDownload == null || ProviderPlaybackRuntime.legacyPlugin(legacyDownload.sourceId) == source) }))
             .setKey("plugin:${source.value}:$generation:$url").build()
     }
 
@@ -516,6 +541,7 @@ class ProviderPlaybackResolver(
                         actual = fallback.crossProvider?.actualQuality ?: fallback.thirdParty?.actualQuality,
                         headers = fallback.requestHeaders,
                         expiresAtEpochMs = fallback.expiresAtEpochMs,
+                        nativeMediaCurrent = fallback.crossProvider?.nativeMediaCurrent,
                     )
                 }
                 // 官方音源不可用 + 第三方已启用却也没拿到链接 ⇒ 把这一事实带进异常链，
@@ -561,6 +587,7 @@ class ProviderPlaybackResolver(
                     ResolvedRequest(
                         Uri.parse(resolution.url), resolution.requestHeaders, resolution.expiresAtEpochMs,
                         actual = resolution.actualQuality, bitrate = resolution.bitrate, format = resolution.format,
+                        nativeMediaCurrent = resolution.nativeMediaCurrent,
                     )
                 }
                 // 平台只给试听片段（汽水非会员常见 30 秒）：先按设置从其他平台换完整音频，
@@ -583,10 +610,11 @@ class ProviderPlaybackResolver(
                             actual = whole.actualQuality,
                             headers = whole.requestHeaders,
                             expiresAtEpochMs = whole.expiresAtEpochMs,
+                            nativeMediaCurrent = whole.nativeMediaCurrent,
                         )
                     } else {
                         if (purpose.publishesQuality) previewOnlyNotice?.invoke(track)
-                        ResolvedRequest(Uri.parse(resolution.url), resolution.requestHeaders)
+                        ResolvedRequest(Uri.parse(resolution.url), resolution.requestHeaders, nativeMediaCurrent = resolution.nativeMediaCurrent)
                     }
                 }
                 // ⚠ 以下「拿不到链接」的分支必须用 `MeloXPlaybackUnavailableException`
@@ -623,6 +651,7 @@ class ProviderPlaybackResolver(
                 )
             }
         }
+        opened.nativeMediaCurrent?.let { NativeMediaRequest(it).verify() }
         if (purpose.publishesQuality) ProviderPlaybackQualityRuntime.recordActual(id, quality, opened.actual, opened.bitrate, opened.format)
         return opened
     }

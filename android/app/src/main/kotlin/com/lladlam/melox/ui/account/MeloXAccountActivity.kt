@@ -117,8 +117,8 @@ internal fun AccountHomeScreen(userId: Long, onBack: () -> Unit) {
     val app = context.applicationContext
     val cookie = remember(app) { { NeteaseSessionStore.readCookie(app) } }
     val details = remember(app) { NeteaseAccountDetailsClient(cookie) }
-    val social = remember(app) { NeteaseSocialExtrasClient(cookie) }
-    val library = remember(app) { NeteaseLibraryClient(cookie) }
+    val social = remember(app) { NeteaseSocialExtrasClient(cookie, context = app) }
+    val library = remember(app) { NeteaseLibraryClient(cookie, context = app) }
     val scope = rememberCoroutineScope()
     var profile by rememberRetainedPageState(userId) { mutableStateOf<MeloXAccountDetail?>(null) }
     var playlists by rememberRetainedPageState(userId) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }

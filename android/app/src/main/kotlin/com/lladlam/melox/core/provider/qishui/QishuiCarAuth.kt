@@ -1,5 +1,7 @@
 package com.lladlam.melox.core.provider.qishui
 
+import com.lladlam.melox.core.network.singleDispatch
+import com.lladlam.melox.core.network.singleUse
 import android.util.Base64
 import java.io.IOException
 import java.security.KeyFactory
@@ -37,6 +39,7 @@ internal class QishuiCarAuth(
     httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
     private val http = httpClient.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
+    private val writes by lazy { http.singleDispatch() }
 
     /** 出码结果：二维码 PNG 由服务端直接下发（base64），本地无需再生成。 */
     data class CarQr(val token: String, val pngBase64: String, val expireAt: Long)
@@ -96,7 +99,7 @@ internal class QishuiCarAuth(
                 addQueryParameter("auth_code", authCode)
                 platformParams(deviceId).forEach { (k, v) -> addQueryParameter(k, v) }
             }.build()
-        val codeJson = getJson(codeUrl, "换取授权码")
+        val codeJson = getJson(codeUrl, "换取授权码", oneShot = true)
         val access = codeJson.optJSONObject("data")?.optJSONObject("data") ?: codeJson.optJSONObject("data") ?: codeJson
         val accessCode = access.optString("access_code")
         if (accessCode.isBlank()) throw IOException("汽水音乐未返回访问凭据")
@@ -109,13 +112,14 @@ internal class QishuiCarAuth(
                 addQueryParameter("device_platform", "android")
             }.build()
         val body = FormBody.Builder().add("access_code", accessCode).add("open_id", openId).build()
-        val request = Request.Builder().url(ticketUrl).post(body)
+        val request = Request.Builder().url(ticketUrl).post(body.singleUse())
+            .header(com.lladlam.melox.core.network.RetryInterceptor.NO_RETRY_HEADER, "true")
             .header("Accept", "application/json")
             .header("User-Agent", UserAgent)
             .header("bd-ticket-guard-version", "1")
             .header("bd-ticket-guard-client-csr", guard.csrB64)
             .build()
-        http.newCall(request).execute().use { response ->
+        writes.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("汽水音乐换票失败：HTTP ${response.code}")
             val raw = response.header("bd-ticket-guard-server-data")
                 ?: throw IOException("汽水音乐未下发授权证书")
@@ -220,9 +224,16 @@ internal class QishuiCarAuth(
         )
     }
 
-    private fun getJson(url: okhttp3.HttpUrl, action: String): JSONObject {
-        val request = Request.Builder().url(url).header("Accept", "application/json").header("User-Agent", UserAgent).build()
-        http.newCall(request).execute().use { response ->
+    private fun getJson(url: okhttp3.HttpUrl, action: String, oneShot: Boolean = false): JSONObject {
+        val request = Request.Builder().url(url).header("Accept", "application/json").header("User-Agent", UserAgent).apply {
+            if (oneShot) header(com.lladlam.melox.core.network.RetryInterceptor.NO_RETRY_HEADER, "true")
+        }.build()
+        val sent = java.util.concurrent.atomic.AtomicBoolean()
+        val transport = if (!oneShot) http else writes.newBuilder().addNetworkInterceptor { chain ->
+            if (!sent.compareAndSet(false, true)) throw IOException("汽水授权不能重发")
+            chain.proceed(chain.request())
+        }.build()
+        transport.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("$action 失败：HTTP ${response.code}")
             val text = response.body.string()
             return runCatching { JSONObject(text) }.getOrElse { throw IOException("$action 返回了无法解析的数据") }

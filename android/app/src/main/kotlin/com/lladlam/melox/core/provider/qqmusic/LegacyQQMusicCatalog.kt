@@ -1,6 +1,8 @@
 package com.lladlam.melox.core.provider.qqmusic
 
 import android.content.Context
+import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -16,7 +18,7 @@ internal object LegacyQQMusicCatalog {
         setOf(
             "8fb0fce61acfe4b6f92481ad9a83e135636a355d073131751164b5346f34aeb2",
             "4edd7307c58f280d57e304b0a77abd04e2a7a3dba72d67fa6128305b0fac8c4c",
-        ),
+        ) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.QQMusic),
         preferenceSuffix = "legacy_catalog_search",
     )
 
@@ -48,6 +50,14 @@ internal object LegacyQQMusicCatalog {
         } catch (_: Exception) {
             null
         }
+    }
+
+    internal fun legacyTrack(track: MusicTrack): MusicTrack {
+        val id = legacyId(track.id)
+        val media = track.albumTrackId?.also { require(binding.accepts(it)) }
+        return track.copy(id = id, artists = track.artists.map { it.copy(id = it.id?.let(::legacyId)) },
+            album = track.album?.let { it.copy(id = it.id?.let(::legacyId)) }, albumTrackId = null,
+            providerMetadata = ProviderTrackMetadata.QQMusic(id.value, media))
     }
 
     private fun legacyId(id: MusicResourceId): MusicResourceId {

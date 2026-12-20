@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.library
 
+import com.lladlam.melox.core.music.provider.RecommendationMode
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.network.NeteaseRequestException
@@ -91,7 +92,9 @@ private const val LIKED_IDS_MAX_PAGES = 200
 class NeteaseLibraryClient(
     private val cookieProvider: () -> String,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
+    context: android.content.Context? = null,
 ) {
+    private val migration = com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity(context, cookieProvider)
     // 设备身份由进程级单例提供（2026-11-30）：修复前每个实例各自随机、每次启动换新。
     private val deviceId: String get() = com.lladlam.melox.core.network.NeteaseDeviceIdentity.deviceId
     private val authenticatedWeapi = com.lladlam.melox.core.network.NeteaseAuthenticatedWeapi(cookieProvider, httpClient)
@@ -101,13 +104,20 @@ class NeteaseLibraryClient(
         cachedRecentSongs: List<SearchSong> = emptyList(),
     ): NeteaseLibrarySnapshot = withContext(Dispatchers.IO) {
         ensureLoggedIn()
-        val allPlaylists = userPlaylistsBlocking(userId)
+        val snapshotCookie = cookieProvider()
+        val allPlaylists = migration.playlists(userId) ?: userPlaylistsBlocking(userId)
         // 「我喜欢的音乐」是 specialType == 5 的系统歌单。靠列表顺序取 firstOrNull() 是
         // 隐患：顺序一变就取错歌单，reconcileLikedSongs 的 trackCount 判据随之全错。
         val likedPlaylist = allPlaylists.firstOrNull { it.specialType == 5 }
         val likedPlaylistId = likedPlaylist?.id ?: allPlaylists.firstOrNull()?.id
         val playlists = allPlaylists
-        var likedIds = likedSongIdsBlocking(userId)
+        val outbox = com.lladlam.melox.core.network.NeteaseFavoriteOutbox
+        val journal = outbox.journal
+        val owner = outbox.owner(snapshotCookie)
+        val awaiting = if (owner == null || likedPlaylist?.creatorUserId != userId) emptyList() else
+            runCatching { journal?.select(owner, true).orEmpty() }.getOrDefault(emptyList())
+        val serverLikes = migration.favorites(userId) ?: likedSongIdsBlocking(userId)
+        var likedIds = serverLikes
         var likedById = songDetailsPaged(likedIds).associateBy(SearchSong::id)
         // ⚠ 「我喜欢的音乐」的顺序**以歌单自己的 trackIds 为准**（与官方客户端一致）。
         //   `song/like/get` 返回的是点赞时间序，和歌单里的顺序并不是一回事：只读 like/get
@@ -139,11 +149,17 @@ class NeteaseLibraryClient(
         val liked = likedIds.mapNotNull(likedById::get)
         // History is optional. Keep the previous list only on failure, never on a valid empty response.
         val recent = try {
-            recentSongsBlocking(100)
+            migration.recent(100) ?: recentSongsBlocking(100)
         } catch (_: IOException) {
             cachedRecentSongs
         } catch (_: JSONException) {
             cachedRecentSongs
+        }
+        check(cookieProvider() == snapshotCookie) { "账号已更换，请刷新音乐库" }
+        // Never infer a successful unlike from an empty or incomplete collection, or from merged cache IDs.
+        if (awaiting.isNotEmpty() && serverLikes.isNotEmpty()) {
+            val candidates = if (likedPlaylist?.trackCount == serverLikes.size) awaiting else awaiting.filter { it.liked }
+            runCatching { journal?.reconcile(candidates, serverLikes.toHashSet()) }
         }
         NeteaseLibrarySnapshot(playlists = playlists, likedSongs = liked, recentSongs = recent, likedPlaylistId = likedPlaylistId)
     }
@@ -308,6 +324,7 @@ class NeteaseLibraryClient(
     suspend fun explorePlaylists(category: String, limit: Int = 50): List<NeteasePlaylistSummary> =
         withContext(Dispatchers.IO) {
             val authenticated = NeteaseSessionStore.containsMusicU(cookieProvider())
+            if (category == "排行榜") migration.rankings(limit)?.let { return@withContext it }
             val response = when (category) {
                 "推荐歌单" -> eapi(
                     "/api/personalized/playlist",
@@ -337,6 +354,7 @@ class NeteaseLibraryClient(
 
     suspend fun intelligenceModeSongs(seedSongId: Long, playlistId: Long): List<SearchSong> = withContext(Dispatchers.IO) {
         ensureLoggedIn()
+        migration.songs(RecommendationMode.Heart, seed = seedSongId, playlist = playlistId)?.let { return@withContext it }
         val response = eapi(
             uri = "/api/playmode/intelligence/list",
             data = JSONObject().put("songId", seedSongId).put("type", "fromPlayOne")
@@ -371,18 +389,19 @@ class NeteaseLibraryClient(
             .userId
         // 「我喜欢的音乐」是 specialType == 5 的系统歌单。靠列表顺序取 firstOrNull() 不稳：
         // 顺序一旦变化就取错歌单，和 snapshot() 里修复的是同一类问题。
-        val userPlaylists = userPlaylistsBlocking(userId)
+        val userPlaylists = migration.playlists(userId) ?: userPlaylistsBlocking(userId)
         val likedPlaylistId = userPlaylists.firstOrNull { it.specialType == 5 }?.id
             ?: userPlaylists.firstOrNull()?.id
             ?: throw IOException("没有找到「我喜欢的音乐」歌单，无法启动心动模式")
         val seed = seedSongId?.takeIf { it > 0L }
-            ?: likedSongIdsBlocking(userId).randomOrNull()
+            ?: (migration.favorites(userId) ?: likedSongIdsBlocking(userId)).randomOrNull()
             ?: throw IOException("收藏歌曲为空，无法启动心动模式")
         intelligenceModeSongs(seed, likedPlaylistId)
     }
 
     suspend fun dailyRecommendedSongs(): List<SearchSong> = withContext(Dispatchers.IO) {
         ensureLoggedIn()
+        migration.songs(RecommendationMode.Daily)?.let { return@withContext it }
         val response = eapi(
             "/api/v3/discovery/recommend/songs",
             JSONObject().put("offset", 0).put("total", true).put("limit", 100),
@@ -397,6 +416,7 @@ class NeteaseLibraryClient(
 
     suspend fun personalFm(explore: Boolean = true, limit: Int = 30): List<SearchSong> = withContext(Dispatchers.IO) {
         ensureLoggedIn()
+        migration.songs(if (explore) RecommendationMode.Explore else RecommendationMode.Familiar, limit.coerceIn(1, 50))?.let { return@withContext it }
         val response = eapi(
             "/api/v1/radio/get",
             JSONObject().put("mode", if (explore) "EXPLORE" else "FAMILIAR").put("limit", limit.coerceIn(1, 50)),
@@ -485,7 +505,8 @@ class NeteaseLibraryClient(
             // 否则同一个游标会被反复请求（死循环 + 白白吃风控额度）。
             val hasMore = response.optInt("hasMore", -1) == 1 || response.optBoolean("hasMore", false)
             val next = response.optString("checkPoint").takeIf(String::isNotBlank)
-            if (!hasMore || next == null || next == checkPoint || page >= LIKED_IDS_MAX_PAGES) break
+            if (!hasMore) break
+            if (next == null || next == checkPoint || page >= LIKED_IDS_MAX_PAGES) throw IOException("网易云收藏分页不完整")
             checkPoint = next
         }
         return ids.toList()

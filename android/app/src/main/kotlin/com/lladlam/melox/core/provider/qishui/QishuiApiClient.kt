@@ -104,7 +104,7 @@ internal class QishuiApiClient(
         require(playlist.id.source == MusicSource.Qishui)
         val size = pageSize.coerceIn(1, 100)
         val key = "playlist:${playlist.id.value}:$size:"
-        val cursor = if (page <= 1) "" else cursors["$key$page"] ?: return MusicPlaylistDetail(playlist, emptyList())
+        val cursor = if (page <= 1) "" else cursors["$key$page"] ?: throw IOException("请从歌单第一页刷新")
         val body = post("/luna/playlist/detail", JSONObject().put("playlist_id", playlist.id.value).put("count", size)
             .apply { if (cursor.isNotEmpty()) put("cursor", cursor) }, session)
         val tracks = QishuiParsing.objects(body.optJSONArray("media_resources")).mapNotNull(QishuiParsing::track).distinctBy { it.id }
@@ -113,7 +113,7 @@ internal class QishuiApiClient(
         if (more) cursors["$key${page + 1}"] = next
         val summary = body.optJSONObject("playlist")?.let(QishuiParsing::playlist) ?: playlist
         val total = summary.trackCount?.toLong() ?: ((page - 1L) * size + tracks.size + if (more) 1 else 0)
-        return MusicPlaylistDetail(summary, tracks, total, more)
+        return MusicPlaylistDetail(summary, tracks, total, more, preservesRepeatedTracks = true)
     }
 
     suspend fun seo(id: MusicResourceId): JSONObject {
@@ -129,7 +129,7 @@ internal class QishuiApiClient(
                     .put("media_type", "track").put("queue_type", "").put("enable_refresh_api", false).put("enable_dash", false))
                 val infos = QishuiParsing.objects(body.optJSONArray("player_infos"))
                 val info = infos.firstOrNull { QishuiParsing.text(it, "media_id") == track.id.value }
-                    ?: infos.singleOrNull()
+                    ?: infos.singleOrNull()?.takeIf { QishuiParsing.text(it, "media_id").isBlank() }
                 if (info != null) {
                     val normalized = JSONObject().put("track_player", info)
                     if (QishuiParsing.audio(normalized, track.durationMs, quality) != null) return normalized

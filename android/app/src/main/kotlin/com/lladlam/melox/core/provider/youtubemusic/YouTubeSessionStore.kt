@@ -41,6 +41,7 @@ object YouTubeSessionStore {
 
     @Volatile private var appliedFingerprint: String? = null
 
+    @Synchronized
     fun read(context: Context): YouTubeSession = preferences(context).let {
         YouTubeSession(
             cookie = it.getString(Cookie, "").orEmpty(),
@@ -52,6 +53,28 @@ object YouTubeSessionStore {
         )
     }
 
+    private var writing: YouTubeSession? = null
+
+    /** Channel validation and mutations share one lock. Never hold the JVM monitor across suspension. */
+    internal suspend fun <T> mutate(context: Context, expected: YouTubeSession, action: suspend () -> T): T =
+        accountMutex.withLock {
+            val generation = revision.value
+            synchronized(this) {
+                check(expected.isLoggedIn && read(context) == expected && writing == null) { "YouTube Music 账号或频道已切换" }
+                applyToInnerTube(expected)
+                writing = expected
+            }
+            try {
+                action().also { check(read(context) == expected && revision.value == generation) { "账号或频道已切换，请刷新" } }
+            } finally {
+                synchronized(this) {
+                    writing = null
+                    apply(context, force = true)
+                }
+            }
+        }
+
+    @Synchronized
     fun apply(context: Context, force: Boolean = false): YouTubeSession = read(context).also {
         // Language changes do not change the auth fingerprint. Refresh this
         // independently so a regionless app language never sends an empty gl.
@@ -62,6 +85,7 @@ object YouTubeSessionStore {
         applyToInnerTube(it)
     }
 
+    @Synchronized
     fun write(context: Context, session: YouTubeSession) {
         preferences(context).edit()
             .putString(Cookie, session.cookie)
@@ -71,20 +95,23 @@ object YouTubeSessionStore {
             .putString(AccountName, session.accountName)
             .putString(AuthUser, session.authUser)
             .apply()
-        applyToInnerTube(session)
+        if (writing == null) applyToInnerTube(session)
         expiredState.value = false
         revisionState.value += 1
     }
 
+    @Synchronized
     fun clear(context: Context) {
         val savedCookie = read(context).cookie
         preferences(context).edit().clear().apply()
-        YouTube.cookie = null
-        YouTube.visitorData = null
-        YouTube.dataSyncId = null
-        YouTube.pageId = null
-        YouTube.authUser = "0"
-        appliedFingerprint = null
+        if (writing == null) {
+            YouTube.cookie = null
+            YouTube.visitorData = null
+            YouTube.dataSyncId = null
+            YouTube.pageId = null
+            YouTube.authUser = "0"
+            appliedFingerprint = null
+        }
         expiredState.value = false
         revisionState.value += 1
         runCatching {
@@ -106,6 +133,20 @@ object YouTubeSessionStore {
         val raw = listOf(session.cookie, session.visitorData, session.dataSyncId, session.pageId, session.authUser).joinToString("|")
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
             .joinToString("") { "%02x".format(it) }
+    }
+
+    internal suspend fun verifyCandidate(context: Context, candidate: YouTubeSession): YouTubeSession = withContext(Dispatchers.IO) {
+        require(candidate.isLoggedIn)
+        val (info, visitor) = YouTube.probeAccount(candidate.cookie, candidate.visitorData, candidate.dataSyncId,
+            candidate.pageId, candidate.authUser,
+            com.metrolist.innertube.models.YouTubeLocale.fromLocale(context.resources.configuration.locales[0]))
+        candidate.copy(accountName = info.name, visitorData = visitor)
+    }
+
+    @Synchronized
+    internal fun replaceVerified(context: Context, expected: YouTubeSession, revisionAtStart: Long, candidate: YouTubeSession) {
+        check(read(context) == expected && revision.value == revisionAtStart) { "YouTube Music 账号已切换" }
+        write(context, candidate)
     }
 
     /** A failed network request is not a logout. Keep the saved cookie intact. */
@@ -135,28 +176,21 @@ object YouTubeSessionStore {
     }
 
     /** Validate the page/data-sync pair before persisting it, as Square does. */
-    suspend fun useChannel(context: Context, channel: YouTubeChannel) = withContext(Dispatchers.IO) {
+    suspend fun useChannel(context: Context, channel: YouTubeChannel,
+        expectedRevision: Long = revision.value, commit: (() -> Unit) -> Unit = { it() }) = withContext(Dispatchers.IO) {
         accountMutex.withLock {
-            val saved = apply(context)
-            check(saved.isLoggedIn)
-            val candidate = saved.copy(
-                pageId = channel.pageId.orEmpty(),
-                dataSyncId = channel.dataSyncId.orEmpty(),
-                accountName = channel.name,
-            )
-            try {
-                applyToInnerTube(candidate)
-                YouTube.accountInfo().getOrThrow()
-                check(read(context) == saved) { "YouTube Music session changed" }
-                write(context, candidate)
-            } finally {
-                // Includes cancellation, rejection, and logout during validation.
-                apply(context, force = true)
-            }
+            val saved = read(context)
+            val generation = revision.value
+            check(saved.isLoggedIn && generation == expectedRevision) { "YouTube Music 账号已切换" }
+            val candidate = saved.copy(pageId = channel.pageId.orEmpty(), dataSyncId = channel.dataSyncId.orEmpty(), accountName = channel.name)
+            val verified = verifyCandidate(context, candidate)
+            commit { replaceVerified(context, saved, generation, verified) }
         }
     }
 
+    @Synchronized
     private fun applyToInnerTube(session: YouTubeSession) {
+        check(writing == null || writing == session) { "YouTube Music 账号切换中" }
         val fingerprint = listOf(session.cookie, session.visitorData, session.dataSyncId, session.pageId, session.authUser).joinToString("|")
         if (fingerprint == appliedFingerprint) return
         YouTube.cookie = session.cookie.takeIf(String::isNotBlank)

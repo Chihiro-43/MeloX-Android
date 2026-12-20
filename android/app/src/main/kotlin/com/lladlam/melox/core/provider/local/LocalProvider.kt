@@ -1,6 +1,11 @@
 package com.lladlam.melox.core.provider.local
 
 import android.content.Context
+import com.lladlam.melox.core.music.model.MusicAlbumSummary
+import com.lladlam.melox.core.music.model.MusicArtistSummary
+import com.lladlam.melox.core.music.provider.AlbumCapability
+import com.lladlam.melox.core.music.provider.ArtistCapability
+import com.lladlam.melox.core.music.provider.CatalogSearchCapability
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicAlbumRef
 import com.lladlam.melox.core.music.model.MusicArtistRef
@@ -28,7 +33,7 @@ import com.lladlam.melox.core.music.model.MusicPlaylistDetail
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import java.util.UUID
 
-class LocalProvider(context: Context) : MusicProvider, SearchCapability, PlaybackCapability,
+class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, AlbumCapability, ArtistCapability, SearchCapability, PlaybackCapability,
     LocalAggregationCapability, FavoriteStateCapability, PlaylistCapability, PlaylistWriteCapability, PlaylistSyncCapability, LyricsCapability {
     private val repository = LocalMusicRepository(context)
     private val appContext = context.applicationContext
@@ -38,7 +43,8 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
 
     override val source: MusicSource = MusicSource.Local
     override val displayName: String = source.displayName
-    override val capabilities: Set<MusicCapability> = setOf(
+    private val catalog = LegacyLocalCatalog(appContext, { repository.tracks().associateBy(LocalTrackRecord::fileKey) }) { it.toMusicTrack() }
+    private val baseCapabilities = setOf(
         MusicCapability.Search,
         MusicCapability.Playback,
         MusicCapability.Library,
@@ -47,6 +53,33 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
         MusicCapability.Favorites,
         MusicCapability.Lyrics,
     )
+
+    override val capabilities: Set<MusicCapability>
+        get() = baseCapabilities + listOf(MusicCapability.Albums, MusicCapability.Artists).filter(catalog::available)
+
+    override suspend fun searchAlbums(query: String, page: Int, pageSize: Int) = catalog.albums(query, page, pageSize)
+    override suspend fun searchArtists(query: String, page: Int, pageSize: Int) = catalog.artists(query, page, pageSize)
+    override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int) = catalog.album(album, page, pageSize)
+    override suspend fun artistDetail(artist: MusicArtistSummary, page: Int, pageSize: Int) = catalog.artist(artist, page, pageSize)
+    override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
+        val binding = LegacyLocalPlugin.playlists
+        val plugin = LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Playlists)
+        if (plugin != null) {
+            fun current() = LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Playlists) === plugin
+            LegacyLocalPlugin.readOrFallback {
+                val index = repository.playlists().associateBy(LocalPlaylist::id)
+                val result = LegacyLocalPlugin.window(page, pageSize, { p, n -> plugin.searchPlaylists(query, p, n, ::current) }) {
+                    require(it.id.sourceId == binding.source && it.id.value != MeloXUnifiedFavorites.PlaylistId)
+                    requireNotNull(index[it.id.value]).toSummary()
+                }
+                check(current())
+                result
+            }?.let { return it }
+        }
+        val rows = repository.playlists().filter { it.id != MeloXUnifiedFavorites.PlaylistId && it.name.contains(query.trim(), true) }
+        val start = ((page.coerceAtLeast(1) - 1L) * pageSize.coerceAtLeast(1)).coerceAtMost(rows.size.toLong()).toInt()
+        return MusicPage(rows.drop(start).take(pageSize.coerceAtLeast(1)).map { it.toSummary() }, page, pageSize, rows.size.toLong())
+    }
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
         val safePage = page.coerceAtLeast(1)

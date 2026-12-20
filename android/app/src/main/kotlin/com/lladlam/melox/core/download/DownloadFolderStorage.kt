@@ -31,11 +31,13 @@ internal object DownloadFolderStorage {
                     while (true) {
                         active()
                         val count = input.read(buffer)
+                        active()
                         if (count < 0) break
                         out.write(buffer, 0, count)
                     }
                 }
             }
+            active()
             return uri
         } catch (error: Throwable) {
             runCatching { DocumentsContract.deleteDocument(resolver, uri) }

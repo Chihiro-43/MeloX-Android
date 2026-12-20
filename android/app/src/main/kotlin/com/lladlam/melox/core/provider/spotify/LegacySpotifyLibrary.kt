@@ -7,7 +7,7 @@ import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
 
 internal object LegacySpotifyLibrary {
     private fun route(key: String) = Binding(MusicSource.Spotify, "org.melox.spotify",
-        Regex("[A-Za-z0-9]{22}"), setOf(LegacySpotifySearch.RELEASE_020), key)
+        Regex("[A-Za-z0-9]{22}"), setOf(LegacySpotifySearch.RELEASE_020) + LegacySpotifySearch.reviewed, key)
     val library = route("legacy_library")
     val edits = route("legacy_playlist_edits")
 
@@ -37,6 +37,49 @@ internal object LegacySpotifyLibrary {
                 })
             })
         }
+    }
+
+    val members = Binding(MusicSource.Spotify, "org.melox.spotify", Regex("[A-Za-z0-9]{22}"),
+        LegacySpotifySearch.reviewed, "legacy_playlist_members")
+
+    suspend fun writable(context: Context, page: Int, size: Int): MusicPage<MusicPlaylistSummary>? {
+        if (page < 1 || size !in 1..50) return null
+        return LegacySpotifySearch.readScoped(context, edits, MusicCapability.PlaylistWrite) { guard ->
+            require(archiveDigest in LegacySpotifySearch.reviewed)
+            val result = writablePlaylists(page, size, guard)
+            require(result.total != null)
+            result.copy(items = result.items.map { it.copy(id = LegacySpotifySearch.legacyId(it.id)) })
+        }
+    }
+
+    suspend fun artists(context: Context, page: Int, size: Int): MusicPage<MusicArtistSummary>? {
+        if (page < 1 || size !in 1..50) return null
+        return LegacySpotifySearch.readScoped(context, library, MusicCapability.Library) { guard ->
+            require(archiveDigest in LegacySpotifySearch.reviewed)
+            val result = followedArtists(page, size, guard)
+            result.copy(items = result.items.map { it.copy(id = LegacySpotifySearch.legacyId(it.id)) })
+        }
+    }
+
+    suspend fun unfollow(context: Context, row: MusicPlaylistSummary): Boolean {
+        val target = target(row) ?: return false
+        return LegacySpotifySearch.writeScoped(context, members, MusicCapability.PlaylistDelete) { guard ->
+            deletePlaylist(target, guard)
+        }
+    }
+
+    suspend fun remove(context: Context, row: MusicPlaylistSummary, member: String) {
+        val target = requireNotNull(target(row))
+        check(LegacySpotifySearch.writeScoped(context, members, MusicCapability.PlaylistRemoveMember) { guard ->
+            removePlaylistMember(target, member, guard)
+        }) { "Spotify 插件或账号已变更，请刷新歌单" }
+    }
+
+    suspend fun move(context: Context, row: MusicPlaylistSummary, member: String, anchor: String, before: Boolean) {
+        val target = requireNotNull(target(row))
+        check(LegacySpotifySearch.writeScoped(context, members, MusicCapability.PlaylistReorder) { guard ->
+            movePlaylistMember(target, member, anchor, before, guard)
+        }) { "Spotify 插件或账号已变更，请刷新歌单" }
     }
 
     suspend fun create(context: Context, name: String): MusicPlaylistSummary? {

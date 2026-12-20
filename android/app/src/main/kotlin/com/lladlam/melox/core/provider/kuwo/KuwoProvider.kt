@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.kuwo
 
 import android.content.Context
+import com.lladlam.melox.core.music.provider.LinkedPluginLibrary
 import com.lladlam.melox.core.audio.MediaStreamDurationProbe
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.AudioQualityTier
@@ -51,7 +52,7 @@ class KuwoProvider(
     )
 
     private val appContext = context.applicationContext
-    private val api = KuwoApiClient(httpClient, MediaStreamDurationProbe(context, httpClient).let { probe -> { url, headers -> probe.durationMs(url, headers) } })
+    private val api = KuwoApiClient(httpClient, appContext, MediaStreamDurationProbe(context, httpClient).let { probe -> { url, headers -> probe.durationMs(url, headers) } })
     private val playlists = KuwoPlaylistClient(sessionProvider, httpClient)
     private val lyricsClient = KuwoLyricsClient(httpClient)
 
@@ -115,18 +116,22 @@ class KuwoProvider(
     }
 
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        playlists.userPlaylists(page, pageSize)
+        LinkedPluginLibrary.playlists(appContext, source, page, pageSize) {
+            sessionProvider().takeIf { it.isLoggedIn }?.userId
+        } ?: playlists.userPlaylists(page, pageSize)
 
     override suspend fun playlistDetail(
         playlist: MusicPlaylistSummary,
         page: Int,
         pageSize: Int,
-    ): MusicPlaylistDetail = playlists.detail(playlist, page, pageSize)
+    ): MusicPlaylistDetail = LinkedPluginLibrary.kuwoDetail(appContext, playlist, page, pageSize) {
+        sessionProvider().takeIf { it.isLoggedIn }?.userId
+    } ?: playlists.detail(playlist, page, pageSize)
 
     internal companion object {
         val legacySearch = LegacyPluginPlayback.Binding(
             MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,18}"),
-            setOf("b8f7c78b0201e88a9e2b85931286afe789e907bedb504862907d348067e44141"), preferenceSuffix = "legacy_search",
+            setOf("b8f7c78b0201e88a9e2b85931286afe789e907bedb504862907d348067e44141") + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Kuwo), preferenceSuffix = "legacy_search",
         )
     }
 }

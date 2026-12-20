@@ -17,12 +17,13 @@ data class LocalRecognitionOutcome(
 class LocalRecognitionCoordinator(
     context: Context,
     private val repository: LocalMusicRepository = LocalMusicRepository(context),
+    private val allowPluginRanking: Boolean = true,
 ) {
     private val appContext = context.applicationContext
 
     suspend fun recognize(fileKey: String): LocalRecognitionOutcome {
         val local = repository.track(fileKey) ?: error("本地歌曲记录不存在")
-        val recognition = SongRecognitionClient(appContext)
+        val recognition = SongRecognitionClient(appContext, allowPluginRanking = allowPluginRanking)
         val result = try {
             val segmentLengthMs = 9_000L
             val lastStartMs = (local.durationMs - segmentLengthMs).coerceAtLeast(0L)

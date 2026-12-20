@@ -18,6 +18,7 @@ internal class NeteaseAuthenticatedEapi(
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
     // 设备身份由进程级单例提供：修复前每个实例各自随机、每次启动换新。
+    private val writes by lazy { httpClient.singleDispatch() }
     private val deviceId: String get() = NeteaseDeviceIdentity.deviceId
 
     fun post(
@@ -26,7 +27,9 @@ internal class NeteaseAuthenticatedEapi(
         authenticated: Boolean = true,
         domain: String = "https://interface.music.163.com",
         cookieOs: String? = null,
-    ): JSONObject = postWithResponseCookies(uri, data, authenticated, domain, cookieOs).let { response ->
+        expected: String? = null,
+        current: () -> Boolean = { true },
+    ): JSONObject = postWithResponseCookies(uri, data, authenticated, domain, cookieOs, expected, current).let { response ->
         if (response.httpCode !in 200..299) throw IOException("网易云请求失败：HTTP ${response.httpCode}")
         val result = response.body
         val code = result.optInt("code", 200)
@@ -40,6 +43,8 @@ internal class NeteaseAuthenticatedEapi(
         authenticated: Boolean = true,
         domain: String = "https://interface.music.163.com",
         cookieOs: String? = null,
+        expected: String? = null,
+        current: () -> Boolean = { true },
     ): NeteaseEapiResponse {
         val cookie = cookieProvider()
         if (authenticated && !NeteaseSessionStore.containsMusicU(cookie)) throw IOException("请先登录网易云音乐")
@@ -66,8 +71,11 @@ internal class NeteaseAuthenticatedEapi(
         } else if (cookie.isNotBlank()) {
             requestBuilder.header("Cookie", NeteaseSessionStore.normalizeCookie(cookie))
         }
-        val request = requestBuilder.post(FormBody.Builder().add("params", params).build()).build()
-        httpClient.newCall(request).execute().use { response ->
+        val write = isNonIdempotentNeteaseApi(uri)
+        val form = FormBody.Builder().add("params", params).build()
+        val request = requestBuilder.post(if (write) form.singleUse() else form).build()
+        check((expected == null || expected == cookie) && (!write || cookieProvider() == cookie) && current()) { "网易云账号已切换" }
+        (if (write) writes else httpClient).newCall(request).execute().use { response ->
             val body = response.body.string()
             if (body.isBlank()) {
                 if (!response.isSuccessful) throw IOException("网易云请求失败：HTTP ${response.code}")

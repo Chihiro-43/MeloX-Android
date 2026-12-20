@@ -388,6 +388,7 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val client = remember(appContext) {
         NeteaseLibraryClient(
+            context = appContext,
             cookieProvider = { NeteaseSessionStore.readCookie(appContext) },
         )
     }
@@ -399,6 +400,7 @@ fun LibraryScreen(
     // ★ 收藏列表左滑「取消收藏」用（2026-10-06）：真正写入网易云（t=2 取消订阅）。
     val playlistOperations = remember(appContext) {
         NeteaseMusicOperationsClient(
+            context = appContext,
             cookieProvider = { NeteaseSessionStore.readCookie(appContext) },
         )
     }
@@ -2530,7 +2532,7 @@ internal fun MeloXUnifiedSongListDetailScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val client = remember(context) {
-        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val content: @Composable (SharedTransitionScope, AnimatedVisibilityScope) -> Unit = { shared, visibility ->
       MeloXPlaylistDetailScreen(
@@ -2585,7 +2587,7 @@ internal fun MeloXUnifiedPlaylistDetailScreen(
     onExpandFallbackChanged: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
-    val client = remember(context) {    NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+    val client = remember(context) {    NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     if (!LocalMeloXListDetail.current && sharedTransitionScope != null && animatedVisibilityScope != null) {
         MeloXPlaylistDetailScreen(
@@ -2649,7 +2651,7 @@ internal fun MeloXUnifiedAlbumDetailScreen(
     }
     val context = LocalContext.current.applicationContext
     val client = remember(context) {
-        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     SharedTransitionLayout(Modifier.fillMaxSize()) {
         AnimatedVisibility(visible = true) {
@@ -2697,7 +2699,7 @@ internal fun MeloXUnifiedProviderAlbumDetailScreen(
     }
     val context = LocalContext.current.applicationContext
     val client = remember(context) {
-        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     if (!LocalMeloXListDetail.current && sharedTransitionScope != null && animatedVisibilityScope != null) {
         MeloXPlaylistDetailScreen(
@@ -2811,7 +2813,7 @@ private fun MeloXPlaylistDetailScreen(
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) })
     }
     val operationsClient = remember(appContext) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext)
     }
     val albumClient = remember(appContext) {
         NeteaseCollectionDetailsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) })
@@ -3118,7 +3120,7 @@ private fun MeloXPlaylistDetailScreen(
 
     val displayed = detail?.summary ?: initialPlaylist
     suspend fun removeProviderPlaylistSong(sync: PlaylistSyncCapability, playlist: MusicPlaylistSummary, song: SearchSong) {
-        if (sync is PlaylistRemoveMemberCapability) {
+        if (sync is PlaylistRemoveMemberCapability && (song.playlistMemberId != null || !sync.allowsUniqueTrackRemovalWithoutMembers)) {
             sync.removePlaylistMember(playlist, requireNotNull(song.playlistMemberId))
         } else {
             sync.removeTrackFromPlaylist(requireNotNull(song.providerTrack), playlist)
@@ -4019,7 +4021,7 @@ private fun MeloXPlaylistDetailScreen(
                                 val sync = providerSync
                                 val playlist = displayed.providerPlaylist
                                 val canRemove = song.providerTrack != null &&
-                                    (sync !is PlaylistRemoveMemberCapability || song.playlistMemberId != null)
+                                    (sync !is PlaylistRemoveMemberCapability || sync.allowsUniqueTrackRemovalWithoutMembers || song.playlistMemberId != null)
                                 if (sync != null && playlist != null && canRemove) {
                                     MeloXSwipeAction(context.getString(R.string.library_remove_song), MeloXSymbol.Trash, Color(0xFFFF3B30)) {
                                         if (!providerSyncBusy) {
@@ -4201,16 +4203,19 @@ private fun MeloXPlaylistDetailScreen(
         val backingPlaylist = displayed.providerPlaylist
         if (sync != null && backingPlaylist != null && (showProviderRename || providerSyncTrack != null)) {
             val track = providerSyncTrack
+            val memberSync = (sync as? PlaylistReorderCapability)?.takeUnless {
+                it.allowsTrackReorderWithoutMembers && filteredSongs.none { row -> row.playlistMemberId != null }
+            }
             val index = track?.let { selected ->
                 filteredSongs.indexOfFirst { row ->
-                    if (sync is PlaylistReorderCapability) {
+                    if (memberSync != null) {
                         selected.playlistMemberId != null && selected.playlistMemberId == row.playlistMemberId
                     } else row.id == selected.id
                 }
             } ?: -1
             val canReorder = sortMode == MeloXPlaylistSortMode.Original && searchQuery.isBlank()
             fun canMoveTo(destination: Int) = canReorder && index >= 0 && destination in filteredSongs.indices &&
-                (sync !is PlaylistReorderCapability || filteredSongs[destination].playlistMemberId != null)
+                (memberSync == null || filteredSongs[destination].playlistMemberId != null)
             val mutatePlaylist: (suspend () -> Unit) -> Unit = { block ->
                 if (!providerSyncBusy) {
                     providerSyncBusy = true
@@ -4229,10 +4234,10 @@ private fun MeloXPlaylistDetailScreen(
             }
             fun moveTrackTo(destination: Int, before: Boolean) {
                 if (!canMoveTo(destination)) return
-                if (sync is PlaylistReorderCapability) {
+                if (memberSync != null) {
                     val memberId = track?.playlistMemberId ?: return
                     val anchorId = filteredSongs[destination].playlistMemberId ?: return
-                    mutatePlaylist { sync.movePlaylistMember(backingPlaylist, memberId, anchorId, before) }
+                    mutatePlaylist { memberSync.movePlaylistMember(backingPlaylist, memberId, anchorId, before) }
                 } else {
                     val current = track?.providerTrack ?: return
                     mutatePlaylist { sync.reorderPlaylistTrack(backingPlaylist, current, destination) }
@@ -4259,7 +4264,7 @@ private fun MeloXPlaylistDetailScreen(
                     }
                 },
                 canRemove = track?.providerTrack != null &&
-                    (sync !is PlaylistRemoveMemberCapability || track.playlistMemberId != null),
+                    (sync !is PlaylistRemoveMemberCapability || sync.allowsUniqueTrackRemovalWithoutMembers || track.playlistMemberId != null),
                 canMoveUp = canMoveTo(index - 1),
                 canMoveDown = canMoveTo(index + 1),
                 busy = providerSyncBusy,

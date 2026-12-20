@@ -19,12 +19,13 @@ class KuwoPlaylistClient(
     private val sessionProvider: () -> KuwoSession,
     httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) {
-    private val requests = KuwoRequestClient(httpClient)
+    private val requests = KuwoRequestClient(httpClient.newBuilder()
+        .followRedirects(false).followSslRedirects(false).build())
 
     fun userPlaylists(page: Int = 1, pageSize: Int = 30): MusicPage<MusicPlaylistSummary> {
         val session = requireSession()
         val response = requests.get(
-            baseUrl = "http://nplserver.kuwo.cn",
+            baseUrl = "https://nplserver.kuwo.cn",
             path = "/pl.svc",
             params = authParams(session) + mapOf(
                 "op" to "getlistbyuid",
@@ -52,7 +53,7 @@ class KuwoPlaylistClient(
         val safePage = page.coerceAtLeast(1)
         val safeSize = pageSize.coerceIn(1, 200)
         val response = requests.get(
-            baseUrl = "http://mobilist.kuwo.cn",
+            baseUrl = "https://mobilist.kuwo.cn",
             path = "/list.s",
             params = authParams(session) + mapOf(
                 "user" to session.userId,

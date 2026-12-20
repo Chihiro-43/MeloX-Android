@@ -358,9 +358,9 @@ fun SearchScreen(
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val songClient = remember(appContext) { NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
-    val universal = remember(appContext) { NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
-    val library = remember(appContext) { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(appContext) }) }
-    val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
+    val universal = remember(appContext) { NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext) }
+    val library = remember(appContext) { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
+    val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
     val providerRegistry = remember(appContext) { MeloXMusicProviders.create(appContext) }
     val currentProvider = remember(source, providerRegistry) { providerRegistry.require(source) }
     val providerSongSearch = currentProvider as? SearchCapability
@@ -2412,7 +2412,7 @@ private fun SearchCollectionDetail(
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
-    val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
+    val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
     var songs by remember(destination.key) { mutableStateOf<List<SearchSong>>(emptyList()) }
     var providerTracks by remember(destination.key) { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var loading by remember(destination.key) { mutableStateOf(true) }

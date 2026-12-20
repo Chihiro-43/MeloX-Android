@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.plugin
 
+import com.lladlam.melox.core.network.singleUse
 import com.lladlam.melox.core.network.readBoundedBytes
 import java.net.InetAddress
 import java.net.Proxy
@@ -95,9 +96,11 @@ class PluginHttpBroker internal constructor(
             val auth = manifest.authentication ?: error("credential permission denied")
             require(auth.type in setOf("apiToken", "oauth2Pkce", "session") && initialPreviewUrl.host in auth.domains) { "PERMISSION_DENIED" }
         }
+        val jarHosts = manifest.loginJarHost?.let { setOf(it) }
+            ?: manifest.authentication?.let { it.domains + it.loginDomains }.orEmpty()
         if (wantsJar) {
             val auth = manifest.authentication ?: error("login jar permission denied")
-            require(auth.type in setOf("apiToken", "session") && initialPreviewUrl.host in (auth.domains + auth.loginDomains)) {
+            require(auth.type in setOf("apiToken", "session") && initialPreviewUrl.host in jarHosts) {
                 "PERMISSION_DENIED"
             }
         }
@@ -110,9 +113,7 @@ class PluginHttpBroker internal constructor(
             jarCookies = jarSnapshot,
             authAllowed = wantsCredential && lanOrigin == null &&
                 manifest.authentication?.let { initialPreviewUrl.host in it.domains } == true,
-            jarAllowed = wantsJar && manifest.authentication?.let {
-                initialPreviewUrl.host in (it.domains + it.loginDomains)
-            } == true,
+            jarAllowed = wantsJar && initialPreviewUrl.host in jarHosts,
         )
         val vars = PluginBrokerCrypto.evaluateBindings(rawBindings, cryptoContext)
         val (resolvedUrlString, urlUsedSecret) = PluginBrokerCrypto.resolve(rawUrl, cryptoContext, vars)
@@ -156,11 +157,10 @@ class PluginHttpBroker internal constructor(
                 if (cookieString.isNotEmpty()) builder.header("Cookie", cookieString)
             }
             when (method) {
-                "POST" -> builder.post(body.toRequestBody(mediaType))
-                "PUT" -> builder.put(body.toRequestBody(mediaType))
+                "POST" -> builder.post(body.toRequestBody(mediaType).singleUse())
+                "PUT" -> builder.put(body.toRequestBody(mediaType).singleUse())
                 "DELETE" -> {
-                    if (body.isEmpty()) builder.method("DELETE", null)
-                    else builder.method("DELETE", body.toRequestBody(mediaType))
+                    builder.method("DELETE", body.toRequestBody(if (body.isEmpty()) null else mediaType).singleUse())
                 }
             }
             val call = client.newCall(builder.build())
@@ -178,7 +178,7 @@ class PluginHttpBroker internal constructor(
                         if (canFollowJar) {
                             val rawLocation = response.header("Location")
                             val next = rawLocation?.let(url::resolve)
-                            val allowedJarHosts = manifest.authentication?.let { it.domains + it.loginDomains }.orEmpty()
+                            val allowedJarHosts = jarHosts
                             if (next != null && next.scheme == "https" && next.port == 443 &&
                                 next.username.isEmpty() && next.password.isEmpty() && next.host in allowedJarHosts &&
                                 next.toString().length <= 4096) {
@@ -254,7 +254,7 @@ class PluginHttpBroker internal constructor(
         require(lease.policy == auth) { "AUTH_EXPIRED" }
         check(lease.expiresAt == null || lease.expiresAt > System.currentTimeMillis()) { "AUTH_EXPIRED" }
         return when (auth.type) {
-            "session" -> lease.fields
+            "session" -> lease.fields.also { require(LegacyAccountLink.validFields(manifest.sourceId, it)) }
             "apiToken", "oauth2Pkce" -> mapOf("token" to lease.token)
             else -> error("credential permission denied")
         }

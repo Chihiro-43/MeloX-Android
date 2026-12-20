@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.jellyfin
 
 import android.content.Context
+import com.lladlam.melox.core.download.ReviewedDownloadRoute
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.MusicTrack
@@ -20,7 +21,8 @@ internal object LegacyJellyfinSearch {
     private const val JELLYFIN_012_SHA = "f8425a680f1070c7817eb471eb823cfc2b8cd9997c841b73fed02c14ddcf5b96"
     private const val JELLYFIN_013_SHA = "d4ad98bcd0f98bcee9605facf899b2c8b28a9be19838aa8cb2978bb9e59bb71f"
     private const val JELLYFIN_014_SHA = "8db3db14eab3fe17e108b978a0c55990141a6793d06ea643cfa43b071e344b4f"
-    private val trustedDigests = setOf(JELLYFIN_012_SHA, JELLYFIN_013_SHA, JELLYFIN_014_SHA)
+    private val reviewed = com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Jellyfin)
+    private val trustedDigests = setOf(JELLYFIN_012_SHA, JELLYFIN_013_SHA, JELLYFIN_014_SHA) + reviewed
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Jellyfin, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
         trustedDigests,
@@ -44,16 +46,10 @@ internal object LegacyJellyfinSearch {
 
     val downloads = LegacyPluginPlayback.Binding(
         binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        setOf(JELLYFIN_014_SHA), preferenceSuffix = "legacy_downloads",
+        setOf(JELLYFIN_014_SHA) + reviewed, preferenceSuffix = "legacy_downloads",
     )
 
-    internal data class Download(
-        val provider: PluginMusicProvider,
-        val resolution: PlaybackResolution.Playable,
-        val current: () -> Boolean,
-    )
-
-    suspend fun resolveDownload(context: Context, track: MusicTrack, quality: AudioQualityTier): Download? {
+    suspend fun resolveDownload(context: Context, track: MusicTrack, quality: AudioQualityTier): ReviewedDownloadRoute? {
         if (track.id.sourceId.builtIn != downloads.legacy || !downloads.accepts(track.id.value)) return null
         downloads.initialize(context)
         if (!downloads.enabled.value) return null
@@ -64,16 +60,16 @@ internal object LegacyJellyfinSearch {
             val result = plugin.resolveDownload(track.copy(id = pluginId(track.id)), quality, current)
                 as? PlaybackResolution.Playable ?: return@readScoped null
             if (result.credentialReference != "active") return@readScoped null
-            Download(plugin, result, current)
+            ReviewedDownloadRoute(plugin, result, current)
         }
     }
 
     val lyrics = LegacyPluginPlayback.Binding(
         binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        setOf(JELLYFIN_014_SHA), preferenceSuffix = "legacy_lyrics",
+        setOf(JELLYFIN_014_SHA) + reviewed, preferenceSuffix = "legacy_lyrics",
     )
 
-    internal fun hasExplicitFavoriteState(digest: String) = digest == JELLYFIN_013_SHA || digest == JELLYFIN_014_SHA
+    internal fun hasExplicitFavoriteState(digest: String) = digest == JELLYFIN_013_SHA || digest == JELLYFIN_014_SHA || digest in reviewed
 
     fun isJellyfin(source: SourceId?) =
         source?.builtIn == binding.legacy || source == binding.source
@@ -153,10 +149,14 @@ internal object LegacyJellyfinSearch {
             lan.stamp() == stamp && session() == legacy
         return dispatchWrite(
             prepare = {
-                val account = plugin.accountSummary()
+                val account = plugin.accountSummary(::isCurrent)
                 account != null && sameLibrary(legacy, account.id, account.subtitle) && isCurrent()
             },
-            send = { send(plugin, ::isCurrent) },
+            send = {
+                check(isCurrent()) { "Jellyfin 会话已切换" }
+                send(plugin, ::isCurrent)
+                check(isCurrent()) { "Jellyfin 会话已切换，请刷新确认写入结果" }
+            },
         )
     }
 
@@ -201,9 +201,9 @@ internal object LegacyJellyfinSearch {
         return try {
             val stamp = lan.stamp()
             if (stamp.first == null || stamp.second == null) return null
-            val account = plugin.accountSummary() ?: return null
             fun isCurrent() = registry[route.source] === plugin && route.approved(plugin.archiveDigest) &&
                 lan.stamp() == stamp && (sessionCurrent?.invoke(legacy) ?: (session() == legacy))
+            val account = plugin.accountSummary(::isCurrent) ?: return null
             if (!sameLibrary(legacy, account.id, account.subtitle) || !isCurrent()) return null
             fetch(plugin, ::isCurrent).takeIf { isCurrent() }
         } catch (cancelled: CancellationException) {

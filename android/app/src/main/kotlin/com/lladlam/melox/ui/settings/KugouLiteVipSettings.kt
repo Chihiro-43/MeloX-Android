@@ -59,6 +59,7 @@ internal fun KugouLiteVipSettings() {
     var message by rememberSaveable(session.userId) { mutableStateOf<String?>(null) }
     val provider = remember(app) {
         KugouLiteProvider(
+            context = app,
             sessionProvider = { KugouSessionStore.readLite(app) },
             persistAuth = { KugouSessionStore.updateLiteEntitlements(app, auth = it) },
             persistDfid = { KugouSessionStore.updateLiteDfid(app, it) },

@@ -2427,7 +2427,7 @@ private fun rememberTrackFavorite(state: MeloXPlaybackUiState): MeloXTrackFavori
         }
     }
     val cookieProvider = remember(app) { { NeteaseSessionStore.readCookie(app) } }
-    val library = remember(app) { NeteaseLibraryClient(cookieProvider = cookieProvider) }
+    val library = remember(app) { NeteaseLibraryClient(cookieProvider = cookieProvider, context = app) }
     // ⚠ ops（NeteaseMusicOperationsClient）已移除：收藏写入统一走 NeteaseFavoriteSync。
     val account = remember(app) { NeteaseSearchClient(cookieProvider = cookieProvider) }
     val scope = rememberCoroutineScope()

@@ -216,6 +216,15 @@ class PluginManager(
         replaceAccountContext(source, action)
     }
 
+    internal fun commitReviewedAccount(expected: State, action: () -> Unit) = synchronized(lock) {
+        val source = expected.manifest.sourceId
+        checkOpen()
+        check(expected.integrityChecked && expected.status == Status.Enabled && state.value[source] === expected && source in loaded) {
+            "plugin changed during login"
+        }
+        replaceAccountContext(source, action)
+    }
+
     /** Withdraw and close the old context BEFORE changing credentials/selection. No request may
      * acquire the next account's credentials through a still-registered previous Provider.
      */

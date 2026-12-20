@@ -114,10 +114,10 @@ internal fun SonifyLibraryHost(
         NeteaseCollectionDetailsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) })
     }
     val libraryClient = remember(appContext) {
-        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) })
+        NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext)
     }
     val operationsClient = remember(appContext) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext)
     }
     val provider = remember(source, appContext) {
         if (source == MusicSource.Netease) null else runCatching {

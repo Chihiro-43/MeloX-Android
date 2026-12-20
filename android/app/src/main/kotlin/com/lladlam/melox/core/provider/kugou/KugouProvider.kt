@@ -1,6 +1,9 @@
 package com.lladlam.melox.core.provider.kugou
 
+import com.lladlam.melox.core.music.provider.ReviewedGuestCatalog
+import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
 import android.content.Context
+import com.lladlam.melox.core.music.provider.LinkedPluginLibrary
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicAccountSummary
@@ -68,6 +71,7 @@ class KugouProvider(
     )
 
     private val api = KugouApiClient(
+        context = context,
         sessionProvider = sessionProvider,
         httpClient = httpClient,
     )
@@ -84,6 +88,7 @@ class KugouProvider(
         httpClient = httpClient,
     )
     private val playlistWrites = KugouPlaylistWriteClient(
+        context = context,
         sessionProvider = sessionProvider,
         httpClient = httpClient,
     )
@@ -96,6 +101,10 @@ class KugouProvider(
         httpClient = httpClient,
     )
 
+    private val guestCatalog = ReviewedGuestCatalog(context, ReviewedMigrationPackages.standard, {
+        sessionProvider().takeIf { !it.isLoggedIn && it.token.isBlank() && it.userId == 0L }
+    }) { LegacyKugouSearch.legacyTrack(LegacyKugouSearch.standard, it) }
+
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
         LegacyKugouSearch.search(context, LegacyKugouSearch.standard, sessionProvider, query, page, pageSize)
             ?: api.searchSongs(query, page, pageSize)
@@ -104,19 +113,22 @@ class KugouProvider(
         query: String,
         page: Int,
         pageSize: Int,
-    ): MusicPage<MusicPlaylistSummary> = catalog.searchPlaylists(query, page, pageSize)
+    ): MusicPage<MusicPlaylistSummary> =
+        guestCatalog.playlists(query, page, pageSize) ?: catalog.searchPlaylists(query, page, pageSize)
 
     override suspend fun searchAlbums(
         query: String,
         page: Int,
         pageSize: Int,
-    ): MusicPage<MusicAlbumSummary> = catalog.searchAlbums(query, page, pageSize)
+    ): MusicPage<MusicAlbumSummary> =
+        guestCatalog.albums(query, page, pageSize) ?: catalog.searchAlbums(query, page, pageSize)
 
     override suspend fun searchArtists(
         query: String,
         page: Int,
         pageSize: Int,
-    ): MusicPage<MusicArtistSummary> = catalog.searchArtists(query, page, pageSize)
+    ): MusicPage<MusicArtistSummary> =
+        guestCatalog.artists(query, page, pageSize) ?: catalog.searchArtists(query, page, pageSize)
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument = lyrics.lyrics(track)
 
@@ -129,7 +141,8 @@ class KugouProvider(
         playlistLimit: Int,
         newSongLimit: Int,
         rankingLimit: Int,
-    ): MusicHomeFeed = discovery.homeFeed(playlistLimit, newSongLimit, rankingLimit)
+    ): MusicHomeFeed = guestCatalog.home(playlistLimit, newSongLimit, rankingLimit)
+        ?: discovery.homeFeed(playlistLimit, newSongLimit, rankingLimit)
 
     override suspend fun accountSummary(): MusicAccountSummary? = discovery.accountSummary()
 
@@ -141,7 +154,9 @@ class KugouProvider(
         accountSummary()?.let { ProviderAccountProfile(it.id, it.displayName, it.avatarUrl) }
 
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        discovery.userPlaylists(page, pageSize)
+        LinkedPluginLibrary.playlists(context, source, page, pageSize) {
+            sessionProvider().takeIf { it.isLoggedIn }?.userId?.toString()
+        } ?: discovery.userPlaylists(page, pageSize)
 
     override suspend fun aggregationTracks(page: Int, pageSize: Int): MusicPage<MusicTrack> {
         val playlists = discovery.userPlaylists(page = 1, pageSize = 20).items
@@ -156,7 +171,8 @@ class KugouProvider(
         playlist: MusicPlaylistSummary,
         page: Int,
         pageSize: Int,
-    ): MusicPlaylistDetail = playlists.detail(playlist, page, pageSize)
+    ): MusicPlaylistDetail =
+        guestCatalog.playlistDetail(playlist, page, pageSize) ?: playlists.detail(playlist, page, pageSize)
 
     override suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
         playlistWrites.writablePlaylists(page, pageSize)
@@ -172,17 +188,20 @@ class KugouProvider(
         ranking: MusicRankingSummary,
         page: Int,
         pageSize: Int,
-    ): MusicPage<MusicTrack> = rankings.tracks(ranking, page, pageSize)
+    ): MusicPage<MusicTrack> =
+        guestCatalog.rankingTracks(ranking, page, pageSize) ?: rankings.tracks(ranking, page, pageSize)
 
     override suspend fun albumDetail(
         album: MusicAlbumSummary,
         page: Int,
         pageSize: Int,
-    ): MusicAlbumDetail = catalog.albumDetail(album, page, pageSize)
+    ): MusicAlbumDetail =
+        guestCatalog.albumDetail(album, page, pageSize) ?: catalog.albumDetail(album, page, pageSize)
 
     override suspend fun artistDetail(
         artist: MusicArtistSummary,
         page: Int,
         pageSize: Int,
-    ): MusicArtistDetail = catalog.artistDetail(artist, page, pageSize)
+    ): MusicArtistDetail =
+        guestCatalog.artistDetail(artist, page, pageSize) ?: catalog.artistDetail(artist, page, pageSize)
 }

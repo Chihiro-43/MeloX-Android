@@ -54,12 +54,16 @@ internal object LegacyProviderFactories {
                 listOf(session.accountId, session.expiresAtEpochMs).joinToString("|")
             } },
             SourceId.fromBuiltIn(MusicSource.YouTubeMusic) to { YouTubeSessionStore.authFingerprint(context) },
-            SourceId.fromBuiltIn(MusicSource.Kuwo) to { "" },
+            SourceId.fromBuiltIn(MusicSource.Kuwo) to { KuwoProviderRegistration.playbackSession(context).let {
+                listOf(it.userId, it.token).joinToString("|")
+            } },
             SourceId.fromBuiltIn(MusicSource.Jellyfin) to { JellyfinSessionStore.read(context).let { session ->
                 listOf(session.serverUrl, session.accessToken, session.userId).joinToString("|")
             } },
             SourceId.fromBuiltIn(MusicSource.Local) to { "local" },
-            SourceId.fromBuiltIn(MusicSource.Qishui) to { QishuiSessionStore.read(context).sessionId },
+            SourceId.fromBuiltIn(MusicSource.Qishui) to { QishuiSessionStore.read(context).let {
+                listOf(it.userId, it.sessionId, it.ticket, it.cookie, it.carDeviceId).joinToString("|")
+            } },
         )
     }
 
@@ -107,7 +111,10 @@ internal object LegacyProviderFactories {
                 context = context,
             )
         }
-        if (forPlayback) factories[MusicSource.Kugou] = { KugouProvider({ PlaybackAccountStore.kugouSession(context) }, httpClient, context) }
+        factories[MusicSource.Kugou] = {
+            KugouProvider({ if (forPlayback) PlaybackAccountStore.kugouSession(context) else KugouSessionStore.read(context) },
+                httpClient, context)
+        }
         factories[MusicSource.KugouLite] = { liteProvider(context, httpClient) }
         factories[MusicSource.Qishui] = { QishuiProvider({ QishuiSessionStore.read(context) }, httpClient, context) }
         factories[MusicSource.Kuwo] = { KuwoProviderRegistration.create(context, httpClient, forPlayback) }
