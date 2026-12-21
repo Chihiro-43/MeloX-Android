@@ -60,6 +60,7 @@ jobs:
             --tests '*JellyfinHttpTest' \
             --tests '*LegacyJellyfinSearchTest' \
             --tests '*ProviderCollectionPagingTest' \
+            --tests '*LibrarySessionReadScopeTest' \
             --tests '*QishuiReadOnlyHttpTest' \
             --tests '*QishuiPcPlaylistWindowTest' \
             --tests '*QishuiReadRoutePinTest' \

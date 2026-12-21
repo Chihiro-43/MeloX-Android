@@ -223,6 +223,8 @@ import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
 import com.lladlam.melox.core.music.provider.PlaylistReorderCapability
 import com.lladlam.melox.playback.MeloXPlaybackService
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
+import com.lladlam.melox.core.music.provider.LibrarySessionCapability
+import com.lladlam.melox.core.music.provider.LibrarySessionReadScope
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
 import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
@@ -238,7 +240,6 @@ import com.lladlam.melox.ui.layout.rememberMeloXDetailSelection
 import com.lladlam.melox.core.music.provider.loadAllMusicPages
 import com.lladlam.melox.core.music.provider.loadAllAlbumTracks
 import com.lladlam.melox.core.music.provider.loadAllArtistTracks
-import com.lladlam.melox.core.provider.youtubemusic.YouTubeSessionStore
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import com.lladlam.melox.ui.glass.meloXLiquidBottomBar
@@ -370,7 +371,6 @@ private fun MeloXLibraryPage.isEnabled(source: MusicSource, provider: MusicProvi
     else -> true
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun LibraryScreen(
     session: NeteaseSessionStore,
@@ -386,6 +386,41 @@ fun LibraryScreen(
         MeloXOfflineDownloadsScreen()
         return
     }
+    val appContext = LocalContext.current.applicationContext
+    val provider = remember(source, appContext) {
+        if (source == MusicSource.Netease) null else MeloXMusicProviders.create(appContext).require(source)
+    }
+    val revisions = (provider as? LibrarySessionCapability)?.librarySessionRevision
+    val revision = revisions?.collectAsState()?.value
+    // Reset retained rows, open details and in-flight UI work together on a channel change.
+    key(revision?.let { source to it }) {
+        LibraryScreenContent(
+            session = session,
+            onLogin = onLogin,
+            source = source,
+            forcedPageName = forcedPageName,
+            playlistBackEnabled = playlistBackEnabled,
+            onModalVisibilityChanged = onModalVisibilityChanged,
+            onOpenSettings = onOpenSettings,
+            provider = provider,
+            libraryRead = LibrarySessionReadScope(revisions, revision),
+        )
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun LibraryScreenContent(
+    session: NeteaseSessionStore,
+    onLogin: (() -> Unit)?,
+    source: MusicSource,
+    forcedPageName: String?,
+    playlistBackEnabled: Boolean,
+    onModalVisibilityChanged: (Boolean) -> Unit,
+    onOpenSettings: (() -> Unit)?,
+    provider: MusicProvider?,
+    libraryRead: LibrarySessionReadScope,
+) {
     val context = LocalContext.current
     val sonifyAppearance = MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify
     val window = rememberMeloXWindowInfo()
@@ -408,9 +443,6 @@ fun LibraryScreen(
             context = appContext,
             cookieProvider = { NeteaseSessionStore.readCookie(appContext) },
         )
-    }
-    val provider = remember(source, appContext) {
-        if (source == MusicSource.Netease) null else MeloXMusicProviders.create(appContext).require(source)
     }
     val providerLibrary = provider as? UserLibraryCapability
     val cache = remember(appContext) { NeteaseLibraryCache(appContext) }
@@ -552,14 +584,18 @@ fun LibraryScreen(
                 return
             }
             runCatching {
-                withContext(Dispatchers.IO) {
-                    val account = capability.accountSummary()
-                    val playlists = if (account != null && provider is PlaylistCapability) {
-                        loadAllMusicPages(key = { it.id }) { page -> capability.userPlaylists(page = page, pageSize = 100) }
-                    } else {
-                        emptyList()
+                libraryRead.read {
+                    withContext(Dispatchers.IO) {
+                        val account = libraryRead.read { capability.accountSummary() }
+                        val playlists = if (account != null && provider is PlaylistCapability) {
+                            loadAllMusicPages(key = { it.id }) { page ->
+                                libraryRead.read { capability.userPlaylists(page = page, pageSize = 100) }
+                            }
+                        } else {
+                            emptyList()
+                        }
+                        account to playlists
                     }
-                    account to playlists
                 }
             }.onSuccess { (account, playlists) ->
                 providerAccount = account
@@ -569,19 +605,35 @@ fun LibraryScreen(
                 val collections = provider as? LibraryCollectionCapability
                 if (account != null && collections != null) {
                     runCatching {
-                        withContext(Dispatchers.IO) {
-                            loadAllMusicPages(key = { it.id }) { page -> collections.savedAlbums(page = page, pageSize = 100) } to
-                                loadAllMusicPages(key = { it.id }) { page -> collections.followedArtists(page = page, pageSize = 100) }
+                        libraryRead.read {
+                            withContext(Dispatchers.IO) {
+                                val albums = loadAllMusicPages(key = { it.id }) { page ->
+                                    libraryRead.read { collections.savedAlbums(page = page, pageSize = 100) }
+                                }
+                                val artists = loadAllMusicPages(key = { it.id }) { page ->
+                                    libraryRead.read { collections.followedArtists(page = page, pageSize = 100) }
+                                }
+                                albums to artists
+                            }
                         }
                     }.onSuccess { (albums, artists) ->
                         savedAlbums = albums
                         followedArtists = artists
+                    }.onFailure { failure ->
+                        if (failure is CancellationException) {
+                            loading = false
+                            throw failure
+                        }
                     }
                 } else {
                     savedAlbums = emptyList()
                     followedArtists = emptyList()
                 }
             }.onFailure { failure ->
+                if (failure is CancellationException) {
+                    loading = false
+                    throw failure
+                }
                 providerAccount = null
                 snapshot = null
                 errorMessage = failure.message ?: "${source.displayName} 音乐库加载失败"
@@ -590,9 +642,7 @@ fun LibraryScreen(
         loading = false
     }
 
-    val youtubeSessionRevision by YouTubeSessionStore.revision.collectAsState()
-    var loadedYoutubeRevision by rememberRetainedPageState(source) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(source, session.cookie, session.profile?.userId, youtubeSessionRevision.takeIf { source == MusicSource.YouTubeMusic }) {
+    LaunchedEffect(source, session.cookie, session.profile?.userId) {
         if (source == MusicSource.Netease) {
             val userId = session.profile?.userId
             if (userId == null) {
@@ -607,9 +657,8 @@ fun LibraryScreen(
             if (snapshot == null || NeteaseLibraryCache.beginLibraryColdStartRefresh(userId, cache.cacheDir)) {
                 refreshLibrary()
             }
-        } else if (snapshot == null || (source == MusicSource.YouTubeMusic && loadedYoutubeRevision != youtubeSessionRevision)) {
+        } else if (snapshot == null) {
             refreshLibrary()
-            if (errorMessage == null) loadedYoutubeRevision = youtubeSessionRevision
         }
     }
 

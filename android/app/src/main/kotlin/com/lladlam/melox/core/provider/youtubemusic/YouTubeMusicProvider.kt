@@ -37,6 +37,7 @@ import com.lladlam.melox.core.music.provider.DownloadCapability
 import com.lladlam.melox.core.music.provider.FavoriteCapability
 import com.lladlam.melox.core.music.provider.HomeFeedCapability
 import com.lladlam.melox.core.music.provider.LibraryCollectionCapability
+import com.lladlam.melox.core.music.provider.LibrarySessionCapability
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
@@ -80,7 +81,7 @@ class YouTubeMusicProvider(
 ) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability,
     DownloadCapability, FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
     AlbumCapability, ArtistCapability, HomeFeedCapability, LyricsCapability, RankingCatalogCapability,
-    LibraryCollectionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability {
+    LibraryCollectionCapability, LibrarySessionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability {
     private val appContext = context.applicationContext
     private val session: YouTubeSession
         get() = YouTubeSessionStore.read(appContext)
@@ -89,6 +90,7 @@ class YouTubeMusicProvider(
         YouTubeSessionStore.apply(appContext)
     }
 
+    override val librarySessionRevision = YouTubeSessionStore.revision
     override val source = MusicSource.YouTubeMusic
     override val displayName = source.displayName
     override val capabilities = setOf(
