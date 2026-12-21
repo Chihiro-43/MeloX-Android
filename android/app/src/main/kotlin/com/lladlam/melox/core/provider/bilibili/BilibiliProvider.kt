@@ -591,11 +591,7 @@ class BilibiliProvider(
             if (parts.size !in 2..3) return null
             return parts.fold(0L) { total, part -> total * 60 + part } * 1000
         }
-        fun parseIdentity(value: String): Pair<String, Long>? {
-            val separator = value.lastIndexOf(':')
-            if (separator <= 0) return null
-            return value.substring(0, separator) to (value.substring(separator + 1).toLongOrNull() ?: return null)
-        }
+        fun parseIdentity(value: String): Pair<String, Long>? = parseBilibiliMediaIdentity(value)
     }
 }
 

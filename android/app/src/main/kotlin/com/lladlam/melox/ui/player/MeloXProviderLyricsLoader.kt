@@ -45,7 +45,7 @@ import com.lladlam.melox.core.provider.bilibili.BilibiliLyricSourceResult
 import com.lladlam.melox.core.provider.bilibili.BilibiliTitleCandidate
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociation
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
-import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
+import com.lladlam.melox.core.provider.bilibili.parseBilibiliMediaIdentity
 import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import com.lladlam.melox.core.provider.local.LegacyLocalPlugin
@@ -1123,7 +1123,7 @@ internal object MeloXProviderLyricsLoader {
             ).saveReplacementAssociation &&
             BilibiliLyricAlignment.audioClearlyMismatches(snapshot.durationMs, consensusDuration)
         ) {
-            val original = BilibiliProvider.parseIdentity(snapshot.resourceId.value)
+            val original = parseBilibiliMediaIdentity(snapshot.resourceId.value)
             val canonical = canonicalCandidate
             val bilibiliProvider = registry[snapshot.resourceId.sourceId]
             if (original != null && bilibiliProvider != null) {
@@ -1133,12 +1133,12 @@ internal object MeloXProviderLyricsLoader {
                 }.getOrDefault(emptyList())
                 BilibiliLyricAlignment.selectReplacement(
                     candidates = candidates,
-                    originalIdentity = snapshot.resourceId.value,
+                    originalIdentity = snapshot.resourceId,
                     title = canonical.title,
                     artist = canonical.artist,
                     consensusDurationMs = consensusDuration,
                 )?.track?.let { replacement ->
-                    BilibiliProvider.parseIdentity(replacement.id.value)?.let { physical ->
+                    parseBilibiliMediaIdentity(replacement.id.value)?.let { physical ->
                         val changed = BilibiliPlaybackAssociationStore.writeIfChanged(
                             appContext,
                             BilibiliPlaybackAssociation(
