@@ -166,8 +166,7 @@ internal object LegacyYouTubeLibrary {
             else require(summary.isEditable == detail.summary.isEditable)
             val at = (index - 1) * width
             val begin = (start - at).coerceAtLeast(0).toInt()
-            val hasFollowing = detail.hasMore == true
-            require(!hasFollowing || detail.tracks.size == width)
+            val hasFollowing = checkedYouTubePlaylistContinuation(at, width, detail.tracks.size, total, detail.hasMore)
             tracks += detail.tracks.drop(begin).take(size - tracks.size).mapIndexed { offset, track ->
                 val id = legacy(track.id)
                 track.copy(id = id, artists = track.artists.map { it.copy(id = it.id?.let(::legacy)) },
