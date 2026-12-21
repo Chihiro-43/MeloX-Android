@@ -29,6 +29,7 @@ import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.PlaybackCapability
+import com.lladlam.melox.core.music.provider.PlaybackTrackMatcher
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.PlaylistSubscribeCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
@@ -275,7 +276,7 @@ class SpotifyProvider(
                 }
             }
         }.awaitAll().flatten()
-        val ranked = SpotifyTrackMatcher.rank(track, candidates)
+        val ranked = PlaybackTrackMatcher.rank(track, candidates, excludedSource = MusicSource.Spotify)
         val ordered = ReviewedMediaSelection.order(appContext, MusicSource.Spotify, quality, ranked, current) {
             ReviewedMediaSelection.Choice(score = it.score,
                 priority = if (it.candidate.availability == com.lladlam.melox.core.music.model.TrackAvailability.PreviewOnly) 1 else 0)

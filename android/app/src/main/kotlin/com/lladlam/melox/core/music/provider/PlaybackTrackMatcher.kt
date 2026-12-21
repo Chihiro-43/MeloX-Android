@@ -1,30 +1,38 @@
-package com.lladlam.melox.core.provider.spotify
+package com.lladlam.melox.core.music.provider
 
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
-import com.lladlam.melox.core.music.provider.TrackAggregation
 import kotlin.math.abs
 
-data class SpotifyMatchScore(
+internal data class PlaybackMatchScore(
     val candidate: MusicTrack,
     val score: Int,
 )
 
-object SpotifyTrackMatcher {
+/** Strict recording match used by host playback before trying another source. */
+internal object PlaybackTrackMatcher {
     private const val DurationToleranceMs = 3_000L
     private const val MinimumScore = 110
 
-    fun rank(source: MusicTrack, candidates: List<MusicTrack>): List<SpotifyMatchScore> = candidates
+    fun rank(
+        source: MusicTrack,
+        candidates: List<MusicTrack>,
+        excludedSource: MusicSource,
+    ): List<PlaybackMatchScore> = candidates
         .asSequence()
-        .filter { it.id.sourceId.builtIn != MusicSource.Spotify }
-        .mapNotNull { candidate -> score(source, candidate) }
+        .mapNotNull { candidate -> score(source, candidate, excludedSource) }
         .filter { it.score >= MinimumScore }
-        .sortedByDescending(SpotifyMatchScore::score)
+        .sortedByDescending(PlaybackMatchScore::score)
         .toList()
 
-    fun score(source: MusicTrack, candidate: MusicTrack): SpotifyMatchScore? {
-        if (candidate.id.sourceId.builtIn == MusicSource.Spotify) return null
+    fun score(
+        source: MusicTrack,
+        candidate: MusicTrack,
+        excludedSource: MusicSource,
+    ): PlaybackMatchScore? {
+        if (candidate.id.sourceId.builtIn == excludedSource) return null
         if (TrackAggregation.normalize(source.title) != TrackAggregation.normalize(candidate.title)) return null
         val sourceArtists = source.artists.map { TrackAggregation.normalizeArtist(it.name) }.filter(String::isNotBlank).toSet()
         val candidateArtists = candidate.artists.map { TrackAggregation.normalizeArtist(it.name) }.filter(String::isNotBlank).toSet()
@@ -32,9 +40,9 @@ object SpotifyTrackMatcher {
         val sourcePrimaryArtist = source.artists.firstOrNull()?.name?.let(TrackAggregation::normalizeArtist)
         val candidatePrimaryArtist = candidate.artists.firstOrNull()?.name?.let(TrackAggregation::normalizeArtist)
         if (sourcePrimaryArtist.isNullOrBlank() || sourcePrimaryArtist != candidatePrimaryArtist) return null
-        val sourceIsrc = (source.providerMetadata as? com.lladlam.melox.core.music.model.ProviderTrackMetadata.Spotify)
+        val sourceIsrc = (source.providerMetadata as? ProviderTrackMetadata.Spotify)
             ?.isrc?.uppercase()
-        val candidateIsrc = (candidate.providerMetadata as? com.lladlam.melox.core.music.model.ProviderTrackMetadata.Spotify)
+        val candidateIsrc = (candidate.providerMetadata as? ProviderTrackMetadata.Spotify)
             ?.isrc?.uppercase()
         if (sourceIsrc != null && candidateIsrc != null && sourceIsrc != candidateIsrc) return null
         val durationDelta = if (source.durationMs != null && candidate.durationMs != null) {
@@ -54,7 +62,7 @@ object SpotifyTrackMatcher {
             source.durationMs == null && sourceArtists == candidateArtists -> 30
             else -> 0
         }
-        return SpotifyMatchScore(candidate, 40 + artistScore + durationScore + availability + sourcePriority(candidate.id.sourceId.builtIn))
+        return PlaybackMatchScore(candidate, 40 + artistScore + durationScore + availability + sourcePriority(candidate.id.sourceId.builtIn))
     }
 
     private fun sourcePriority(source: MusicSource?): Int = when (source) {

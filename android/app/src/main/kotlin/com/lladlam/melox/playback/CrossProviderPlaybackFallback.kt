@@ -12,9 +12,9 @@ import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.MusicProviderRegistry
 import com.lladlam.melox.core.music.provider.PlaybackCapability
+import com.lladlam.melox.core.music.provider.PlaybackTrackMatcher
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.music.provider.TrackAggregation
-import com.lladlam.melox.core.provider.spotify.SpotifyTrackMatcher
 import com.lladlam.melox.core.remoteconfig.MeloXRemoteConfigDefaults
 import com.lladlam.melox.core.remoteconfig.MeloXRemoteFallbackConfig
 import kotlinx.coroutines.CancellationException
@@ -172,7 +172,7 @@ class CrossProviderPlaybackFallbackResolver(
                         // （含 tag 现场版识别 + 时长精度分档），而不是通用严格匹配。
                         rankBilibiliMatches(request, candidates)
                     } else {
-                        SpotifyTrackMatcher.rank(sourceTrack, candidates).let { matches ->
+                        PlaybackTrackMatcher.rank(sourceTrack, candidates, excludedSource = MusicSource.Spotify).let { matches ->
                             if (sourceTrack.durationMs != null) {
                                 matches
                             } else {
