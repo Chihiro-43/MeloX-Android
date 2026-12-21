@@ -74,6 +74,7 @@ jobs:
             --tests '*KuwoLinkedPlaylistPagingTest' \
             --tests '*LocalAlbumIndexTest' \
             --tests '*LocalHomeTracksTest' \
+            --tests '*IndexedLocalTracksTest' \
             --tests '*LocalIndexSearchTest' \
             --tests '*LocalLegacyRemovalTest' \
             --tests '*NeteaseCatalogTrackTest' \
