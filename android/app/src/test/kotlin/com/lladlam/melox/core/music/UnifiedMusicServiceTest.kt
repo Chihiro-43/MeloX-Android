@@ -96,8 +96,19 @@ class UnifiedMusicServiceTest {
     }
 
     @Test fun aggregationUsesExplicitIdentitiesAndRejectsForeignResults() = runBlocking {
-        val id = com.lladlam.melox.core.music.model.SourceId.parse("plugin:org.example.aggregate")!!
-        val registry = MusicProviderRegistry(listOf(FakeSearchProvider(MusicSource.Netease, mutableListOf())))
+        val id = com.lladlam.melox.core.music.model.SourceId.parse("plugin:org.melox.local")!!
+        val local = com.lladlam.melox.core.music.model.SourceId.fromBuiltIn(MusicSource.Local)
+        val legacyTrack = MusicTrack(MusicResourceId(local, "1"), "Local index", emptyList())
+        var legacyCreations = 0
+        val registry = MusicProviderRegistry(emptyList(), factories = mapOf(MusicSource.Local to {
+            legacyCreations++
+            object : MusicProvider, com.lladlam.melox.core.music.provider.LocalAggregationCapability {
+                override val sourceId = local
+                override val displayName = "Local"
+                override val capabilities = emptySet<MusicCapability>()
+                override suspend fun aggregationTracks(page: Int, pageSize: Int) = MusicPage(listOf(legacyTrack), page, pageSize)
+            }
+        }))
         val correct = MusicTrack(MusicResourceId(id, "1"), "Test", emptyList())
         var track = correct
         val plugin = object : MusicProvider, com.lladlam.melox.core.music.provider.LocalAggregationCapability {
@@ -110,10 +121,17 @@ class UnifiedMusicServiceTest {
         val service = UnifiedMusicService(registry)
         assertTrue(service.collectAggregationTracks(emptySet()).tracks.isEmpty())
         assertEquals(listOf(correct), service.collectAggregationTracks(setOf(id)).tracks)
-        track = correct.copy(id = MusicResourceId(MusicSource.Netease, "1"))
+        track = legacyTrack
         val rejected = service.collectAggregationTracks(setOf(id))
         assertTrue(rejected.tracks.isEmpty())
         assertEquals(id, rejected.failures.single().sourceId)
+        registry.setDynamicEnabled(id, false)
+        assertTrue(service.collectAggregationTracks(setOf(id)).tracks.isEmpty())
+        registry.unregisterDynamic(id)
+        assertTrue(service.collectAggregationTracks(setOf(id)).tracks.isEmpty())
+        assertEquals(0, legacyCreations)
+        assertEquals(listOf(legacyTrack), service.collectAggregationTracks(setOf(local)).tracks)
+        assertEquals(1, legacyCreations)
     }
 
     @Test fun playbackCacheKeyTracksCurrentScopeWithoutExposingIt() {

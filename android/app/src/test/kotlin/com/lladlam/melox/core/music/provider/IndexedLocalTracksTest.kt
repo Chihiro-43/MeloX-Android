@@ -22,10 +22,13 @@ class IndexedLocalTracksTest {
     private fun track(id: SourceId) = MusicTrack(MusicResourceId(id, "retained-file-key"), "Indexed track", emptyList())
 
     @Test fun disabledAndUnregisteredPluginRequestsDoNotUseLegacyIndex() = runBlocking {
+        var legacyCreations = 0
         var legacyReads = 0
-        val legacy = provider(local) { legacyReads++; track(local) }
         val plugin = provider(optional) { track(optional) }
-        val registry = MusicProviderRegistry(listOf(legacy))
+        val registry = MusicProviderRegistry(emptyList(), factories = mapOf(MusicSource.Local to {
+            legacyCreations++
+            provider(local) { legacyReads++; track(local) }
+        }))
         registry.registerDynamic(plugin)
         val window = requireNotNull(indexedLocalTracks(registry, optional, 2, 30))
         assertEquals(MusicResourceId(optional, "retained-file-key"), window.items.single().id)
@@ -38,7 +41,10 @@ class IndexedLocalTracksTest {
         assertEquals(0, legacyReads)
         registry.registerDynamic(provider(optional) { track(optional) })
         assertEquals(window.items, indexedLocalTracks(registry, optional, 2, 30)?.items)
+        assertEquals(0, legacyCreations)
+        assertEquals(0, legacyReads)
         assertEquals(listOf(track(local)), indexedLocalTracks(registry, local, 1, 30)?.items)
+        assertEquals(1, legacyCreations)
         assertEquals(1, legacyReads)
     }
 
