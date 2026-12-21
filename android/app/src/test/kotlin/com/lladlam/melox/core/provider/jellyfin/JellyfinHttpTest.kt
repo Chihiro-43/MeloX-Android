@@ -141,4 +141,43 @@ class JellyfinHttpTest {
         assertEquals(listOf("member-0", "member-1", "member-2"), result.memberIds)
     }
 
+    @Test
+    fun lockScreenToggleDoesNotWriteIfServerSwitchesWhileReading() = runBlocking {
+        val calls = mutableListOf<String>()
+        val first = JellyfinSession("https://jellyfin.test/proxy-a", "fixture-a", "user")
+        var current = first
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            calls += "${request.method} ${request.url.encodedPath}"
+            if (request.method == "GET") {
+                current = first.copy(serverUrl = "https://jellyfin.test/proxy-b", accessToken = "fixture-b")
+            }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body("""{"UserData":{"IsFavorite":false}}""".toResponseBody()).build()
+        }.build()
+        val track = MusicTrack(MusicResourceId(MusicSource.Jellyfin, "audio"), "Fixture", emptyList())
+        val failure = runCatching { JellyfinProvider({ current }, client).toggleFavorite(track) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals(listOf("GET /proxy-a/Users/user/Items/audio"), calls)
+    }
+
+    @Test
+    fun explicitFavoriteImportUsesNativeUserButDoesNotStoreAnInlineCredential() = runBlocking {
+        val session = JellyfinSession("https://jellyfin.test/proxy", "fixture-auth", "user")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("/proxy/Users/user/Items", request.url.encodedPath)
+            assertEquals("fixture-auth", request.header("X-Emby-Token"))
+            assertEquals("true", request.url.queryParameter("IsFavorite"))
+            assertEquals("true", request.url.queryParameter("EnableUserData"))
+            val body = """{"TotalRecordCount":1,"Items":[{"Id":"audio","Name":"Favorite","UserData":{"IsFavorite":true}}]}"""
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val imported = JellyfinProvider({ session }, client).favoriteTracksForLocalImport().single()
+        assertEquals(MusicResourceId(MusicSource.Jellyfin, "audio"), imported.id)
+        assertNull(imported.artworkUrl)
+        assertFalse(com.lladlam.melox.core.music.model.MeloXTrackJson.encode(imported).toString().contains("fixture-auth"))
+    }
+
 }
