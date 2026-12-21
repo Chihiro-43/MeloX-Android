@@ -6,6 +6,8 @@ import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.provider.MusicProvider
+import com.lladlam.melox.core.music.provider.favoriteTracksForImport
 import com.lladlam.melox.core.music.provider.loadAllAlbumTracks
 import com.lladlam.melox.core.music.provider.loadAllArtistTracks
 import com.lladlam.melox.core.music.provider.loadAllPlaylistTracks
@@ -176,7 +178,8 @@ class JellyfinHttpTest {
             okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
                 .code(200).message("OK").body(body.toResponseBody()).build()
         }.build()
-        val imported = JellyfinProvider({ session }, client).favoriteTracksForLocalImport().single()
+        val provider: MusicProvider = JellyfinProvider({ session }, client)
+        val imported = provider.favoriteTracksForImport().single()
         assertEquals(MusicResourceId(MusicSource.Jellyfin, "audio"), imported.id)
         assertNull(imported.artworkUrl)
         assertFalse(com.lladlam.melox.core.music.model.MeloXTrackJson.encode(imported).toString().contains("fixture-auth"))

@@ -33,6 +33,7 @@ import com.lladlam.melox.core.music.provider.collectPlaylistPages
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.music.provider.FavoriteStateCapability
+import com.lladlam.melox.core.music.provider.FavoriteTracksCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
@@ -47,7 +48,7 @@ class JellyfinProvider(
     httpClient: OkHttpClient,
     private val context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
-    ScopedCatalogTrackCollectionCapability, ScopedPlaylistCollectionCapability, UserLibraryCapability, FavoriteStateCapability,
+    ScopedCatalogTrackCollectionCapability, ScopedPlaylistCollectionCapability, UserLibraryCapability, FavoriteStateCapability, FavoriteTracksCapability,
     PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     private val api = JellyfinApiClient(httpClient)
 
@@ -340,7 +341,7 @@ class JellyfinProvider(
     }
 
     /** The legacy Jellyfin library stores likes as item user data, not as a named playlist. */
-    internal suspend fun favoriteTracksForLocalImport(): List<MusicTrack> = withContext(Dispatchers.IO) {
+    override suspend fun favoriteTracks(): List<MusicTrack> = withContext(Dispatchers.IO) {
         val app = context
         val snapshot = app?.let(JellyfinSessionStore::snapshot)
         val session = requireSession()

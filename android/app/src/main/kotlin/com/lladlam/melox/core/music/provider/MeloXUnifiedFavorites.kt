@@ -14,7 +14,6 @@ import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.model.rank
-import com.lladlam.melox.core.provider.jellyfin.JellyfinProvider
 import com.lladlam.melox.core.provider.netease.toLegacyNeteaseFavorite
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import kotlin.math.abs
@@ -39,7 +38,6 @@ object MeloXUnifiedFavorites {
     private const val KeyTracks = "tracks"
     private const val KeyTracksCorruptBackup = "tracks_corrupt_backup"
     private const val DurationToleranceMs = 10_000L
-    private const val PageSize = 100
 
     private val revisionState = mutableIntStateOf(0)
     private val writeLock = Any()
@@ -165,36 +163,13 @@ object MeloXUnifiedFavorites {
 
     fun fromNetease(song: SearchSong): MusicTrack = song.toLegacyNeteaseFavorite()
 
-    private suspend fun loadFavorites(context: Context, source: MusicSource): List<MusicTrack> = when (source) {
-        MusicSource.Netease -> loadNeteaseFavorites(context)
-        MusicSource.Jellyfin -> (MeloXMusicProviders.create(context)[source] as? JellyfinProvider)
-            ?.favoriteTracksForLocalImport() ?: error("Jellyfin 当前不可用")
-        MusicSource.Local -> LocalMusicRepository(context).tracks()
-            .filter { it.isFavorite }
-            .map(::fromLocal)
-        else -> loadProviderFavorites(context, source)
-    }
-
-    private suspend fun loadNeteaseFavorites(context: Context): List<MusicTrack> {
-        val provider = MeloXMusicProviders.create(context)[MusicSource.Netease] as? FavoriteTracksCapability
-            ?: error("网易云当前不提供收藏曲目读取")
-        return provider.favoriteTracks()
-    }
-
-    private suspend fun loadProviderFavorites(context: Context, source: MusicSource): List<MusicTrack> {
-        val provider = MeloXMusicProviders.create(context)[source]
-            ?: error("${source.displayName} 当前不可用")
-        val library = provider as? UserLibraryCapability
-            ?: error("${source.displayName} 当前不提供个人音乐库")
-        val playlists = provider as? PlaylistCapability
-            ?: error("${source.displayName} 当前不提供歌单读取")
-        val all = loadAllMusicPages(key = { it.id }) { page ->
-            library.userPlaylists(page = page, pageSize = PageSize)
+    private suspend fun loadFavorites(context: Context, source: MusicSource): List<MusicTrack> =
+        if (source == MusicSource.Local) {
+            LocalMusicRepository(context).tracks().filter { it.isFavorite }.map(::fromLocal)
+        } else {
+            val provider = MeloXMusicProviders.create(context)[source] ?: error("${source.displayName} 当前不可用")
+            provider.favoriteTracksForImport()
         }
-        val liked = all.firstOrNull { isLikedPlaylist(it.title) }
-            ?: error("未找到「我喜欢」或「Liked songs」歌单")
-        return playlists.loadAllPlaylistTracks(liked, pageSize = 200).tracks
-    }
 
     private fun fromLocal(record: com.lladlam.melox.core.provider.local.LocalTrackRecord): MusicTrack =
         MusicTrack(
@@ -216,23 +191,6 @@ object MeloXUnifiedFavorites {
                 fileKey = record.fileKey,
             ),
         )
-
-    private fun isLikedPlaylist(title: String): Boolean {
-        val value = title.trim().lowercase()
-        return value in setOf(
-            "我喜欢",
-            "我喜欢的音乐",
-            "喜欢的音乐",
-            "我的喜欢",
-            "我的收藏",
-            "liked songs",
-            "liked",
-            "favorites",
-            "favourites",
-            "my favorites",
-            "favorite songs",
-        ) || value.contains("liked songs") || value.contains("我喜欢的音乐")
-    }
 
     private fun sameSong(left: MusicTrack, right: MusicTrack): Boolean {
         if (TrackAggregation.keyOf(left) != TrackAggregation.keyOf(right)) return false
