@@ -48,6 +48,7 @@ jobs:
         working-directory: android
         run: |
           bash ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --stacktrace \
+            --tests '*JellyfinFavoriteToggleTest' \
             --tests '*JellyfinFavoritePagesTest' \
             --tests '*JellyfinDownloadFallbackTest' \
             --tests '*JellyfinNativePlaybackTest' \

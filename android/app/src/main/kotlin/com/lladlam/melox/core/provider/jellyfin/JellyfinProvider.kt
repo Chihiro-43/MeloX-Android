@@ -257,22 +257,44 @@ class JellyfinProvider(
             MusicArtistDetail(artist, result.items, result.total)
         }
 
-    override suspend fun isFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun isFavorite(track: MusicTrack): Boolean =
+        withContext(Dispatchers.IO) { readFavorite(track, favoriteSession()) }
+
+    internal suspend fun toggleFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
+        val lease = favoriteSession()
+        toggleJellyfinFavorite(lease.current, read = { readFavorite(track, lease) }) { favorite ->
+            writeFavorite(track, favorite, lease)
+        }
+    }
+
+    private data class FavoriteSession(val session: JellyfinSession, val current: () -> Boolean)
+
+    private fun favoriteSession(): FavoriteSession {
+        val app = context
+        val snapshot = app?.let(JellyfinSessionStore::snapshot)
+        val session = requireSession()
+        return FavoriteSession(session) {
+            if (app == null) sessionProvider() == session else JellyfinSessionStore.snapshot(app) == snapshot
+        }
+    }
+
+    private suspend fun readFavorite(track: MusicTrack, lease: FavoriteSession): Boolean {
         val route = LegacyJellyfinSearch.favorites
         require(track.id.source == source && route.accepts(track.id.value)) { "无效的 Jellyfin 曲目 ID" }
-        val session = requireSession()
+        check(lease.current()) { "Jellyfin 会话已切换" }
+        val session = lease.session
         val pluginTrack = track.copy(id = LegacyJellyfinSearch.pluginId(track.id))
         LegacyJellyfinSearch.readScoped(context, route, { session }, MusicCapability.Favorites,
-            sessionCurrent = { sessionProvider() == it },
+            sessionCurrent = { lease.current() },
         ) { plugin, stillCurrent ->
             if (LegacyJellyfinSearch.hasExplicitFavoriteState(plugin.archiveDigest)) {
                 plugin.isFavorite(pluginTrack, stillCurrent)
             } else null
-        }?.let { return@withContext it }
-        check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+        }?.let { return it }
+        check(lease.current()) { "Jellyfin 会话已切换" }
         val result = api.get(session, "/Users/${session.userId}/Items/${track.id.value}")
-        check(sessionProvider() == session) { "Jellyfin 会话已切换" }
-        result.optJSONObject("UserData")?.opt("IsFavorite") as? Boolean
+        check(lease.current()) { "Jellyfin 会话已切换" }
+        return result.optJSONObject("UserData")?.opt("IsFavorite") as? Boolean
             ?: error("Jellyfin 未返回收藏状态")
     }
 
@@ -289,20 +311,23 @@ class JellyfinProvider(
         )
     }
 
-    override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
-        withContext(Dispatchers.IO) {
-            require(track.id.source == source) { "只能收藏 Jellyfin 曲目" }
-            val session = requireSession()
-            val pluginTrack = track.takeIf { LegacyJellyfinSearch.favorites.accepts(it.id.value) }
-                ?.let { it.copy(id = LegacyJellyfinSearch.pluginId(it.id)) }
-            if (pluginTrack != null && LegacyJellyfinSearch.write(
-                    context, LegacyJellyfinSearch.favorites, session, sessionProvider, MusicCapability.Favorites,
-                ) { plugin, stillCurrent -> plugin.setFavorite(pluginTrack, favorite, stillCurrent) }
-            ) return@withContext
-            check(sessionProvider() == session) { "Jellyfin 会话已切换" }
-            if (favorite) api.post(session, "/Users/${session.userId}/FavoriteItems/${track.id.value}")
-            else api.delete(session, "/Users/${session.userId}/FavoriteItems/${track.id.value}")
-        }
+    override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) =
+        withContext(Dispatchers.IO) { writeFavorite(track, favorite, favoriteSession()) }
+
+    private suspend fun writeFavorite(track: MusicTrack, favorite: Boolean, lease: FavoriteSession) {
+        val route = LegacyJellyfinSearch.favorites
+        require(track.id.source == source && route.accepts(track.id.value)) { "无效的 Jellyfin 曲目 ID" }
+        check(lease.current()) { "Jellyfin 会话已切换" }
+        val session = lease.session
+        val pluginTrack = track.copy(id = LegacyJellyfinSearch.pluginId(track.id))
+        if (LegacyJellyfinSearch.write(
+                context, route, session, sessionProvider, MusicCapability.Favorites, sessionCurrent = { lease.current() },
+            ) { plugin, stillCurrent -> plugin.setFavorite(pluginTrack, favorite, stillCurrent) }
+        ) return
+        check(lease.current()) { "Jellyfin 会话已切换" }
+        if (favorite) api.post(session, "/Users/${session.userId}/FavoriteItems/${track.id.value}")
+        else api.delete(session, "/Users/${session.userId}/FavoriteItems/${track.id.value}")
+        check(lease.current()) { "Jellyfin 会话已切换，请刷新确认收藏结果" }
     }
 
     override suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =

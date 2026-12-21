@@ -3812,6 +3812,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     val track = buildMusicTrackFromMediaItem(item, identity)
                     when (provider) {
                         is com.lladlam.melox.core.provider.qqmusic.QQMusicProvider -> provider.toggleFavorite(track)
+                        is com.lladlam.melox.core.provider.jellyfin.JellyfinProvider -> provider.toggleFavorite(track)
                         is com.lladlam.melox.core.plugin.PluginMusicProvider -> {
                             val guard = provider.bindFavoriteInteraction()
                             val target = !provider.isFavorite(track, guard)

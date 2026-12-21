@@ -137,6 +137,7 @@ internal object LegacyJellyfinSearch {
         legacy: JellyfinSession,
         session: () -> JellyfinSession,
         capability: MusicCapability,
+        sessionCurrent: ((JellyfinSession) -> Boolean)? = null,
         send: suspend (PluginMusicProvider, () -> Boolean) -> Unit,
     ): Boolean {
         if (context == null) return false
@@ -149,7 +150,7 @@ internal object LegacyJellyfinSearch {
         val stamp = preflight { lan.stamp() } ?: return false
         if (stamp.first == null || stamp.second == null) return false
         fun isCurrent() = registry[route.source] === plugin && route.approved(plugin.archiveDigest) &&
-            lan.stamp() == stamp && session() == legacy
+            lan.stamp() == stamp && (sessionCurrent?.invoke(legacy) ?: (session() == legacy))
         return dispatchWrite(
             prepare = {
                 val account = plugin.accountSummary(::isCurrent)
