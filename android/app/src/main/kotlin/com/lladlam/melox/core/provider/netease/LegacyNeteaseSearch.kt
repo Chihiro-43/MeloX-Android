@@ -33,18 +33,24 @@ internal object LegacyNeteaseSearch {
         return Selection(plugin, PluginAccountVault(context, binding.source).sessionStamp())
     }
 
-    internal suspend fun fetchPage(selected: Selection, query: String, page: Int, size: Int,
-        current: () -> Boolean): MusicPage<SearchSong> {
+    private suspend fun <T> mappedPage(selected: Selection, query: String, page: Int, size: Int,
+        current: () -> Boolean, map: (MusicTrack) -> T): MusicPage<T> {
         val result = selected.plugin.searchSongs(normalizeNeteaseSongQuery(query), page, size.coerceIn(1, 20), current)
-        return MusicPage(result.items.map(::legacySong), result.page, result.pageSize, result.total, result.hasMore)
+        return MusicPage(result.items.map(map), result.page, result.pageSize, result.total, result.hasMore)
     }
+
+    internal suspend fun fetchTrackPage(selected: Selection, query: String, page: Int, size: Int,
+        current: () -> Boolean): MusicPage<MusicTrack> =
+        mappedPage(selected, query, page, size, current) {
+            legacyNeteaseCatalogTrack(it, binding.source, binding::accepts)
+        }
 
     suspend fun search(context: Context, query: String, page: Int, pageSize: Int): MusicPage<SearchSong>? =
         withContext(Dispatchers.IO) {
             val selected = selection(context) ?: return@withContext null
             fun current() = selection(context) == selected
             try {
-                fetchPage(selected, query, page, pageSize, ::current).also { check(current()) }
+                mappedPage(selected, query, page, pageSize, ::current, ::legacySong).also { check(current()) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

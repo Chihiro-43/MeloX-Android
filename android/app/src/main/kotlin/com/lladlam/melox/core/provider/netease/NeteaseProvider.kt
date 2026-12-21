@@ -75,7 +75,7 @@ class NeteaseProvider(
     // Each provider instance owns its pagination, independent of the UI's single-page search.
     private val searchPages = NeteaseSearchPages(
         selected = { context?.let(LegacyNeteaseSearch::selection) },
-        pluginSearch = LegacyNeteaseSearch::fetchPage,
+        pluginSearch = LegacyNeteaseSearch::fetchTrackPage,
     )
 
     override suspend fun searchSongs(
@@ -84,39 +84,27 @@ class NeteaseProvider(
         pageSize: Int,
     ): MusicPage<MusicTrack> {
         if (page < 1) return MusicPage(emptyList(), 1, pageSize.coerceAtLeast(1), 0)
-        val result = withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             searchPages.load(normalizeNeteaseSongQuery(query), page, pageSize) {
                 val native = searchClient.searchSongPage(query, page, pageSize)
-                native.copy(items = searchClient.ensureArtwork(native.items, authenticated = false))
+                val songs = searchClient.ensureArtwork(native.items, authenticated = false)
+                MusicPage(songs.map { song ->
+                    MusicTrack(
+                        id = MusicResourceId(MusicSource.Netease, song.id.toString()),
+                        title = song.name,
+                        artists = song.artists.split(" / ").map(String::trim).filter(String::isNotBlank)
+                            .map { MusicArtistRef(name = it) },
+                        album = song.album.takeIf(String::isNotBlank)?.let { MusicAlbumRef(name = it, artworkUrl = song.artworkUrl) },
+                        artworkUrl = song.artworkUrl,
+                        durationMs = song.durationMs.takeIf { it > 0L },
+                        availability = TrackAvailability.Playable,
+                        providerMetadata = ProviderTrackMetadata.Netease(song.id),
+                        bestQuality = song.bestQuality,
+                        bestBitrate = song.bestBitrate,
+                    )
+                }, native.page, native.pageSize, native.total, native.hasMore)
             }
         }
-        val songs = result.items.map { song ->
-            MusicTrack(
-                id = MusicResourceId(MusicSource.Netease, song.id.toString()),
-                title = song.name,
-                artists = song.artists
-                    .split(" / ")
-                    .map(String::trim)
-                    .filter(String::isNotBlank)
-                    .map { MusicArtistRef(name = it) },
-                album = song.album.takeIf(String::isNotBlank)?.let {
-                    MusicAlbumRef(name = it, artworkUrl = song.artworkUrl)
-                },
-                artworkUrl = song.artworkUrl,
-                durationMs = song.durationMs.takeIf { it > 0L },
-                availability = TrackAvailability.Playable,
-                providerMetadata = ProviderTrackMetadata.Netease(song.id),
-                bestQuality = song.bestQuality,
-                bestBitrate = song.bestBitrate,
-            )
-        }
-        return MusicPage(
-            items = songs,
-            page = result.page,
-            pageSize = result.pageSize,
-            total = result.total,
-            hasMore = result.hasMore,
-        )
     }
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument =
