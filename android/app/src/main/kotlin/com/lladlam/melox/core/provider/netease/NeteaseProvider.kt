@@ -115,12 +115,19 @@ class NeteaseProvider(
     override suspend fun aggregationTracks(page: Int, pageSize: Int): MusicPage<MusicTrack> =
         withContext(Dispatchers.IO) {
             if (page > 1) return@withContext MusicPage(emptyList(), page, pageSize, 0L, false)
-            val cookie = cookieProvider()
-            val userId = cookie
-                .takeIf { NeteaseSessionStore.containsMusicU(it) }
-                ?.let { runCatching { searchClient.accountProfile(it).userId }.getOrNull() }
-                ?: return@withContext MusicPage(emptyList(), page, pageSize, 0L, false)
-            val snapshot = NeteaseLibraryClient(cookieProvider, httpClient).snapshot(userId)
+            val snapshot = withNeteaseLibrarySession(cookieProvider) { currentCookie ->
+                val cookie = currentCookie()
+                if (!NeteaseSessionStore.containsMusicU(cookie)) return@withNeteaseLibrarySession null
+                val userId = try {
+                    searchClient.accountProfile(cookie).userId
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return@withNeteaseLibrarySession null
+                }
+                currentCookie()
+                NeteaseLibraryClient(currentCookie, httpClient, context).snapshot(userId)
+            } ?: return@withContext MusicPage(emptyList(), page, pageSize, 0L, false)
             val songs = (snapshot.likedSongs + snapshot.recentSongs).distinctBy { it.id }
             MusicPage(
                 items = songs.map { song ->
