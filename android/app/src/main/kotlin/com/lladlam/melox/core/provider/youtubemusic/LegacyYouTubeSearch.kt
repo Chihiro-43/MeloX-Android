@@ -80,23 +80,7 @@ internal class LegacyYouTubeSearch(private val context: Context) {
         const val DIGEST = "f87e2b904c08389f3ff0f8fa9b8ad4e0493de088c82e903979eaa418c7403b92"
         val binding = Binding(MusicSource.YouTubeMusic, "org.melox.youtube-music", Regex("[A-Za-z0-9_-]{11}"),
             setOf(DIGEST) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.YouTubeMusic), "legacy_guest_search")
-        private val browseId = Regex("[A-Za-z0-9_-]{1,160}")
-
-        internal fun legacyTrack(track: MusicTrack): MusicTrack {
-            require(track.id.sourceId == binding.source && binding.accepts(track.id.value))
-            fun map(id: MusicResourceId): MusicResourceId {
-                require(id.sourceId == binding.source && browseId.matches(id.value))
-                return MusicResourceId(binding.legacy, id.value)
-            }
-            return track.copy(
-                id = map(track.id),
-                artists = track.artists.map { it.copy(id = it.id?.let(::map)) },
-                album = track.album?.let { it.copy(id = it.id?.let(::map)) },
-                availability = TrackAvailability.Playable,
-                providerMetadata = ProviderTrackMetadata.YouTube(videoId = track.id.value),
-                bestQuality = AudioQualityTier.High,
-                bestBitrate = 256_000,
-            )
-        }
+        internal fun legacyTrack(track: MusicTrack): MusicTrack =
+            legacyYouTubeCatalogTrack(track, binding.source, binding::accepts)
     }
 }
