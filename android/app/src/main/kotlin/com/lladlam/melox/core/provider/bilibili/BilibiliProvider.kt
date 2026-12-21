@@ -282,9 +282,6 @@ class BilibiliProvider(
         return MusicPage(tracks, page, pageSize, data.optLong("numResults").takeIf { it > 0 })
     }
 
-    suspend fun searchReplacementCandidates(query: String, pageSize: Int = 20): List<MusicTrack> =
-        searchSongs(query, page = 1, pageSize = pageSize.coerceIn(1, 50)).items
-
     // A cover lookup is speculative: never resolve every search result's part list.
     internal fun coverChoices(title: String, artist: String, durationMs: Long, broad: Boolean): List<MvChoice> {
         if (title.isBlank() || artist.isBlank() || durationMs <= 0) return emptyList()

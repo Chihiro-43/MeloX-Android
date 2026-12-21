@@ -39,6 +39,7 @@ import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
+import com.lladlam.melox.core.music.provider.searchFirstTrackPage
 import com.lladlam.melox.core.provider.bilibili.BilibiliLyricAlignment
 import com.lladlam.melox.core.provider.bilibili.BilibiliLyricSourceResult
 import com.lladlam.melox.core.provider.bilibili.BilibiliTitleCandidate
@@ -1128,9 +1129,7 @@ internal object MeloXProviderLyricsLoader {
             if (original != null && bilibiliProvider != null) {
                 val query = listOf(canonical.title, canonical.artist).filterNotNull().filter(String::isNotBlank).joinToString(" ")
                 val candidates = runCatching {
-                    (bilibiliProvider as? BilibiliProvider)?.searchReplacementCandidates(query, 20)
-                        ?: (bilibiliProvider as? SearchCapability)?.searchSongs(query, 1, 20)?.items
-                        ?: emptyList()
+                    bilibiliProvider.searchFirstTrackPage(query, pageSize = 20)
                 }.getOrDefault(emptyList())
                 BilibiliLyricAlignment.selectReplacement(
                     candidates = candidates,

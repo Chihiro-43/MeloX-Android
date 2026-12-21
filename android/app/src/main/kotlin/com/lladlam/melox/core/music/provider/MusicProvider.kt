@@ -82,6 +82,10 @@ interface SearchCapability {
     ): MusicPage<MusicTrack>
 }
 
+/** Reads the first track page from the already selected provider, retaining the catalog order and identity. */
+internal suspend fun MusicProvider.searchFirstTrackPage(query: String, pageSize: Int): List<MusicTrack> =
+    (this as? SearchCapability)?.searchSongs(query, page = 1, pageSize = pageSize)?.items.orEmpty()
+
 /** Optional richer search surface. Providers only implement types their API actually exposes. */
 interface CatalogSearchCapability {
     suspend fun searchPlaylists(
