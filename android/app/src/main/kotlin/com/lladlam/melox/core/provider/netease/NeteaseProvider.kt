@@ -75,9 +75,12 @@ class NeteaseProvider(
         pageSize: Int,
     ): MusicPage<MusicTrack> {
         if (page < 1) return MusicPage(emptyList(), 1, pageSize.coerceAtLeast(1), 0)
-        val result = context?.let { LegacyNeteaseSearch.search(it, query, page, pageSize) }
-            ?: searchClient.searchSongPage(query, page, pageSize)
-        val songs = searchClient.ensureArtwork(result.items, authenticated = false).map { song ->
+        val result = neteaseSearchPageWithNativeFallback(
+            pluginPage = context?.let { LegacyNeteaseSearch.search(it, query, page, pageSize) },
+            nativeSearch = { searchClient.searchSongPage(query, page, pageSize) },
+            nativeArtwork = { searchClient.ensureArtwork(it, authenticated = false) },
+        )
+        val songs = result.items.map { song ->
             MusicTrack(
                 id = MusicResourceId(MusicSource.Netease, song.id.toString()),
                 title = song.name,

@@ -146,6 +146,7 @@ import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.network.MeloXSearchMediaItem
 import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch
+import com.lladlam.melox.core.provider.netease.neteaseSearchPageWithNativeFallback
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseUniversalSearchClient
 import com.lladlam.melox.playback.PlaybackCommands
@@ -662,8 +663,11 @@ fun SearchScreen(
                     providerSongs = emptyList()
                     unifiedFailures = emptyList()
                     searchCatch("搜索失败") {
-                        val result = LegacyNeteaseSearch.search(appContext, keyword, 1, 20)
-                        songClient.ensureArtwork(result?.items ?: songClient.searchSongs(keyword))
+                        neteaseSearchPageWithNativeFallback(
+                            pluginPage = LegacyNeteaseSearch.search(appContext, keyword, 1, 20),
+                            nativeSearch = { songClient.searchSongPage(keyword, page = 1, limit = 30) },
+                            nativeArtwork = { songClient.ensureArtwork(it) },
+                        ).items
                     }.onSuccess { songs = it }
                         .onFailure { error = it.message ?: "搜索失败" }
                 } else {
