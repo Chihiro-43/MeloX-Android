@@ -9,6 +9,7 @@ import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.provider.MusicProviderRegistry
+import com.lladlam.melox.core.music.provider.indexedLocalTracks
 import com.lladlam.melox.core.provider.local.LegacyLocalPlugin
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import com.lladlam.melox.core.provider.local.LocalPlaylist
@@ -63,6 +64,7 @@ internal object PluginRcLocalChecks {
                 manager.enable(source)
                 val provider = registry[source] as PluginMusicProvider
                 val track = provider.searchSongs("Fixture", 1, 10).items.single()
+                check(indexedLocalTracks(registry, source, 1, 10)?.items?.single()?.id == track.id)
                 check(track.id.sourceId == source && track.id.value == key && track.artworkUrl == null)
                 check((provider.resolvePlayback(track, AudioQualityTier.Standard) as PlaybackResolution.Playable).url == uri)
                 check(provider.lyrics(track).lines.single().text == "Fixture lyric")
@@ -72,6 +74,7 @@ internal object PluginRcLocalChecks {
                 check(provider.playlistDetail(playlist, 1, 10).tracks.single().id == track.id)
                 provider.renamePlaylist(playlist, "Renamed")
                 manager.disable(source)
+                check(indexedLocalTracks(registry, source, 1, 10) == null)
                 val legacyTrack = legacy.searchSongs("Fixture", 1, 10).items.single()
                 check(legacyTrack.id.sourceId.builtIn == MusicSource.Local && legacyTrack.id.value == key && legacyTrack.artworkUrl == artwork)
                 check(legacy.isFavorite(legacyTrack))

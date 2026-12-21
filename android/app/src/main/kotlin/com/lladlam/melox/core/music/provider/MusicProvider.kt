@@ -54,6 +54,8 @@ enum class MusicCapability {
     Download,
     /** Resolves a track owned by another source; only granted to explicitly declared plugins. */
     Resolver,
+    /** The source can expose an existing device media index. This flag grants no OS permission. */
+    IndexedLocalLibrary,
 }
 
 /**

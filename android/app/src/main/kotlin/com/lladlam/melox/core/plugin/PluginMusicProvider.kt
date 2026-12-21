@@ -21,7 +21,8 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override val displayName = manifest.name
     override val capabilities = manifest.capabilities.mapNotNullTo(mutableSetOf()) {
         when (it) {
-            PluginCapability.UserInterface, PluginCapability.LocalMedia, PluginCapability.SessionAdapter, PluginCapability.LibraryMutation, PluginCapability.MediaSelection, PluginCapability.LyricLookup, PluginCapability.SupplementalCatalog, PluginCapability.RecognitionRanking, PluginCapability.PrivateMessageRead -> null
+            PluginCapability.LocalMedia -> MusicCapability.IndexedLocalLibrary
+            PluginCapability.UserInterface, PluginCapability.SessionAdapter, PluginCapability.LibraryMutation, PluginCapability.MediaSelection, PluginCapability.LyricLookup, PluginCapability.SupplementalCatalog, PluginCapability.RecognitionRanking, PluginCapability.PrivateMessageRead -> null
             PluginCapability.Search -> MusicCapability.Search
             PluginCapability.Playback -> MusicCapability.Playback
             PluginCapability.Lyrics -> MusicCapability.Lyrics

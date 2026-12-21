@@ -8,12 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalHomeTracksTest {
-    private fun reader(read: (Int, Int) -> List<MusicTrack>) = object : MusicProvider, LocalAggregationCapability {
+    private fun reader(read: (Int, Int) -> List<MusicTrack>) = object : MusicProvider, SearchCapability {
         override val source = MusicSource.Local
         override val displayName = "Local"
-        override val capabilities = emptySet<MusicCapability>()
-        override suspend fun aggregationTracks(page: Int, pageSize: Int) =
-            MusicPage(read(page, pageSize), page, pageSize)
+        override val capabilities = setOf(MusicCapability.IndexedLocalLibrary, MusicCapability.Search)
+        override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
+            assertTrue(query.isEmpty())
+            return MusicPage(read(page, pageSize), page, pageSize)
+        }
     }
 
     @Test fun missingLocalFactoryDoesNotProbeOtherSources() = runBlocking {

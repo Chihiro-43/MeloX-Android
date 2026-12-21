@@ -46,6 +46,7 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
     override val displayName: String = source.displayName
     private val catalog = LegacyLocalCatalog(appContext, { repository.tracks().associateBy(LocalTrackRecord::fileKey) }) { it.toMusicTrack() }
     private val baseCapabilities = setOf(
+        MusicCapability.IndexedLocalLibrary,
         MusicCapability.Search,
         MusicCapability.Playback,
         MusicCapability.Library,

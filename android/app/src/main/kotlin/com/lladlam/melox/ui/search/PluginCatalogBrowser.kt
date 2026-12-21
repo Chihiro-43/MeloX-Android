@@ -99,8 +99,7 @@ private fun PluginCatalogContent(
     val delete = (provider as? PlaylistDeleteCapability)?.takeIf { provider.supports(MusicCapability.PlaylistDelete) }
     val remove = (provider as? PlaylistRemoveMemberCapability)?.takeIf { provider.supports(MusicCapability.PlaylistRemoveMember) }
     val reorder = (provider as? PlaylistReorderCapability)?.takeIf { provider.supports(MusicCapability.PlaylistReorder) }
-    val localMedia = (provider as? com.lladlam.melox.core.plugin.PluginMusicProvider)?.manifest?.capabilities
-        ?.contains(com.lladlam.melox.core.plugin.PluginCapability.LocalMedia) == true
+    val localMedia = provider?.supports(MusicCapability.IndexedLocalLibrary) == true
     val labels = buildMap {
         if (search != null) put("songs", "歌曲")
         if (playlists != null && (surface != PluginCatalogSurface.Search || catalogSearch != null)) put("playlists", "歌单")
@@ -148,7 +147,7 @@ private fun PluginCatalogContent(
                 is MusicRankingSummary -> apply(requireNotNull(provider as? RankingCapability).rankingTracks(selected, page, size))
                 else -> when (section) {
                     "songs" -> if (query.isNotBlank()) apply(requireNotNull(search).searchSongs(query.trim(), page, size))
-                    "localTracks" -> apply(requireNotNull(search).searchSongs("", page, size))
+                    "localTracks" -> apply(requireNotNull(indexedLocalTracks(registry, provider.sourceId, page, size)))
                     "localPlaylists" -> apply(requireNotNull(playlists).playlists(page, size))
                     "playlists" -> apply(if (surface != PluginCatalogSurface.Search) requireNotNull(playlists).playlists(page, size) else requireNotNull(catalogSearch).searchPlaylists(query.trim(), page, size))
                     "albums" -> apply(requireNotNull(catalogSearch).searchAlbums(query.trim(), page, size))
