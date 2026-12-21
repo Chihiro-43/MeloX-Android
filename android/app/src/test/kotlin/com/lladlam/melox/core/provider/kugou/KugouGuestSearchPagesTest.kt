@@ -1,5 +1,9 @@
 package com.lladlam.melox.core.provider.kugou
 
+import com.lladlam.melox.core.music.model.MusicPage
+import com.lladlam.melox.core.music.model.MusicResourceId
+import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -136,4 +140,96 @@ class KugouGuestSearchPagesTest {
         }.exceptionOrNull()
         assertSame(cancelled, error)
     }
+
+    @Test fun unsupportedLiteWidthsAndOverflowMakeNoWireReadsAndPinNative() = runBlocking {
+        fun slices(size: Int): List<Pair<Int, Int>> = (minOf(20, size) downTo 1)
+            .first { size % it == 0 }.let { wireWidth ->
+                (1..(size / wireWidth)).map { it to wireWidth }
+            }
+
+        val noLegacyWindow = setOf(23, 29, 31, 37, 41, 43, 46, 47, 49)
+        for (width in 1..50) {
+            val calls = mutableListOf<Pair<Int, Int>>()
+            val result = LegacyKugouSearch.loadLitePage(1, width) { wire, wireWidth ->
+                calls += wire to wireWidth
+                MusicPage(emptyList(), wire, wireWidth, null, true)
+            }
+            if (width in noLegacyWindow) {
+                assertNull("width $width", result)
+                assertTrue("width $width made wire reads", calls.isEmpty())
+            } else {
+                assertNotNull("width $width", result)
+                assertEquals(slices(width), calls)
+            }
+        }
+        assertNull(LegacyKugouSearch.loadLitePage(Int.MAX_VALUE, 50) { _, _ ->
+            error("overflowed wire page must not reach the provider")
+        })
+
+        val pages = KugouGuestSearchPages<String> { "anonymous" }
+        val traces = mutableListOf<String>()
+        suspend fun read(page: Int) = pages.read("grouped", page, 31, { "reviewed-lite" },
+            native = { MusicPage(listOf(liteTrack('F', "40")), page, 31, 90, true).also { traces += "native:$page" } },
+            reviewed = { _, _ ->
+                traces += "reviewed:$page"
+                LegacyKugouSearch.loadLitePage(page, 31) { _, _ ->
+                    error("unrepresentable window must not reach the provider")
+                }
+            })
+        assertEquals("F".repeat(32), read(1).items.single().id.value)
+        assertEquals("F".repeat(32), read(2).items.single().id.value)
+        assertEquals(listOf("reviewed:1", "native:1", "native:2"), traces)
+    }
+
+    @Test fun shortGroupedChunksKeepFirstFileHashIdentityAndTrustWireTermination() = runBlocking {
+        val calls = mutableListOf<Pair<Int, Int>>()
+        val result = requireNotNull(LegacyKugouSearch.loadLitePage(2, 25) { wire, width ->
+            calls += wire to width
+            val (rows, more) = when (wire) {
+                6 -> listOf(liteTrack('A', "101"), liteTrack('B', "201")) to true
+                7 -> listOf(liteTrack('A', "102"), liteTrack('C', "301")) to true
+                8 -> emptyList<MusicTrack>() to false
+                else -> error("definitive last response must end the read")
+            }
+            // Group expansion/filtering is allowed to produce fewer tracks than a wire page.
+            MusicPage(rows, wire, width, total = null, hasMore = more)
+        })
+        assertEquals(listOf(6 to 5, 7 to 5, 8 to 5), calls)
+        assertEquals(listOf("A", "B", "C").map { it.repeat(32) }, result.items.map { it.id.value })
+        val adapted = result.items.map { LegacyKugouSearch.legacyTrack(LegacyKugouSearch.lite, it) }
+        assertEquals(listOf(101L, 201L, 301L),
+            adapted.map { (it.providerMetadata as ProviderTrackMetadata.Kugou).albumAudioId })
+        assertEquals(2, result.page)
+        assertEquals(25, result.pageSize)
+        assertNull(result.total)
+        assertFalse(result.hasMore)
+    }
+
+    @Test fun changedTotalAllowsOnlyFirstPageFallbackAndNeverSplicesContinuation() = runBlocking {
+        suspend fun trace(driftAt: Int): List<String> {
+            val pages = KugouGuestSearchPages<String> { "anonymous" }
+            val calls = mutableListOf<String>()
+            suspend fun read(page: Int) = pages.read("grouped", page, 25, { "reviewed-lite" },
+                native = { MusicPage(listOf(liteTrack('F', "40")), page, 25, 200, true).also { calls += "native:$page" } },
+                reviewed = { _, _ ->
+                    LegacyKugouSearch.loadLitePage(page, 25) { wire, width ->
+                        calls += "wire:$wire/$width"
+                        MusicPage(listOf(liteTrack('A', "101")), wire, width,
+                            if (wire == driftAt) 201L else 200L, true)
+                    }
+                })
+            assertTrue(read(1).hasMore)
+            if (driftAt == 2) assertEquals("F".repeat(32), read(2).items.single().id.value)
+            else assertEquals("CONFLICT", runCatching { read(2) }.exceptionOrNull()?.message)
+            return calls
+        }
+        assertEquals(listOf("wire:1/5", "wire:2/5", "native:1", "native:2"), trace(driftAt = 2))
+        assertEquals(listOf("wire:1/5", "wire:2/5", "wire:3/5", "wire:4/5", "wire:5/5",
+            "wire:6/5", "wire:7/5"), trace(driftAt = 7))
+    }
+
+    private fun liteTrack(hash: Char, albumTrackId: String) = MusicTrack(
+        MusicResourceId(LegacyKugouSearch.lite.source, hash.toString().repeat(32)), "Song", emptyList(),
+        albumTrackId = albumTrackId,
+    )
 }
