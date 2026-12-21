@@ -46,6 +46,7 @@ import com.lladlam.melox.core.provider.bilibili.BilibiliTitleCandidate
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociation
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
 import com.lladlam.melox.core.provider.bilibili.parseBilibiliMediaIdentity
+import com.lladlam.melox.core.provider.bilibili.readLyricReplacementCandidates
 import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import com.lladlam.melox.core.provider.local.LegacyLocalPlugin
@@ -55,6 +56,8 @@ import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.playback.PlaybackTrackIdentity
 import com.lladlam.melox.playback.LegacyPluginLyrics
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -1128,9 +1131,9 @@ internal object MeloXProviderLyricsLoader {
             val bilibiliProvider = registry[snapshot.resourceId.sourceId]
             if (original != null && bilibiliProvider != null) {
                 val query = listOf(canonical.title, canonical.artist).filterNotNull().filter(String::isNotBlank).joinToString(" ")
-                val candidates = runCatching {
+                val candidates = readLyricReplacementCandidates {
                     bilibiliProvider.searchFirstTrackPage(query, pageSize = 20)
-                }.getOrDefault(emptyList())
+                }
                 BilibiliLyricAlignment.selectReplacement(
                     candidates = candidates,
                     originalIdentity = snapshot.resourceId,
@@ -1139,6 +1142,7 @@ internal object MeloXProviderLyricsLoader {
                     consensusDurationMs = consensusDuration,
                 )?.track?.let { replacement ->
                     parseBilibiliMediaIdentity(replacement.id.value)?.let { physical ->
+                        currentCoroutineContext().ensureActive()
                         val changed = BilibiliPlaybackAssociationStore.writeIfChanged(
                             appContext,
                             BilibiliPlaybackAssociation(
