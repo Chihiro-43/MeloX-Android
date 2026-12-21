@@ -223,7 +223,7 @@ class QQMusicFavoriteClient(
     }
 
     private fun resolveWriteRef(songMid: String, session: QQMusicSession): SongWriteRef {
-        val appResult = runCatching { resolveNativeRef(songMid, session) { sessionProvider() == session } }
+        val appResult = runCatching { resolveNativeRef(songMid, session, current = { sessionProvider() == session }) }
             .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else null }
         if (appResult != null) return appResult
 
