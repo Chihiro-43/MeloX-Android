@@ -5,17 +5,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MeloXTrackJson
-import com.lladlam.melox.core.music.model.MusicAlbumRef
-import com.lladlam.melox.core.music.model.MusicArtistRef
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
-import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.model.rank
 import com.lladlam.melox.core.provider.netease.toLegacyNeteaseFavorite
-import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -163,34 +159,10 @@ object MeloXUnifiedFavorites {
 
     fun fromNetease(song: SearchSong): MusicTrack = song.toLegacyNeteaseFavorite()
 
-    private suspend fun loadFavorites(context: Context, source: MusicSource): List<MusicTrack> =
-        if (source == MusicSource.Local) {
-            LocalMusicRepository(context).tracks().filter { it.isFavorite }.map(::fromLocal)
-        } else {
-            val provider = MeloXMusicProviders.create(context)[source] ?: error("${source.displayName} 当前不可用")
-            provider.favoriteTracksForImport()
-        }
-
-    private fun fromLocal(record: com.lladlam.melox.core.provider.local.LocalTrackRecord): MusicTrack =
-        MusicTrack(
-            id = MusicResourceId(MusicSource.Local, record.fileKey),
-            title = record.recognizedTitle ?: record.title.ifBlank { record.displayName },
-            artists = listOf(
-                MusicArtistRef(
-                    name = record.recognizedArtist ?: record.artist.ifBlank { "未知歌手" },
-                ),
-            ),
-            album = (record.recognizedAlbum ?: record.album)
-                .takeIf(String::isNotBlank)
-                ?.let { MusicAlbumRef(name = it, artworkUrl = record.recognizedArtworkUrl ?: record.artworkUri) },
-            artworkUrl = record.recognizedArtworkUrl ?: record.artworkUri,
-            durationMs = record.durationMs.takeIf { it > 0L },
-            availability = TrackAvailability.Playable,
-            providerMetadata = ProviderTrackMetadata.Local(
-                contentUri = record.contentUri,
-                fileKey = record.fileKey,
-            ),
-        )
+    private suspend fun loadFavorites(context: Context, source: MusicSource): List<MusicTrack> {
+        val provider = MeloXMusicProviders.create(context)[source] ?: error("${source.displayName} 当前不可用")
+        return provider.favoriteTracksForImport()
+    }
 
     private fun sameSong(left: MusicTrack, right: MusicTrack): Boolean {
         if (TrackAggregation.keyOf(left) != TrackAggregation.keyOf(right)) return false

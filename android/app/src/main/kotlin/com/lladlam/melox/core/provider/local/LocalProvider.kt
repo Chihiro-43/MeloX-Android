@@ -7,14 +7,11 @@ import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.CatalogSearchCapability
 import com.lladlam.melox.core.music.model.AudioQualityTier
-import com.lladlam.melox.core.music.model.MusicAlbumRef
-import com.lladlam.melox.core.music.model.MusicArtistRef
 import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
-import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
@@ -22,6 +19,7 @@ import com.lladlam.melox.core.music.provider.LocalAggregationCapability
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.music.provider.FavoriteStateCapability
+import com.lladlam.melox.core.music.provider.FavoriteTracksCapability
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
@@ -34,7 +32,7 @@ import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import java.util.UUID
 
 class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, AlbumCapability, ArtistCapability, SearchCapability, PlaybackCapability,
-    LocalAggregationCapability, FavoriteStateCapability, PlaylistCapability, PlaylistWriteCapability, PlaylistSyncCapability, LyricsCapability,
+    LocalAggregationCapability, FavoriteStateCapability, FavoriteTracksCapability, PlaylistCapability, PlaylistWriteCapability, PlaylistSyncCapability, LyricsCapability,
     com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability, com.lladlam.melox.core.music.provider.PlaylistReorderCapability {
     private val repository = LocalMusicRepository(context)
     private val appContext = context.applicationContext
@@ -124,6 +122,9 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
         return PlaybackResolution.Playable(url = uri.toString(), requestedQuality = quality,
             nativeMediaCurrent = { LocalFileAccess.permitted(appContext, repository, record) })
     }
+
+    override suspend fun favoriteTracks(): List<MusicTrack> =
+        indexedLocalFavoriteTracks(repository.tracks())
 
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
         val plugin = favoritePlugin(track)
@@ -402,15 +403,4 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
             }
         }
     }
-
-    private fun LocalTrackRecord.toMusicTrack(): MusicTrack = MusicTrack(
-        id = MusicResourceId(MusicSource.Local, fileKey),
-        title = recognizedTitle ?: title.ifBlank { displayName },
-        artists = listOf(MusicArtistRef(name = recognizedArtist ?: artist.ifBlank { "未知歌手" })),
-        album = (recognizedAlbum ?: album).takeIf(String::isNotBlank)?.let { MusicAlbumRef(name = it, artworkUrl = recognizedArtworkUrl ?: artworkUri) },
-        artworkUrl = recognizedArtworkUrl ?: artworkUri,
-        durationMs = durationMs.takeIf { it > 0L },
-        availability = com.lladlam.melox.core.music.model.TrackAvailability.Playable,
-        providerMetadata = ProviderTrackMetadata.Local(contentUri = contentUri, fileKey = fileKey),
-    )
 }
