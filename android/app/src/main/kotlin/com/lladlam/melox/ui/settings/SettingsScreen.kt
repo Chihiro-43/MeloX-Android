@@ -3481,8 +3481,7 @@ private fun ContentSettings(context: android.content.Context) {
     val migrationCandidates = remember(app) {
         accountManager.allStates().filter { state ->
             state.loggedIn &&
-                state.source != MusicSource.Bilibili &&
-                state.source != MusicSource.Jellyfin && (
+                state.source != MusicSource.Bilibili && (
                 state.source == MusicSource.Netease ||
                     state.source == MusicSource.Local ||
                     providers[state.source] is UserLibraryCapability
@@ -3536,7 +3535,7 @@ private fun ContentSettings(context: android.content.Context) {
                     MeloXUnifiedFavorites.setEnabled(app, true)
                 }
                 else -> {
-                    selectedMigrationSources = migrationCandidates.map { it.source }.toSet()
+                    selectedMigrationSources = migrationCandidates.map { it.source }.filterNot { it == MusicSource.Jellyfin }.toSet()
                     unifiedFavoritesNotice = null
                     showUnifiedFavoritesSetup = true
                 }

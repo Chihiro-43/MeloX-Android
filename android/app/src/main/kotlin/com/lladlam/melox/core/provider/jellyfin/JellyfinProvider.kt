@@ -276,6 +276,19 @@ class JellyfinProvider(
             ?: error("Jellyfin 未返回收藏状态")
     }
 
+    /** The legacy Jellyfin library stores likes as item user data, not as a named playlist. */
+    internal suspend fun favoriteTracksForLocalImport(): List<MusicTrack> = withContext(Dispatchers.IO) {
+        val app = context
+        val snapshot = app?.let(JellyfinSessionStore::snapshot)
+        val session = requireSession()
+        readJellyfinFavoritePages(
+            current = { if (app != null) JellyfinSessionStore.snapshot(app) == snapshot else sessionProvider() == session },
+            fetch = { parameters -> api.get(session, "/Users/${session.userId}/Items", parameters) },
+            // Do not persist private cover URLs containing inline credentials in the local playlist.
+            toTrack = { toTrack(it, session).copy(artworkUrl = null) },
+        )
+    }
+
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
         withContext(Dispatchers.IO) {
             require(track.id.source == source) { "只能收藏 Jellyfin 曲目" }

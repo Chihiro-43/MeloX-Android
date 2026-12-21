@@ -17,6 +17,7 @@ import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.model.rank
 import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.core.provider.jellyfin.JellyfinProvider
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -184,6 +185,8 @@ object MeloXUnifiedFavorites {
 
     private suspend fun loadFavorites(context: Context, source: MusicSource): List<MusicTrack> = when (source) {
         MusicSource.Netease -> loadNeteaseFavorites(context)
+        MusicSource.Jellyfin -> (MeloXMusicProviders.create(context)[source] as? JellyfinProvider)
+            ?.favoriteTracksForLocalImport() ?: error("Jellyfin 当前不可用")
         MusicSource.Local -> LocalMusicRepository(context).tracks()
             .filter { it.isFavorite }
             .map(::fromLocal)
