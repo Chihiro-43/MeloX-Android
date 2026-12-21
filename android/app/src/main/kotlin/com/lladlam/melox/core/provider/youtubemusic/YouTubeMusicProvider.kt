@@ -315,6 +315,7 @@ class YouTubeMusicProvider(
     }
 
     private val rankingDirectory = YouTubeRankingDirectory()
+    private val rankingTrackPages = YouTubeRankingTrackPages()
 
     override suspend fun rankings(page: Int, pageSize: Int): MusicPage<MusicRankingSummary> = withContext(Dispatchers.IO) {
         val scope = requestKey("rankings:$pageSize")
@@ -346,12 +347,14 @@ class YouTubeMusicProvider(
     ): MusicPage<MusicTrack> = withContext(Dispatchers.IO) {
         require(ranking.id.source == source)
         guestCatalog.rankingTracks(ranking, page, pageSize)?.let { return@withContext it }
-        val section = chartSections().firstOrNull { it.title == ranking.id.value }
-            ?: error("这个榜单已经不在 YouTube Music 的排行里")
-        val tracks = section.items.filterIsInstance<SongItem>().map { it.toMusicTrack() }
-        val size = pageSize.coerceAtLeast(1)
-        val offset = (page.coerceAtLeast(1) - 1) * size
-        MusicPage(tracks.drop(offset).take(size), page, size, tracks.size.toLong(), false)
+        val key = "ranking-tracks:${ranking.id.value}:$pageSize"
+        val scope = requestKey(key)
+        rankingTrackPages.page(scope, page, pageSize) {
+            val section = chartSections().firstOrNull { it.title == ranking.id.value }
+                ?: error("这个榜单已经不在 YouTube Music 的排行里")
+            check(requestKey(key) == scope) { "YouTube Music 榜单已变更，请刷新" }
+            section.items.filterIsInstance<SongItem>().map { it.toMusicTrack() }
+        }
     }
 
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
