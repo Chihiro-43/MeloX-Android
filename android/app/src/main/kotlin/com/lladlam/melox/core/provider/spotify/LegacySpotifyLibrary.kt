@@ -13,12 +13,10 @@ internal object LegacySpotifyLibrary {
 
     // The old library prepends the virtual row outside the Spotify page window.
     // The plugin's userPlaylists consumes a slot, so request ordinary playlists instead.
-    internal fun legacyPage(page: MusicPage<MusicPlaylistSummary>): MusicPage<MusicPlaylistSummary> {
-        val rows = page.items.map { it.copy(id = LegacySpotifySearch.legacyId(it.id), isEditable = null) }
-        val liked = MusicPlaylistSummary(MusicResourceId(MusicSource.Spotify, "liked-songs"), "Liked songs", isEditable = false)
-        return page.copy(items = if (page.page == 1) listOf(liked) + rows else rows,
-            total = page.total?.let { require(it < Long.MAX_VALUE); it + 1 })
-    }
+    internal fun legacyPage(page: MusicPage<MusicPlaylistSummary>): MusicPage<MusicPlaylistSummary> =
+        spotifyLibraryWithLikedSongs(page.copy(items = page.items.map {
+            it.copy(id = LegacySpotifySearch.legacyId(it.id), isEditable = null)
+        }))
 
     suspend fun playlists(context: Context, page: Int, size: Int): MusicPage<MusicPlaylistSummary>? {
         if (page < 1 || size !in 1..50) return null

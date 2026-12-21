@@ -193,15 +193,8 @@ class SpotifyApiClient(
 
     suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> = withContext(Dispatchers.IO) {
         val result = pageItems("me/playlists", page, pageSize, SpotifyJsonMapper::playlist)
-        val items = if (page.coerceAtLeast(1) == 1) listOf(likedSongsPlaylist()) + result.items else result.items
-        MusicPage(items, page.coerceAtLeast(1), pageSize.coerceAtLeast(1), result.total?.plus(1))
+        spotifyLibraryWithLikedSongs(MusicPage(result.items, page.coerceAtLeast(1), pageSize.coerceAtLeast(1), result.total))
     }
-
-    /** The account's saved tracks, which the Web API keeps off the playlist list. */
-    private fun likedSongsPlaylist() = MusicPlaylistSummary(
-        id = MusicResourceId(MusicSource.Spotify, LikedSongsPlaylistId),
-        title = "Liked songs",
-    )
 
     suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> = withContext(Dispatchers.IO) {
         val accountId = accountSummary().id
