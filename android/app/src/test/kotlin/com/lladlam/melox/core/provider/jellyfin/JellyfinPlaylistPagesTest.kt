@@ -10,7 +10,7 @@ class JellyfinPlaylistPagesTest {
 
     @Test fun losingPluginOnSecondPageRestartsFromPageOne() = runBlocking {
         val calls = mutableListOf<String>()
-        val result = readJellyfinPlaylistPages<String, List<String>>(
+        val result = readJellyfinScopedPages<String, List<String>>(
             sessionCurrent = { true }, collect = { read -> listOf(read(1), read(2)) },
             reviewed = { collect ->
                 try {
@@ -31,7 +31,7 @@ class JellyfinPlaylistPagesTest {
         var sameSession = true
         val calls = mutableListOf<Int>()
         val failure = runCatching {
-            readJellyfinPlaylistPages<Int, List<Int>>(
+            readJellyfinScopedPages<Int, List<Int>>(
                 sessionCurrent = { sameSession }, reviewed = { null },
                 collect = { read ->
                     val first = read(1)
@@ -49,7 +49,7 @@ class JellyfinPlaylistPagesTest {
         var sameSession = true
         val calls = mutableListOf<Int>()
         val failure = runCatching {
-            readJellyfinPlaylistPages<Int, Int>(
+            readJellyfinScopedPages<Int, Int>(
                 sessionCurrent = { sameSession }, collect = { it(1) },
                 reviewed = { collect ->
                     // The actual reviewed read discards a result when its session guard expires.
@@ -65,7 +65,7 @@ class JellyfinPlaylistPagesTest {
     @Test fun freshReadCanUseReinstalledPlugin() = runBlocking {
         var enabled = false
         var selections = 0
-        suspend fun readAll() = readJellyfinPlaylistPages<String, List<String>>(
+        suspend fun readAll() = readJellyfinScopedPages<String, List<String>>(
             sessionCurrent = { true }, collect = { read -> listOf(read(1), read(2)) },
             reviewed = { collect ->
                 selections++
@@ -82,7 +82,7 @@ class JellyfinPlaylistPagesTest {
     @Test fun cancellationIsNotRetriedOnTheOtherTransport() = runBlocking {
         val cancelled = CancellationException()
         val failure = runCatching {
-            readJellyfinPlaylistPages<Int, Int>(
+            readJellyfinScopedPages<Int, Int>(
                 sessionCurrent = { true }, collect = { it(1) },
                 reviewed = { throw cancelled }, native = { error("unexpected retry") },
             )

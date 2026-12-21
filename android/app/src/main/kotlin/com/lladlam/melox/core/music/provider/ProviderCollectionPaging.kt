@@ -14,9 +14,16 @@ import com.lladlam.melox.core.provider.qqmusic.QQMusicPlaylistWriteBoundary
 
 internal suspend fun ArtistCapability.loadAllArtistTracks(artist: MusicArtistSummary, pageSize: Int = 100): MusicArtistDetail {
     val size = catalogTrackPageSize(artist.id, pageSize)
-    val first = artistDetail(artist, page = 1, pageSize = size)
+    if (this is ScopedCatalogTrackCollectionCapability) return artistCollection(artist, size)
+    return collectArtistTracks(size) { page -> artistDetail(artist, page, size) }
+}
+
+internal suspend fun collectArtistTracks(
+    size: Int, load: suspend (Int) -> MusicArtistDetail,
+): MusicArtistDetail {
+    val first = load(1)
     val tracks = loadAllMusicPages(key = { it.id }) { page ->
-        val detail = if (page == 1) first else artistDetail(artist, page = page, pageSize = size)
+        val detail = if (page == 1) first else load(page)
         val result = MusicPage(detail.tracks, page, size, total = detail.totalTracks ?: detail.summary.songCount)
         detail.hasMore?.let { result.copy(hasMore = it) } ?: result
     }
@@ -25,9 +32,16 @@ internal suspend fun ArtistCapability.loadAllArtistTracks(artist: MusicArtistSum
 
 internal suspend fun AlbumCapability.loadAllAlbumTracks(album: MusicAlbumSummary, pageSize: Int = 150): MusicAlbumDetail {
     val size = catalogTrackPageSize(album.id, pageSize)
-    val first = albumDetail(album, page = 1, pageSize = size)
+    if (this is ScopedCatalogTrackCollectionCapability) return albumCollection(album, size)
+    return collectAlbumTracks(size) { page -> albumDetail(album, page, size) }
+}
+
+internal suspend fun collectAlbumTracks(
+    size: Int, load: suspend (Int) -> MusicAlbumDetail,
+): MusicAlbumDetail {
+    val first = load(1)
     val tracks = loadAllMusicPages(key = { it.id }) { page ->
-        val detail = if (page == 1) first else albumDetail(album, page = page, pageSize = size)
+        val detail = if (page == 1) first else load(page)
         val result = MusicPage(detail.tracks, page, size, total = detail.totalTracks ?: detail.summary.trackCount)
         detail.hasMore?.let { result.copy(hasMore = it) } ?: result
     }

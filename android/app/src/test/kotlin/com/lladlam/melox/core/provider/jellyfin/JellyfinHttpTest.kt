@@ -1,11 +1,13 @@
 package com.lladlam.melox.core.provider.jellyfin
 
 import com.lladlam.melox.core.music.model.MusicAlbumSummary
+import com.lladlam.melox.core.music.model.MusicArtistSummary
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.provider.loadAllAlbumTracks
+import com.lladlam.melox.core.music.provider.loadAllArtistTracks
 import com.lladlam.melox.core.music.provider.loadAllPlaylistTracks
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
@@ -178,6 +180,28 @@ class JellyfinHttpTest {
         assertEquals(MusicResourceId(MusicSource.Jellyfin, "audio"), imported.id)
         assertNull(imported.artworkUrl)
         assertFalse(com.lladlam.melox.core.music.model.MeloXTrackJson.encode(imported).toString().contains("fixture-auth"))
+    }
+
+    @Test
+    fun artistCollectionRejectsSecondPageAfterAccountChangesWithoutQueryingNewAccount() = runBlocking {
+        val original = JellyfinSession("https://jellyfin.test", "fixture-a", "user-a")
+        var current = original
+        val clientCalls = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val offset = requireNotNull(request.url.queryParameter("StartIndex")).toInt()
+            clientCalls += request.url.encodedPath + ":" + offset
+            if (offset == 2) current = original.copy(accessToken = "fixture-b", userId = "user-b")
+            val items = (offset until offset + 2).joinToString(",") { """{"Id":"item-$it","Name":"Fixture"}""" }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body("""{"Items":[$items],"TotalRecordCount":4}""".toResponseBody()).build()
+        }.build()
+        val artist = MusicArtistSummary(MusicResourceId(MusicSource.Jellyfin, "artist"), "Fixture")
+        val throwable = runCatching {
+            JellyfinProvider({ current }, client).loadAllArtistTracks(artist, pageSize = 2)
+        }.exceptionOrNull()
+        assertTrue(throwable is IllegalStateException)
+        assertEquals(listOf("/Users/user-a/Items:0", "/Users/user-a/Items:2"), clientCalls)
     }
 
 }

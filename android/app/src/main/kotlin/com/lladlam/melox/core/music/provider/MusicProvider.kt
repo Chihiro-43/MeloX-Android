@@ -336,6 +336,12 @@ interface ArtistCapability {
     ): MusicArtistDetail
 }
 
+/** Old catalog details whose track pages must stay on the same library and transport. */
+interface ScopedCatalogTrackCollectionCapability : AlbumCapability, ArtistCapability {
+    suspend fun albumCollection(album: MusicAlbumSummary, pageSize: Int): MusicAlbumDetail
+    suspend fun artistCollection(artist: MusicArtistSummary, pageSize: Int): MusicArtistDetail
+}
+
 /** Small registry used by repositories and the provider-aware UI layer. */
 class MusicProviderRegistry(
     providers: Iterable<MusicProvider>,
