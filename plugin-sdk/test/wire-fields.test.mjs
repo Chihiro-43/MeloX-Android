@@ -7,7 +7,7 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/wire-cases.json', im
 const schema = JSON.parse(readFileSync(new URL('../schema/protocol-v1.schema.json', import.meta.url)));
 const models = fixture.models;
 const page = item => ({items:[structuredClone(item)], page:1, pageSize:10, total:1, hasMore:false});
-const values = {...models, searchPage:page(models.track), playlistPage:page(models.playlist), albumPage:page(models.album),
+const values = {...models, searchPage:page(models.track), favoriteTracksPage:page(models.track), playlistPage:page(models.playlist), albumPage:page(models.album),
   artistPage:page(models.artist), rankingPage:page(models.ranking),
   playlistDetail:{summary:models.playlist,tracks:page(models.track),memberIds:["member/1"]}, albumDetail:{summary:models.album,tracks:page(models.track)},
   artistDetail:{summary:models.artist,tracks:page(models.track)},
@@ -50,4 +50,17 @@ test('every declared method and populated response field rejects wrong JSON type
 test('fixture covers exactly all capability-required method names', () => {
   const manifestSchema = JSON.parse(readFileSync(new URL('../schema/manifest.schema.json', import.meta.url)));
   assert.deepEqual([...new Set(Object.values(manifestSchema['x-capability-methods']).flat())].sort(),Object.keys(fixture.methods).sort());
+});
+
+
+test('read-only favorite tracks declare no write or history methods and keep v1 compat', () => {
+  const methods = JSON.parse(readFileSync(new URL('../schema/manifest.schema.json', import.meta.url)))['x-capability-methods'];
+  assert.deepEqual(methods.favoriteTracksRead, ['favoriteTracksPage']);
+  assert.deepEqual(methods.favorites, ['isFavorite','setFavorite']);
+  assert.deepEqual(methods.libraryHistory, ['favoriteTrackIds','recentTracks']);
+  const ajv = new Ajv2020({strict:false}); ajv.addSchema(schema);
+  const validate = ajv.compile({$ref:`${schema.$id}#/$defs/favoriteTracksPage`});
+  assert.ok(validate({items:[], page:1, pageSize:100, total:0, hasMore:false}));
+  assert.ok(!validate({items:[], page:101, pageSize:1, hasMore:false}));
+  assert.ok(!validate({items:[], page:1, pageSize:101, hasMore:false}));
 });

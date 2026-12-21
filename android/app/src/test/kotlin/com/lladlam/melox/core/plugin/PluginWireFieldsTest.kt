@@ -18,6 +18,7 @@ class PluginWireFieldsTest {
         fun page(model: String) = JSONObject().put("items", JSONArray().put(models.getJSONObject(model)))
             .put("page", 1).put("pageSize", 10).put("total", 1).put("hasMore", false)
         values["searchPage"] = page("track")
+        values["favoriteTracksPage"] = page("track")
         listOf("playlist", "album", "artist", "ranking").forEach { values[it + "Page"] = page(it) }
         listOf("playlist", "album", "artist").forEach {
             values[it + "Detail"] = JSONObject().put("summary", models.getJSONObject(it)).put("tracks", page("track"))

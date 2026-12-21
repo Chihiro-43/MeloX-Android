@@ -72,6 +72,7 @@ enum class PluginCapability(val wireName: String, val methods: Set<String>) {
     HomeFeed("homeFeed", setOf("homeFeed")),
     UserLibrary("userLibrary", setOf("accountSummary", "userPlaylists", "savedAlbums", "followedArtists")),
     Favorites("favorites", setOf("isFavorite", "setFavorite")),
+    FavoriteTracksRead("favoriteTracksRead", setOf("favoriteTracksPage")),
     Authentication("authentication", setOf("authenticationStatus")),
     // Pure adapters for responses requiring an OS-bound transport. No host calls or account data.
     SupplementalCatalog("supplementalCatalog", setOf("cloudTracks", "podcasts", "podcastEpisodes", "podcastCategories")),

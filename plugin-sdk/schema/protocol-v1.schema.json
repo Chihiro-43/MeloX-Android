@@ -117,6 +117,7 @@
         "pageSize": { "type": "integer", "minimum": 1, "maximum": 100 }, "total": { "$ref": "#/$defs/count" }, "hasMore": { "type": "boolean" }
       }
     },
+    "favoriteTracksPage": { "allOf": [{ "$ref": "#/$defs/searchPage" }, { "type": "object", "properties": { "page": { "maximum": 100 } } }] },
     "playlistPage": { "allOf": [{ "$ref": "#/$defs/page" }, { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/playlist" } } } }] },
     "albumPage": { "allOf": [{ "$ref": "#/$defs/page" }, { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/album" } } } }] },
     "artistPage": { "allOf": [{ "$ref": "#/$defs/page" }, { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/artist" } } } }] },

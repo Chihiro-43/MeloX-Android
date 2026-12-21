@@ -94,6 +94,11 @@ regionRestricted、copyrightRestricted、unavailable。playable 的 `headers` �
 插件声明 `localMedia` 后可在 `search` 中调用 `host.localMedia.search` 分页读取宿主已索引的歌曲资料。授权通过插件安装页面确认。宿主只提供歌曲标识与目录资料。文件路径和 URI 留在宿主进程。
 
 `lyrics` 可用 `host.localMedia.lyrics(id)` 读取当前请求歌曲的本地缓存歌词。
+可选的只读能力 `favoriteTracksRead` 独立于 `favorites` 和 `libraryHistory`，只包含
+`favoriteTracksPage(page, pageSize)`。页码及每页大小为 1–100，按原请求返回曲目页和明确的
+`hasMore`；若提供 `total`，须是非负整数。完整空列表是成功，不得用空页表示权限或网络错误。
+该契约目前不接管任何旧来源，宿主调用方必须另外确认账号、授权及归档范围。
+
 `isFavorite` 和 `setFavorite` 可读写当前请求歌曲的收藏状态。宿主校验歌曲 ID 和写入值与原请求一致。
 歌单方法可调用一次 `host.localMedia.playlist()`。宿主使用本次调用的参数操作已有本地歌单。
 `resolvePlayback` 可返回 `{ type: "localTrack", id }`。该 ID 必须与本次请求相同，宿主按当前索引打开媒体。此能力与网络域名、局域网、外部回退及账号权限互斥。

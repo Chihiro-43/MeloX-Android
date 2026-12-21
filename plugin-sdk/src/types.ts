@@ -215,6 +215,8 @@ export interface MusicPlugin extends PluginUiMethods {
   userPlaylists?(page: number, pageSize: number, context: HostContext): Promise<MusicPage<PlaylistSummary>>;
   savedAlbums?(page: number, pageSize: number, context: HostContext): Promise<MusicPage<AlbumSummary>>;
   followedArtists?(page: number, pageSize: number, context: HostContext): Promise<MusicPage<ArtistSummary>>;
+  /** Authenticated track-favorite list, with no playlist guessing or write permissions. */
+  favoriteTracksPage?(page: number, pageSize: number, context: HostContext): Promise<MusicPage<MusicTrack>>;
   isFavorite?(track: MusicTrack, context: HostContext): Promise<boolean>;
   setFavorite?(track: MusicTrack, favorite: boolean, context: HostContext): Promise<void>;
   /** Requires authentication capability and a matching Manifest authentication policy. */

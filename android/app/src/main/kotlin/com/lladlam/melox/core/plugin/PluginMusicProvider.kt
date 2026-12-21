@@ -39,6 +39,8 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             PluginCapability.HomeFeed -> MusicCapability.HomeRecommendations
             PluginCapability.UserLibrary -> MusicCapability.Library
             PluginCapability.Favorites -> MusicCapability.Favorites
+            // The read-only candidate is not exposed by the music UI or generic Favorites permission.
+            PluginCapability.FavoriteTracksRead -> null
             PluginCapability.Authentication -> MusicCapability.Authentication
             PluginCapability.Download -> MusicCapability.Download
             PluginCapability.Resolver -> MusicCapability.Resolver
@@ -416,6 +418,16 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override suspend fun followedArtists(page: Int, pageSize: Int) = followedArtists(page, pageSize, null)
     internal suspend fun followedArtists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
         catalogPage(PluginCapability.UserLibrary, "followedArtists", null, page, pageSize, stillCurrent), page, pageSize, codec::artist)
+    /** Dormant until a reviewed caller supplies its pinned library/account predicate. */
+    internal suspend fun favoriteTrackSnapshot(stillCurrent: () -> Boolean): List<MusicTrack> {
+        require(PluginCapability.FavoriteTracksRead in manifest.capabilities) { "UNSUPPORTED_OPERATION" }
+        return collectPluginFavoriteTracks(sourceId, stillCurrent) { page, size ->
+            val value = JSONObject(call(PluginCapability.FavoriteTracksRead, "favoriteTracksPage", page, size,
+                stillCurrent = stillCurrent))
+            codec.tracks(value, page, size)
+        }
+    }
+
     override suspend fun toggleFavorite(track: MusicTrack): Boolean {
         val guard = bindFavoriteInteraction()
         val target = !isFavorite(track, guard)

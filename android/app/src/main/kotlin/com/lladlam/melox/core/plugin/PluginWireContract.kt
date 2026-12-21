@@ -115,6 +115,10 @@ internal object PluginWireContract {
             }
             "sessionTracks", "recentTracks", "recommendations" -> array(value, "items", 0, 100, ::track)
             "search", "rankingTracks" -> page(value, ::track)
+            "favoriteTracksPage" -> {
+                page(value, ::track)
+                number(value, "page", 1, 100)
+            }
             "playlists", "searchPlaylists", "userPlaylists", "writablePlaylists" -> page(value, ::playlist)
             "searchAlbums", "savedAlbums" -> page(value, ::album)
             "searchArtists", "followedArtists" -> page(value, ::artist)

@@ -50,7 +50,7 @@
     "playlistDetail":"playlistDetail", "albumDetail":"albumDetail", "artistDetail":"artistDetail",
     "homeFeed":"homeFeed", "accountSummary":"accountSummary", "authenticationStatus":"authenticationStatus",
     "resolvePlayback":"playbackResolution", "resolveDownload":"playbackResolution", "resolveFallback":"playbackResolution", "lyrics":"lyrics",
-    "isFavorite":"favoriteState", "setFavorite":"writeAcknowledgement",
+    "favoriteTracksPage":"favoriteTracksPage", "isFavorite":"favoriteState", "setFavorite":"writeAcknowledgement",
     "writablePlaylists":"playlistPage", "addTrackToPlaylist":"writeAcknowledgement", "createPlaylist":"playlist", "renamePlaylist":"writeAcknowledgement", "deletePlaylist":"writeAcknowledgement", "removePlaylistMember":"writeAcknowledgement", "movePlaylistMember":"writeAcknowledgement"
   }
 }
