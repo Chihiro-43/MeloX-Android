@@ -183,12 +183,16 @@ internal class ReviewedGuestCatalog(
         val result = catalogWindow(page, size, 30) { p, n -> rankingTracks(row.copy(id = rankingId(row.id, true)), p, n, guard) }
         result.copy(items = result.items.map(track))
     }
-    suspend fun home(p: Int, n: Int, r: Int) = read(MusicCapability.HomeRecommendations, "home", "$p:$n:$r", 1, 1) { guard ->
-        val result = homeFeed(p, n, r, guard)
-        if (route === ReviewedMigrationPackages.youtube || route === ReviewedMigrationPackages.qq) {
-            require((p == 0 || result.recommendedPlaylists.isNotEmpty()) && (n == 0 || result.newSongs.isNotEmpty()) &&
-                (r == 0 || result.rankings.isNotEmpty()))
+    suspend fun home(p: Int, n: Int, r: Int): MusicHomeFeed? = home(GuestHomeRequest(p, n, r))
+
+    suspend fun home(request: GuestHomeRequest): MusicHomeFeed? = with(request) {
+        read(MusicCapability.HomeRecommendations, "home", "$playlistLimit:$newSongLimit:$rankingLimit", 1, 1) { guard ->
+            val result = homeFeed(playlistLimit, newSongLimit, rankingLimit, guard)
+            val requireAll = route === ReviewedMigrationPackages.youtube || route === ReviewedMigrationPackages.qq
+            // Reject here, before read() can pin a successful reviewed response.
+            requireNotNull(projectReviewed(result, requireAll) {
+                MusicHomeFeed(it.recommendedPlaylists.map(::playlist), it.newSongs.map(track), it.rankings.map(::ranking))
+            })
         }
-        MusicHomeFeed(result.recommendedPlaylists.map(::playlist), result.newSongs.map(track), result.rankings.map(::ranking))
     }
 }

@@ -27,6 +27,7 @@ import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.CatalogSearchCapability
 import com.lladlam.melox.core.music.provider.FavoriteStateCapability
 import com.lladlam.melox.core.music.provider.FavoriteToggleCapability
+import com.lladlam.melox.core.music.provider.GuestHomeRequest
 import com.lladlam.melox.core.music.provider.HomeFeedCapability
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
@@ -227,8 +228,9 @@ class QQMusicProvider(
         playlistLimit: Int,
         newSongLimit: Int,
         rankingLimit: Int,
-    ): MusicHomeFeed = guestCatalog.home(playlistLimit, newSongLimit, rankingLimit)
-        ?: api.homeFeed(playlistLimit, newSongLimit, rankingLimit)
+    ): MusicHomeFeed = GuestHomeRequest(playlistLimit, newSongLimit, rankingLimit).select(guestCatalog::home) {
+        api.homeFeed(it.playlistLimit, it.newSongLimit, it.rankingLimit)
+    }
 
     override suspend fun accountProfile(): ProviderAccountProfile? = try {
         accountSummary()?.let { ProviderAccountProfile(it.id, it.displayName, it.avatarUrl) }
