@@ -117,4 +117,28 @@ class JellyfinHttpTest {
         assertEquals(101, provider.loadAllAlbumTracks(album).tracks.size)
     }
 
+    @Test
+    fun playlistCollectionKeepsLegacyIdsAndDuplicateMembersAcrossPages() = runBlocking {
+        val starts = mutableListOf<Int>()
+        val session = JellyfinSession("https://jellyfin.test", "fixture", "user")
+        val ids = listOf("audio-a", "audio-b", "audio-a")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("/Playlists/playlist/Items", request.url.encodedPath)
+            assertEquals("user", request.url.queryParameter("UserId"))
+            val start = requireNotNull(request.url.queryParameter("StartIndex")).toInt()
+            starts += start
+            val items = ids.drop(start).take(2).mapIndexed { i, id ->
+                """{"Id":"$id","PlaylistItemId":"member-${start + i}"}"""
+            }.joinToString(",")
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body("""{"Items":[$items],"TotalRecordCount":3}""".toResponseBody()).build()
+        }.build()
+        val summary = MusicPlaylistSummary(MusicResourceId(MusicSource.Jellyfin, "playlist"), "Test")
+        val result = JellyfinProvider({ session }, client).loadAllPlaylistTracks(summary, pageSize = 2)
+        assertEquals(listOf(0, 2), starts)
+        assertEquals(ids.map { MusicResourceId(MusicSource.Jellyfin, it) }, result.tracks.map { it.id })
+        assertEquals(listOf("member-0", "member-1", "member-2"), result.memberIds)
+    }
+
 }

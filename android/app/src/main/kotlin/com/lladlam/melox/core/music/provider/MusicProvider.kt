@@ -301,6 +301,11 @@ interface PlaylistCapability {
     ): MusicPlaylistDetail
 }
 
+/** For libraries where every page of a collection must use the same session and transport. */
+interface ScopedPlaylistCollectionCapability : PlaylistCapability {
+    suspend fun playlistCollection(playlist: MusicPlaylistSummary, pageSize: Int): MusicPlaylistDetail
+}
+
 /** Providers that offer a browsable playlist catalog in addition to details. */
 interface PlaylistCatalogCapability : PlaylistCapability {
     suspend fun playlists(page: Int = 1, pageSize: Int = 30): MusicPage<MusicPlaylistSummary>

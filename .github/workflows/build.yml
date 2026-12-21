@@ -48,6 +48,10 @@ jobs:
         working-directory: android
         run: |
           bash ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --stacktrace \
+            --tests '*JellyfinPlaylistPagesTest' \
+            --tests '*JellyfinHttpTest' \
+            --tests '*LegacyJellyfinSearchTest' \
+            --tests '*ProviderCollectionPagingTest' \
             --tests '*PluginCatalogProviderTest' \
             --tests '*PluginProtocolContractTest' \
             --tests '*PluginWireFieldsTest' \

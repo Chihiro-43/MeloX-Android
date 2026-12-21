@@ -58,7 +58,15 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
     pageSize: Int = 200,
 ): MusicPlaylistDetail {
     val size = collectionPageSize(playlist.id, pageSize)
-    val first = playlistDetail(playlist, page = 1, pageSize = size)
+    if (this is ScopedPlaylistCollectionCapability) return playlistCollection(playlist, size)
+    return collectPlaylistPages(playlist) { page -> playlistDetail(playlist, page, size) }
+}
+
+internal suspend fun collectPlaylistPages(
+    playlist: MusicPlaylistSummary,
+    load: suspend (Int) -> MusicPlaylistDetail,
+): MusicPlaylistDetail {
+    val first = load(1)
     val tracks = first.tracks.toMutableList()
     val qq = playlist.id.sourceId.builtIn == MusicSource.QQMusic
     var members = first.memberIds?.takeIf { it.size == tracks.size }?.toMutableList()
@@ -73,7 +81,7 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
     var hasMore = first.hasMore
     while ((hasMore ?: (tracks.size < target)) && page <= 100) {
         val before = tracks.size
-        val next = playlistDetail(playlist, page = page, pageSize = size)
+        val next = load(page)
         hasMore = next.hasMore
         target = maxOf(target, next.total ?: 0L, next.summary.trackCount?.toLong() ?: 0L)
         val accumulatedMembers = members
