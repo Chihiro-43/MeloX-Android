@@ -56,7 +56,6 @@ import com.metrolist.innertube.models.PlaylistItem
 import com.metrolist.innertube.models.SongItem
 import com.metrolist.innertube.models.YouTubeClient
 import com.metrolist.innertube.models.YTItem
-import com.metrolist.innertube.pages.ChartsPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -117,6 +116,7 @@ class YouTubeMusicProvider(
 
     private val legacySearch = LegacyYouTubeSearch(appContext)
     private val legacyHomeMedia = legacyYouTubeHomeMedia { YouTubeSessionStore.apply(appContext) }
+    private val legacyCharts = legacyYouTubeCharts { YouTubeSessionStore.apply(appContext) }
 
     private val guestCatalog = ReviewedGuestCatalog(appContext, ReviewedMigrationPackages.youtube, {
         if (YouTubeSessionStore.read(appContext).isLoggedIn) null else Triple(YouTubeSessionStore.revision.value,
@@ -343,21 +343,10 @@ class YouTubeMusicProvider(
         rankingDirectory.page(scope, page, pageSize,
             reviewed = { guestCatalog.rankings(page, pageSize) },
             native = {
-                val rows = nativeRankingSummaries()
+                val rows = legacyCharts.summaries()
                 check(requestKey("rankings:$pageSize") == scope) { "YouTube Music 榜单已变更，请刷新" }
                 rows
             },
-        )
-    }
-
-    private fun ChartsPage.ChartSection.toRankingSummary(): MusicRankingSummary? {
-        val preview = items.filterIsInstance<SongItem>().take(3).map { it.toMusicTrack() }
-        if (preview.isEmpty()) return null
-        return MusicRankingSummary(
-            id = MusicResourceId(source, title),
-            title = title,
-            artworkUrl = preview.first().artworkUrl,
-            previewTracks = preview,
         )
     }
 
@@ -371,10 +360,9 @@ class YouTubeMusicProvider(
         val key = "ranking-tracks:${ranking.id.value}:$pageSize"
         val scope = requestKey(key)
         rankingTrackPages.page(scope, page, pageSize) {
-            val section = chartSections().firstOrNull { it.title == ranking.id.value }
-                ?: error("这个榜单已经不在 YouTube Music 的排行里")
-            check(requestKey(key) == scope) { "YouTube Music 榜单已变更，请刷新" }
-            section.items.filterIsInstance<SongItem>().map { it.toMusicTrack() }
+            legacyCharts.tracks(ranking.id.value) {
+                check(requestKey(key) == scope) { "YouTube Music 榜单已变更，请刷新" }
+            }
         }
     }
 
@@ -478,15 +466,8 @@ class YouTubeMusicProvider(
         readYouTubeHomeShelves(playlistLimit, newSongLimit, rankingLimit,
             reviewed = { guestCatalog.home(playlistLimit, newSongLimit, rankingLimit) },
             media = { legacyHomeMedia.read(playlistLimit, newSongLimit) },
-            charts = ::nativeRankingSummaries,
+            charts = legacyCharts::summaries,
         )
-    }
-
-    private suspend fun nativeRankingSummaries() = chartSections().mapNotNull { it.toRankingSummary() }
-
-    private suspend fun chartSections(): List<ChartsPage.ChartSection> {
-        YouTubeSessionStore.apply(appContext)
-        return YouTube.getChartsPage().getOrThrow().sections
     }
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument {
