@@ -475,7 +475,14 @@ class YouTubeMusicProvider(
         newSongLimit: Int,
         rankingLimit: Int,
     ): MusicHomeFeed = withContext(Dispatchers.IO) {
-        guestCatalog.home(playlistLimit, newSongLimit, rankingLimit)?.let { return@withContext it }
+        readYouTubeHomeShelves(playlistLimit, newSongLimit, rankingLimit,
+            reviewed = { guestCatalog.home(playlistLimit, newSongLimit, rankingLimit) },
+            media = { nativeHomeMedia(playlistLimit, newSongLimit) },
+            charts = { chartSections().mapNotNull { it.toRankingSummary() } },
+        )
+    }
+
+    private suspend fun nativeHomeMedia(playlistLimit: Int, newSongLimit: Int): MusicHomeFeed {
         YouTubeSessionStore.apply(appContext)
         var home = YouTube.home().getOrThrow()
         val playlists = mutableListOf<MusicPlaylistSummary>()
@@ -490,12 +497,9 @@ class YouTubeMusicProvider(
             home = next.getOrNull() ?: break
             home.sections.forEach { section -> section.collect(playlists, songs) }
         }
-        val rankings = runCatching { chartSections() }.getOrDefault(emptyList())
-            .mapNotNull { it.toRankingSummary() }
-        MusicHomeFeed(
-            recommendedPlaylists = playlists.distinctBy { it.id }.take(playlistLimit.coerceAtLeast(0)),
-            newSongs = songs.distinctBy { it.id }.take(newSongLimit.coerceAtLeast(0)),
-            rankings = rankings.take(rankingLimit.coerceAtLeast(0)),
+        return MusicHomeFeed(
+            recommendedPlaylists = playlists.distinctBy { it.id },
+            newSongs = songs.distinctBy { it.id },
         )
     }
 
