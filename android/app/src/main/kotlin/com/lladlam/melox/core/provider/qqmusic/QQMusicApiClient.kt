@@ -171,9 +171,7 @@ class QQMusicApiClient(
         session: QQMusicSession = sessionProvider(),
     ): MusicPage<MusicPlaylistSummary> = withContext(Dispatchers.IO) {
         check(sessionProvider() == session) { "QQ 音乐账号已切换，请刷新" }
-        if (!session.isLoggedIn) return@withContext MusicPage(emptyList(), 1, pageSize.coerceAtLeast(1), 0)
-        val safePage = page.coerceAtLeast(1)
-        val safeSize = pageSize.coerceIn(1, 50)
+        if (!session.isLoggedIn) return@withContext qqMusicLibraryPage<MusicPlaylistSummary>(page, pageSize, 0, 0L) { null }
         val data = postMusicu(
             module = "music.musicasset.PlaylistBaseRead",
             method = "GetPlaylistByUin",
@@ -181,19 +179,9 @@ class QQMusicApiClient(
             pinned = session,
         )
         val all = data.optJSONArray("v_playlist") ?: JSONArray()
-        val from = ((safePage - 1L) * safeSize).coerceAtMost(all.length().toLong()).toInt()
-        val to = (from + safeSize).coerceAtMost(all.length())
-        val items = buildList {
-            for (index in from until to) {
-                all.optJSONObject(index)?.let(::parsePlaylist)?.let(::add)
-            }
+        qqMusicLibraryPage(page, pageSize, all.length(), data.optLong("total", all.length().toLong())) { index ->
+            all.optJSONObject(index)?.let(::parsePlaylist)
         }
-        MusicPage(
-            items = items,
-            page = safePage,
-            pageSize = safeSize,
-            total = data.optLong("total", all.length().toLong()).coerceAtLeast(all.length().toLong()),
-        )
     }
 
     /**
