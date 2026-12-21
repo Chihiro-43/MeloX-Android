@@ -205,7 +205,6 @@ import com.lladlam.melox.ui.sonify.SonifyHomeRecommendationStore
 import com.lladlam.melox.ui.sonify.SonifyHomeSection
 import com.lladlam.melox.ui.sonify.toMusicTrack
 import com.lladlam.melox.ui.sonify.toSearchSong
-import com.lladlam.melox.core.provider.local.LocalProvider
 import com.lladlam.melox.ui.meloXEdgeOverscrollHaptic
 import com.lladlam.melox.ui.meloXPageRecede
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
@@ -1643,14 +1642,10 @@ private fun MeloXHomeLayout(
     val sonifyAppearance = MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify
     if (sonifyAppearance) {
         val homeBlocks = blocks.orEmpty()
-        val localProvider = remember(context) { LocalProvider(context) }
-        var localLibraryTracks by remember { mutableStateOf(emptyList<com.lladlam.melox.core.music.model.MusicTrack>()) }
-        LaunchedEffect(localProvider) {
-            localLibraryTracks = runCatching {
-                withContext(Dispatchers.IO) {
-                    localProvider.aggregationTracks(page = 1, pageSize = 1000).items
-                }
-            }.getOrDefault(emptyList())
+        val registry = remember(context) { MeloXMusicProviders.create(context) }
+        var localLibraryTracks by remember(registry) { mutableStateOf(emptyList<com.lladlam.melox.core.music.model.MusicTrack>()) }
+        LaunchedEffect(registry) {
+            localLibraryTracks = withContext(Dispatchers.IO) { localHomeTracks(registry) }
         }
         // Sonify's Home card shuffles the available library. In MeloX the
         // available library is the active source's Home tracks plus any local
