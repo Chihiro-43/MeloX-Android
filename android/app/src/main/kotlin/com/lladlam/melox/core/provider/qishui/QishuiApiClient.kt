@@ -27,6 +27,8 @@ internal class QishuiApiClient(
 ) {
     private val http = httpClient.newBuilder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
     private val cursors = ConcurrentHashMap<String, String>()
+    private data class PlaylistKey(val session: QishuiSession, val id: MusicResourceId, val size: Int)
+    private val playlistWindows = QishuiPcPlaylistWindow<PlaylistKey>()
     private val passport = mapOf(
         "passport_jssdk_version" to "2.4.13", "passport_jssdk_type" to "normal",
         "is_from_ttaccountsdk" to "1", "aid" to "386088",
@@ -103,17 +105,24 @@ internal class QishuiApiClient(
     ): MusicPlaylistDetail {
         require(playlist.id.source == MusicSource.Qishui)
         val size = pageSize.coerceIn(1, 100)
-        val key = "playlist:${playlist.id.value}:$size:"
-        val cursor = if (page <= 1) "" else cursors["$key$page"] ?: throw IOException("请从歌单第一页刷新")
-        val body = post("/luna/playlist/detail", JSONObject().put("playlist_id", playlist.id.value).put("count", size)
-            .apply { if (cursor.isNotEmpty()) put("cursor", cursor) }, session)
-        val tracks = QishuiParsing.objects(body.optJSONArray("media_resources")).mapNotNull(QishuiParsing::track).distinctBy { it.id }
-        val next = QishuiParsing.text(body, "next_cursor")
-        val more = next.isNotBlank() && next != cursor && body.optBoolean("has_more", true) && tracks.isNotEmpty()
-        if (more) cursors["$key${page + 1}"] = next
-        val summary = body.optJSONObject("playlist")?.let(QishuiParsing::playlist) ?: playlist
-        val total = summary.trackCount?.toLong() ?: ((page - 1L) * size + tracks.size + if (more) 1 else 0)
-        return MusicPlaylistDetail(summary, tracks, total, more, preservesRepeatedTracks = true)
+        val key = PlaylistKey(session, playlist.id, size)
+        val window = playlistWindows.begin(key, page)
+        try {
+            val body = post("/luna/playlist/detail", JSONObject().put("playlist_id", playlist.id.value).put("count", size)
+                .apply { if (window.cursor.isNotEmpty()) put("cursor", window.cursor) }, session)
+            check(sessionProvider() == session) { "汽水音乐账号已变更，请刷新歌单" }
+            // A playlist contains positions, not a set. The same song can occur in several positions.
+            val tracks = QishuiParsing.objects(body.optJSONArray("media_resources")).mapNotNull(QishuiParsing::track)
+            val next = QishuiParsing.text(body, "next_cursor")
+            val summary = body.optJSONObject("playlist")?.let(QishuiParsing::playlist) ?: playlist
+            require(summary.id == playlist.id) { "汽水音乐返回了不同歌单" }
+            val more = playlistWindows.finish(key, window, tracks.size, next, body.optBoolean("has_more", next.isNotBlank()))
+            val total = summary.trackCount?.toLong() ?: (window.consumed + tracks.size + if (more) 1 else 0)
+            return MusicPlaylistDetail(summary, tracks, total, more, preservesRepeatedTracks = true)
+        } catch (failure: Exception) {
+            playlistWindows.abort(key, window)
+            throw failure
+        }
     }
 
     suspend fun seo(id: MusicResourceId): JSONObject {

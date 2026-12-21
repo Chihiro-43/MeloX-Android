@@ -58,6 +58,7 @@ jobs:
             --tests '*JellyfinHttpTest' \
             --tests '*LegacyJellyfinSearchTest' \
             --tests '*ProviderCollectionPagingTest' \
+            --tests '*QishuiPcPlaylistWindowTest' \
             --tests '*QishuiReadRoutePinTest' \
             --tests '*PluginCatalogProviderTest' \
             --tests '*PluginProtocolContractTest' \
