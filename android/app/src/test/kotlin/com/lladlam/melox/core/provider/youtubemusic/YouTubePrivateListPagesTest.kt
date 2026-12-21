@@ -43,4 +43,28 @@ class YouTubePrivateListPagesTest {
         val pages = YouTubePrivateListPages<String>()
         assertEquals("native", pages.read("artists", 1, 250, { original }, { unexpected() }, { "native" }) { _, _ -> unexpected() })
     }
+
+    @Test fun playlistDetailWindowAt150KeepsFirstProviderAndChecksTheLiveGuard() {
+        val pages = YouTubePrivateListPages<String>(maxPluginWidth = 200)
+        var slot: String? = "reviewed"
+        runBlocking {
+            pages.read("detail:PL", 1, 150, { original }, { slot }, { unexpected() }) { _, current ->
+                assertTrue(current()); "ordered members"
+            }
+        }
+        slot = null
+        assertThrows(IllegalStateException::class.java) { runBlocking {
+            pages.read("detail:PL", 2, 150, { original }, { slot }, { unexpected() }) { _, _ -> unexpected() }
+        } }
+    }
+
+    @Test fun guestAndWideNativeDetailContinuationsCannotJumpToAnotherChannel() {
+        for (width in listOf(150, 400)) {
+            val pages = YouTubePrivateListPages<String>(maxPluginWidth = 200)
+            runBlocking { pages.read("detail:PL", 1, width, { original }, { null }, { "first" }) { _, _ -> unexpected() } }
+            assertThrows(IllegalStateException::class.java) { runBlocking {
+                pages.read("detail:PL", 2, width, { original.copy(channelRevision = 3) }, { "new" }, { unexpected() }) { _, _ -> unexpected() }
+            } }
+        }
+    }
 }

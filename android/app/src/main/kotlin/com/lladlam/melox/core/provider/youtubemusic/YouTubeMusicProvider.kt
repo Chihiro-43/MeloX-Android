@@ -173,9 +173,11 @@ class YouTubeMusicProvider(
     }
 
     private val privateLists = YouTubePrivateListPages<PluginMusicProvider>()
+    private val playlistDetails = YouTubePrivateListPages<PluginMusicProvider>(maxPluginWidth = 200)
 
-    private suspend fun <T : Any> readLibraryShelf(shelf: String, page: Int, size: Int,
+    private suspend fun <T : Any> readChannelCatalog(shelf: String, page: Int, size: Int,
         native: suspend (YouTubeSessionStore.CatalogPin) -> T,
+        routes: YouTubePrivateListPages<PluginMusicProvider> = privateLists,
         reviewed: suspend PluginMusicProvider.(() -> Boolean) -> T,
     ): T = withContext(Dispatchers.IO) {
         val pin = YouTubeSessionStore.catalogPin(appContext)
@@ -185,16 +187,16 @@ class YouTubeMusicProvider(
             return YouTubePrivateListScope(pin.revision, pin.expired, mutationGeneration.get(),
                 appContext.resources.configuration.locales[0].toLanguageTag())
         }
-        privateLists.read(shelf, page, size, ::scope, { LegacyYouTubeLibrary.selected(appContext, pin) },
+        routes.read(shelf, page, size, ::scope, { LegacyYouTubeLibrary.selected(appContext, pin) },
             native = { native(pin) },
             reviewed = { selected, current ->
-                LegacyYouTubeLibrary.read(appContext, pin, selected) { guard -> reviewed { current() && guard() } }
+                LegacyYouTubeLibrary.read(appContext, pin, selected) { guard -> reviewed(this) { current() && guard() } }
             },
         )
     }
 
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        readLibraryShelf("playlists", page, pageSize, { rawUserPlaylists(page, pageSize, it) }) { guard ->
+        readChannelCatalog("playlists", page, pageSize, { rawUserPlaylists(page, pageSize, it) }) { guard ->
             val result = reviewedLegacyYouTubePlaylists(page, pageSize, guard)
             result.copy(items = result.items.map { it.copy(id = LegacyYouTubeLibrary.legacy(it.id)) })
         }
@@ -245,7 +247,7 @@ class YouTubeMusicProvider(
     }
 
     override suspend fun savedAlbums(page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> =
-        readLibraryShelf("albums", page, pageSize, { rawAlbums(page, pageSize, it) }) { guard ->
+        readChannelCatalog("albums", page, pageSize, { rawAlbums(page, pageSize, it) }) { guard ->
             val result = savedAlbums(page, pageSize, guard)
             result.copy(items = result.items.map { row -> row.copy(id = LegacyYouTubeLibrary.legacy(row.id), artists = row.artists.map {
                 it.copy(id = it.id?.let(LegacyYouTubeLibrary::legacy))
@@ -257,7 +259,7 @@ class YouTubeMusicProvider(
         libraryPage(page, pageSize, SAVED_ALBUMS_BROWSE_ID, pin = pin, current = current) { (it as? AlbumItem)?.toAlbumSummary() }
 
     override suspend fun followedArtists(page: Int, pageSize: Int): MusicPage<MusicArtistSummary> =
-        readLibraryShelf("artists", page, pageSize, { rawArtists(page, pageSize, it) }) { guard ->
+        readChannelCatalog("artists", page, pageSize, { rawArtists(page, pageSize, it) }) { guard ->
             val result = followedArtists(page, pageSize, guard)
             result.copy(items = result.items.map { it.copy(id = LegacyYouTubeLibrary.legacy(it.id)) })
         }
@@ -378,18 +380,17 @@ class YouTubeMusicProvider(
 
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
         require(playlist.id.sourceId.builtIn == source)
-        val pin = YouTubeSessionStore.catalogPin(appContext)
-        if (!pin.session.isLoggedIn) {
-            guestCatalog.playlistDetail(playlist, page, pageSize)?.let { return it }
-        } else {
-            LegacyYouTubeLibrary.read(appContext, pin) { guard ->
-                val target = playlist.copy(id = LegacyYouTubeLibrary.pluginId(playlist.id))
-                LegacyYouTubeLibrary.detailWindow(playlist, target, page, pageSize) { p, n ->
-                    reviewedLegacyYouTubeDetail(target, p, n, guard)
-                }
-            }?.let { return it }
+        return readChannelCatalog("detail:${playlist.id.value}", page, pageSize,
+            native = { pin ->
+                val guest = if (!pin.session.isLoggedIn) guestCatalog.playlistDetail(playlist, page, pageSize) else null
+                guest ?: rawPlaylistDetail(playlist, page, pageSize, pin)
+            }, routes = playlistDetails,
+        ) { guard ->
+            val target = playlist.copy(id = LegacyYouTubeLibrary.pluginId(playlist.id))
+            LegacyYouTubeLibrary.detailWindow(playlist, target, page, pageSize) { p, n ->
+                reviewedLegacyYouTubeDetail(target, p, n, guard)
+            }
         }
-        return rawPlaylistDetail(playlist, page, pageSize, pin)
     }
 
     internal suspend fun rawPlaylistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int,
