@@ -12,7 +12,6 @@ import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicAccountSummary
 import com.lladlam.melox.core.music.model.MusicAlbumDetail
-import com.lladlam.melox.core.music.model.MusicAlbumRef
 import com.lladlam.melox.core.music.model.MusicAlbumSummary
 import com.lladlam.melox.core.music.model.MusicArtistDetail
 import com.lladlam.melox.core.music.model.MusicArtistRef
@@ -27,7 +26,6 @@ import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
-import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.provider.AccountProfileCapability
 import com.lladlam.melox.core.music.provider.ProviderAccountProfile
 import com.lladlam.melox.core.music.provider.AlbumCapability
@@ -59,7 +57,6 @@ import com.metrolist.innertube.models.SongItem
 import com.metrolist.innertube.models.YouTubeClient
 import com.metrolist.innertube.models.YTItem
 import com.metrolist.innertube.pages.ChartsPage
-import com.metrolist.innertube.pages.HomePage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -119,6 +116,7 @@ class YouTubeMusicProvider(
         "$value:${mutationGeneration.get()}:${YouTubeSessionStore.authFingerprint(appContext)}:${appContext.resources.configuration.locales[0].toLanguageTag()}"
 
     private val legacySearch = LegacyYouTubeSearch(appContext)
+    private val legacyHomeMedia = legacyYouTubeHomeMedia { YouTubeSessionStore.apply(appContext) }
 
     private val guestCatalog = ReviewedGuestCatalog(appContext, ReviewedMigrationPackages.youtube, {
         if (YouTubeSessionStore.read(appContext).isLoggedIn) null else Triple(YouTubeSessionStore.revision.value,
@@ -345,7 +343,7 @@ class YouTubeMusicProvider(
         rankingDirectory.page(scope, page, pageSize,
             reviewed = { guestCatalog.rankings(page, pageSize) },
             native = {
-                val rows = chartSections().mapNotNull { it.toRankingSummary() }
+                val rows = nativeRankingSummaries()
                 check(requestKey("rankings:$pageSize") == scope) { "YouTube Music 榜单已变更，请刷新" }
                 rows
             },
@@ -479,31 +477,12 @@ class YouTubeMusicProvider(
     ): MusicHomeFeed = withContext(Dispatchers.IO) {
         readYouTubeHomeShelves(playlistLimit, newSongLimit, rankingLimit,
             reviewed = { guestCatalog.home(playlistLimit, newSongLimit, rankingLimit) },
-            media = { nativeHomeMedia(playlistLimit, newSongLimit) },
-            charts = { chartSections().mapNotNull { it.toRankingSummary() } },
+            media = { legacyHomeMedia.read(playlistLimit, newSongLimit) },
+            charts = ::nativeRankingSummaries,
         )
     }
 
-    private suspend fun nativeHomeMedia(playlistLimit: Int, newSongLimit: Int): MusicHomeFeed {
-        YouTubeSessionStore.apply(appContext)
-        var home = YouTube.home().getOrThrow()
-        val playlists = mutableListOf<MusicPlaylistSummary>()
-        val songs = mutableListOf<MusicTrack>()
-        home.sections.forEach { section -> section.collect(playlists, songs) }
-        val visited = mutableSetOf<String>()
-        while ((playlists.distinctBy { it.id }.size < playlistLimit || songs.distinctBy { it.id }.size < newSongLimit) && visited.size < 8) {
-            val cursor = home.continuation ?: break
-            if (!visited.add(cursor)) break
-            val next = YouTube.home(continuation = cursor)
-            next.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            home = next.getOrNull() ?: break
-            home.sections.forEach { section -> section.collect(playlists, songs) }
-        }
-        return MusicHomeFeed(
-            recommendedPlaylists = playlists.distinctBy { it.id },
-            newSongs = songs.distinctBy { it.id },
-        )
-    }
+    private suspend fun nativeRankingSummaries() = chartSections().mapNotNull { it.toRankingSummary() }
 
     private suspend fun chartSections(): List<ChartsPage.ChartSection> {
         YouTubeSessionStore.apply(appContext)
@@ -631,28 +610,6 @@ class YouTubeMusicProvider(
         }
     }
 
-    private fun SongItem.toMusicTrack() = MusicTrack(
-        id = MusicResourceId(source, id),
-        title = title,
-        artists = artists.map { MusicArtistRef(it.id?.let { id -> MusicResourceId(source, id) }, it.name) },
-        album = album?.let { MusicAlbumRef(MusicResourceId(source, it.id), it.name) },
-        artworkUrl = thumbnail,
-        durationMs = duration?.takeIf { it > 0 }?.times(1000L),
-        availability = TrackAvailability.Playable,
-        providerMetadata = ProviderTrackMetadata.YouTube(videoId = id, setVideoId = setVideoId),
-        bestQuality = AudioQualityTier.High,
-        bestBitrate = 256_000,
-    )
-
-    private fun PlaylistItem.toPlaylistSummary() = MusicPlaylistSummary(
-        id = MusicResourceId(source, id),
-        title = title,
-        artworkUrl = thumbnail,
-        creatorName = author?.name,
-        trackCount = songCountText?.filter(Char::isDigit)?.toIntOrNull(),
-        isEditable = isEditable && id != LIKED_SONGS_PLAYLIST_ID,
-    )
-
     private fun AlbumItem.toAlbumSummary() = MusicAlbumSummary(
         id = MusicResourceId(source, browseId),
         title = title,
@@ -667,25 +624,6 @@ class YouTubeMusicProvider(
         artworkUrl = thumbnail,
     )
 
-    private fun HomePage.Section.collect(
-        playlists: MutableList<MusicPlaylistSummary>,
-        songs: MutableList<MusicTrack>,
-    ) {
-        items.forEach { item ->
-            when (item) {
-                is SongItem -> songs += item.toMusicTrack()
-                is PlaylistItem -> playlists += item.toPlaylistSummary()
-                is AlbumItem -> playlists += MusicPlaylistSummary(
-                    id = MusicResourceId(source, item.playlistId),
-                    title = item.title,
-                    artworkUrl = item.thumbnail,
-                    creatorName = item.artists?.joinToString(", ") { it.name },
-                )
-                else -> Unit
-            }
-        }
-    }
-
     private fun Artist.toArtistSummary() = MusicArtistSummary(
         id = MusicResourceId(source, id ?: name),
         name = name,
@@ -695,8 +633,6 @@ class YouTubeMusicProvider(
         private const val LIKED_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
         private const val SAVED_ALBUMS_BROWSE_ID = "FEmusic_liked_albums"
         private const val FOLLOWED_ARTISTS_BROWSE_ID = "FEmusic_library_corpus_track_artists"
-        /** YouTube Music's own liked-songs playlist. `YouTube.playlist` reads it by this id. */
-        private const val LIKED_SONGS_PLAYLIST_ID = "LM"
         private const val STREAM_URL_TTL_MS = 90 * 60 * 1_000L
     }
 }
