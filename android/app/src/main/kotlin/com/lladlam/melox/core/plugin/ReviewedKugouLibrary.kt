@@ -143,6 +143,6 @@ internal object ReviewedKugouLibrary {
             from += wireSize
         }
         pinned()
-        return JSONObject().put("summary", summary).put("windows", windows).put("total", total)
+        JSONObject().put("summary", summary).put("windows", windows).put("total", total)
     }
 }
