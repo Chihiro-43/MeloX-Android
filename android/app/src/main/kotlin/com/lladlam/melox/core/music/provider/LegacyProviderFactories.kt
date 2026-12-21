@@ -57,9 +57,7 @@ internal object LegacyProviderFactories {
             SourceId.fromBuiltIn(MusicSource.Kuwo) to { KuwoProviderRegistration.playbackSession(context).let {
                 listOf(it.userId, it.token).joinToString("|")
             } },
-            SourceId.fromBuiltIn(MusicSource.Jellyfin) to { JellyfinSessionStore.read(context).let { session ->
-                listOf(session.serverUrl, session.accessToken, session.userId).joinToString("|")
-            } },
+            SourceId.fromBuiltIn(MusicSource.Jellyfin) to { JellyfinSessionStore.snapshot(context).orEmpty() },
             SourceId.fromBuiltIn(MusicSource.Local) to { "local" },
             SourceId.fromBuiltIn(MusicSource.Qishui) to { QishuiSessionStore.read(context).let {
                 listOf(it.userId, it.sessionId, it.ticket, it.cookie, it.carDeviceId).joinToString("|")

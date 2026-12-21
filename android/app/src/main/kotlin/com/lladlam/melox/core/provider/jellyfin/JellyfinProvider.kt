@@ -20,7 +20,6 @@ import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.TrackAvailability
-import com.lladlam.melox.core.music.model.rank
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.PlaybackCapability
@@ -93,27 +92,15 @@ class JellyfinProvider(
     override suspend fun resolvePlayback(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution =
         withContext(Dispatchers.IO) {
             require(track.id.source == source) { "只能播放 Jellyfin 曲目" }
+            val app = context
+            val snapshot = app?.let(JellyfinSessionStore::snapshot)
             val session = requireSession()
-            // Ask the server to transcode down when the user selected a lower tier.
-            // Lossless and above are left uncapped because the Jellyfin library may
-            // contain hi-res masters that would otherwise be needlessly transcoded.
-            val bitrateCap = when (quality) {
-                AudioQualityTier.Standard -> 128_000
-                AudioQualityTier.High -> 320_000
-                else -> null
+            val current = if (app != null) {
+                { JellyfinSessionStore.snapshot(app) == snapshot }
+            } else {
+                { sessionProvider() == session }
             }
-            val url = buildString {
-                append("${session.baseUrl}/Audio/${track.id.value}/universal")
-                if (bitrateCap != null) append("?MaxStreamingBitrate=$bitrateCap")
-            }
-            val actual = listOfNotNull(track.bestQuality, quality).minBy { it.rank() }
-            PlaybackResolution.Playable(
-                url = url,
-                requestHeaders = mapOf("X-Emby-Token" to session.accessToken),
-                requestedQuality = quality,
-                actualQuality = actual,
-                format = "audio",
-            )
+            resolveJellyfinNativePlayback(track, quality, session, current)
         }
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument {
