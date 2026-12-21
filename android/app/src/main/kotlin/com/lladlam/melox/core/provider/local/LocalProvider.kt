@@ -101,11 +101,8 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
                 MusicPage(items, result.page, result.pageSize, result.total, result.hasMore)
             }?.let { return it }
         }
-        val normalized = query.trim().lowercase()
-        val all = repository.tracks().filter { record ->
-            normalized.isBlank() || listOf(record.title, record.displayName, record.artist, record.album)
-                .any { it.lowercase().contains(normalized) }
-        }
+        val keyword = query.trim()
+        val all = repository.tracks().filter { it.matchesSearch(keyword) }
         val from = ((safePage.toLong() - 1) * safeSize).coerceAtMost(all.size.toLong()).toInt()
         return MusicPage(
             items = all.drop(from).take(safeSize).map { it.toMusicTrack() },

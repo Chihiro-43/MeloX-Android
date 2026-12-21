@@ -106,11 +106,7 @@ internal class PluginLocalMedia(context: Context) : java.io.Closeable {
         require(query.length <= 1024 && page.toDouble() == page.toInt().toDouble() && page.toInt() > 0 &&
             size.toDouble() == size.toInt().toDouble() && size.toInt() in 1..100) { "INVALID_ARGUMENT" }
         val keyword = query.trim()
-        val records = repository.tracks().filter { record ->
-            listOf(record.recognizedTitle, record.recognizedArtist, record.recognizedAlbum,
-                record.title, record.displayName, record.artist, record.album)
-                .any { it?.contains(keyword, ignoreCase = true) == true }
-        }
+        val records = repository.tracks().filter { it.matchesSearch(keyword) }
         return page(records, page.toInt(), size.toInt(), ::track)
     }
 

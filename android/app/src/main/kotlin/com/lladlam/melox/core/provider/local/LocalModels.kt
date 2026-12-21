@@ -23,6 +23,11 @@ data class LocalTrackRecord(
     val recognizedArtworkUrl: String? = null,
     val cachedLyrics: LyricsDocument? = null,
 ) {
+    /** The host fallback and the plugin broker query the same offline index, without rewriting IDs. */
+    internal fun matchesSearch(keyword: String): Boolean =
+        keyword.isEmpty() || listOf(recognizedTitle, recognizedArtist, recognizedAlbum, title, displayName, artist, album)
+            .any { it?.contains(keyword, ignoreCase = true) == true }
+
     internal fun matchesFileSnapshot(other: LocalTrackRecord): Boolean =
         fileKey == other.fileKey && contentUri == other.contentUri && durationMs == other.durationMs &&
             sizeBytes == other.sizeBytes && lastModifiedMs == other.lastModifiedMs
