@@ -24,32 +24,43 @@ internal object LegacyKugouSearch {
     val standard = Binding(MusicSource.Kugou, "org.melox.kugou", hashFormat, setOf(STANDARD_GROUPED_DIGEST) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Kugou), "legacy_guest_search")
     val lite = Binding(MusicSource.KugouLite, "org.melox.kugou-lite", hashFormat, setOf(LITE_GROUPED_DIGEST) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.KugouLite), "legacy_guest_search")
 
-    suspend fun search(
-        context: Context?, binding: Binding, session: () -> KugouSession,
-        query: String, page: Int, pageSize: Int,
-    ): MusicPage<MusicTrack>? {
-        if (context == null || query.isBlank()) return null
-        val size = pageSize.coerceIn(1, 50)
-        binding.initialize(context)
-        if (!binding.enabled.value) return null
-        return withContext(Dispatchers.IO) {
-            val saved = session()
-            if (saved.token.isNotBlank()) return@withContext null
-            val registry = MeloXMusicProviders.create(context)
-            val plugin = registry[binding.source] as? PluginMusicProvider ?: return@withContext null
-            if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Search)) return@withContext null
-            fun current() = registry[binding.source] === plugin && binding.approved(plugin.archiveDigest) && session() == saved
-            try {
-                val safePage = page.coerceAtLeast(1)
-                val result = if (binding === lite) {
-                    loadLitePage(safePage, size) { index, limit -> plugin.searchSongs(query.trim(), index, limit, ::current) }
-                } else plugin.searchSongs(query.trim(), safePage, size, ::current)
-                if (result == null || result.items.isEmpty() || !current()) return@withContext null
-                result.copy(items = result.items.map { legacyTrack(binding, it) })
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
+    internal class GuestReader(
+        private val context: Context?,
+        private val binding: Binding,
+        private val session: () -> KugouSession,
+    ) {
+        private val pages = KugouGuestSearchPages<PluginMusicProvider>()
+
+        suspend fun search(
+            query: String, page: Int, pageSize: Int, native: suspend () -> MusicPage<MusicTrack>,
+        ): MusicPage<MusicTrack> {
+            val app = context ?: return native()
+            val keyword = query.trim()
+            if (keyword.isBlank()) return native()
+            val safePage = page.coerceAtLeast(1)
+            val size = pageSize.coerceIn(1, 50)
+            binding.initialize(app)
+            return withContext(Dispatchers.IO) {
+                val saved = session()
+                fun selected(): PluginMusicProvider? {
+                    if (!binding.enabled.value || saved.token.isNotBlank() || session() != saved) return null
+                    val plugin = MeloXMusicProviders.create(app)[binding.source] as? PluginMusicProvider ?: return null
+                    return plugin.takeIf { binding.approved(it.archiveDigest) && it.supports(MusicCapability.Search) }
+                }
+                pages.read(keyword, safePage, size, ::selected, native) { plugin ->
+                    fun current() = selected() === plugin
+                    try {
+                        val result = if (binding === lite) {
+                            loadLitePage(safePage, size) { index, limit -> plugin.searchSongs(keyword, index, limit, ::current) }
+                        } else plugin.searchSongs(keyword, safePage, size, ::current)
+                        if (result == null || (safePage == 1 && result.items.isEmpty()) || !current()) null
+                        else result.copy(items = result.items.map { legacyTrack(binding, it) })
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
             }
         }
     }

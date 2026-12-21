@@ -105,9 +105,10 @@ class KugouProvider(
         sessionProvider().takeIf { !it.isLoggedIn && it.token.isBlank() && it.userId == 0L }
     }) { LegacyKugouSearch.legacyTrack(LegacyKugouSearch.standard, it) }
 
+    private val guestSongs = LegacyKugouSearch.GuestReader(context, LegacyKugouSearch.standard, sessionProvider)
+
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
-        LegacyKugouSearch.search(context, LegacyKugouSearch.standard, sessionProvider, query, page, pageSize)
-            ?: api.searchSongs(query, page, pageSize)
+        guestSongs.search(query, page, pageSize) { api.searchSongs(query, page, pageSize) }
 
     override suspend fun searchPlaylists(
         query: String,
