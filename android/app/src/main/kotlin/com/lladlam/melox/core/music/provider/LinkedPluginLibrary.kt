@@ -2,6 +2,7 @@ package com.lladlam.melox.core.music.provider
 
 import android.content.Context
 import com.lladlam.melox.core.music.model.*
+import com.lladlam.melox.core.provider.kuwo.readKuwoLinkedPlaylists
 import com.lladlam.melox.core.plugin.PluginAccountVault
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.provider.qqmusic.QQMusicPlaylistWriteBoundary
@@ -73,9 +74,11 @@ internal object LinkedPluginLibrary {
         matchesGrant: (Map<String, String>) -> Boolean = { true },
         acceptsSelection: (PluginMusicProvider, String?) -> Boolean = { _, _ -> true }, user: () -> String?): MusicPage<MusicPlaylistSummary>? {
         if (page < 1 || size !in 1..200) return null
-        val limit = if (source == MusicSource.Kuwo) 100 else 50
         return read(context, source, user, matchesGrant, acceptsSelection = acceptsSelection) { binding, guard ->
-            val result = pluginPageWindow(page, size, limit) { p, n -> userPlaylists(p, n, guard) }
+            if (source == MusicSource.Kuwo) return@read readKuwoLinkedPlaylists(binding.source, binding::accepts, page, size) { p, n ->
+                userPlaylists(p, n, guard)
+            }
+            val result = pluginPageWindow(page, size, 50) { p, n -> userPlaylists(p, n, guard) }
             result.copy(items = result.items.map { row ->
                 require(row.id.sourceId == binding.source && binding.accepts(row.id.value))
                 row.copy(id = MusicResourceId(source, row.id.value), isEditable = null)
