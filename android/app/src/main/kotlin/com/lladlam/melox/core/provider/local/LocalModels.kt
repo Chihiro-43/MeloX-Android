@@ -51,6 +51,14 @@ data class LocalPlaylist(
     val name: String,
     val trackKeys: List<String> = emptyList(),
 ) {
+    /** Old cached detail pages have no member token. Never guess which duplicate the user meant. */
+    internal fun withoutUniqueTrack(fileKey: String): LocalPlaylist {
+        val position = trackKeys.indexOf(fileKey)
+        if (position < 0) return this
+        check(position == trackKeys.lastIndexOf(fileKey)) { "请刷新本地歌单以按成员移除" }
+        return copy(trackKeys = trackKeys.toMutableList().apply { removeAt(position) })
+    }
+
     internal fun withTrack(fileKey: String): LocalPlaylist =
         if (fileKey in trackKeys) this else copy(trackKeys = trackKeys + fileKey)
 }

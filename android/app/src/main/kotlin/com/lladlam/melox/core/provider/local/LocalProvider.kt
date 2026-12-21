@@ -330,7 +330,8 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
         }
         repository.transaction {
             repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
-                repository.savePlaylist(it.copy(trackKeys = it.trackKeys.filterNot { key -> key == track.id.value }))
+                val updated = it.withoutUniqueTrack(track.id.value)
+                if (updated !== it) repository.savePlaylist(updated)
             }
         }
     }
