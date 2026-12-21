@@ -29,7 +29,8 @@ internal object LegacyKugouSearch {
         private val binding: Binding,
         private val session: () -> KugouSession,
     ) {
-        private val pages = KugouGuestSearchPages<PluginMusicProvider>()
+        private val stamp = KugouSearchSessionStamp()
+        private val pages = KugouGuestSearchPages<PluginMusicProvider> { stamp.of(session()) }
 
         suspend fun search(
             query: String, page: Int, pageSize: Int, native: suspend () -> MusicPage<MusicTrack>,
@@ -41,14 +42,13 @@ internal object LegacyKugouSearch {
             val size = pageSize.coerceIn(1, 50)
             binding.initialize(app)
             return withContext(Dispatchers.IO) {
-                val saved = session()
                 fun selected(): PluginMusicProvider? {
-                    if (!binding.enabled.value || saved.token.isNotBlank() || session() != saved) return null
+                    if (!binding.enabled.value || session().token.isNotBlank()) return null
                     val plugin = MeloXMusicProviders.create(app)[binding.source] as? PluginMusicProvider ?: return null
                     return plugin.takeIf { binding.approved(it.archiveDigest) && it.supports(MusicCapability.Search) }
                 }
-                pages.read(keyword, safePage, size, ::selected, native) { plugin ->
-                    fun current() = selected() === plugin
+                pages.read(keyword, safePage, size, ::selected, native) { plugin, sessionCurrent ->
+                    fun current() = sessionCurrent() && selected() === plugin && sessionCurrent()
                     try {
                         val result = if (binding === lite) {
                             loadLitePage(safePage, size) { index, limit -> plugin.searchSongs(keyword, index, limit, ::current) }
