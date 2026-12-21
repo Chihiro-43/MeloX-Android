@@ -26,6 +26,7 @@ import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.CatalogSearchCapability
 import com.lladlam.melox.core.music.provider.FavoriteStateCapability
+import com.lladlam.melox.core.music.provider.FavoriteToggleCapability
 import com.lladlam.melox.core.music.provider.HomeFeedCapability
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
@@ -51,6 +52,7 @@ class QQMusicProvider(
     LyricsCapability,
     PlaybackCapability,
     FavoriteStateCapability,
+    FavoriteToggleCapability,
     HomeFeedCapability,
     UserLibraryCapability,
     AccountProfileCapability,
@@ -213,7 +215,7 @@ class QQMusicProvider(
         }
     }
 
-    internal suspend fun toggleFavorite(track: MusicTrack): Boolean {
+    override suspend fun toggleFavorite(track: MusicTrack): Boolean {
         val before = sessionProvider()
         val desired = !favoriteAt(track, before)
         setFavoriteAt(track, desired, before)

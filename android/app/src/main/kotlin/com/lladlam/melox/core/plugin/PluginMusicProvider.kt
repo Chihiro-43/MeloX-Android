@@ -15,7 +15,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 class PluginMusicProvider(val manifest: PluginManifest, private val runtime: PluginInvoker, internal val archiveDigest: String = "") :
     MusicProvider, CommunityCapability, RecommendationCapability, LibraryHistoryCapability, SubscriptionStatusCapability, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
     PlaylistCatalogCapability, AlbumCapability, ArtistCapability, RankingCatalogCapability, HomeFeedCapability,
-    UserLibraryCapability, LibraryCollectionCapability, FavoriteStateCapability, AuthenticationCapability, DownloadCapability,
+    UserLibraryCapability, LibraryCollectionCapability, FavoriteStateCapability, FavoriteToggleCapability, AuthenticationCapability, DownloadCapability,
     FallbackPlaybackCapability, PlaylistWriteCapability, PlaylistCreateCapability, PlaylistRenameCapability, PlaylistDeleteCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     override val sourceId = manifest.sourceId
     override val displayName = manifest.name
@@ -416,7 +416,14 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override suspend fun followedArtists(page: Int, pageSize: Int) = followedArtists(page, pageSize, null)
     internal suspend fun followedArtists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
         catalogPage(PluginCapability.UserLibrary, "followedArtists", null, page, pageSize, stillCurrent), page, pageSize, codec::artist)
-    internal suspend fun bindFavoriteInteraction(): (() -> Boolean)? {
+    override suspend fun toggleFavorite(track: MusicTrack): Boolean {
+        val guard = bindFavoriteInteraction()
+        val target = !isFavorite(track, guard)
+        setFavorite(track, target, guard)
+        return target
+    }
+
+    private suspend fun bindFavoriteInteraction(): (() -> Boolean)? {
         if (sourceId != ReviewedQQPlaylistWrite.binding.source) return null
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val host = runtime as? PluginRuntime ?: error("UNSUPPORTED_OPERATION")

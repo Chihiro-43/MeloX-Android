@@ -91,7 +91,7 @@ import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.remoteconfig.MeloXRemoteConfigPolicy
 import com.lladlam.melox.core.music.provider.FavoriteCapability
-import com.lladlam.melox.core.music.provider.FavoriteStateCapability
+import com.lladlam.melox.core.music.provider.toggleSystemControlFavorite
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 import com.lladlam.melox.core.music.provider.PlaylistCapability
@@ -3810,21 +3810,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
                 withContext(Dispatchers.IO) {
                     val track = buildMusicTrackFromMediaItem(item, identity)
-                    when (provider) {
-                        is com.lladlam.melox.core.provider.qqmusic.QQMusicProvider -> provider.toggleFavorite(track)
-                        is com.lladlam.melox.core.provider.jellyfin.JellyfinProvider -> provider.toggleFavorite(track)
-                        is com.lladlam.melox.core.plugin.PluginMusicProvider -> {
-                            val guard = provider.bindFavoriteInteraction()
-                            val target = !provider.isFavorite(track, guard)
-                            provider.setFavorite(track, target, guard)
-                            target
-                        }
-                        else -> {
-                            val liked = if (capability is FavoriteStateCapability) capability.isFavorite(track)
-                            else item.mediaMetadata.extras?.getBoolean(PlaybackTrackIdentity.IsFavoriteExtra) == true
-                            capability.setFavorite(track, !liked)
-                            !liked
-                        }
+                    capability.toggleSystemControlFavorite(track) {
+                        item.mediaMetadata.extras?.getBoolean(PlaybackTrackIdentity.IsFavoriteExtra) == true
                     }
                 }
             }

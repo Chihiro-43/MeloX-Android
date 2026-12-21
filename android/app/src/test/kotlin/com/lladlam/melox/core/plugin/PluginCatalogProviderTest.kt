@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.plugin
 
 import com.lladlam.melox.core.music.model.*
+import com.lladlam.melox.core.music.provider.toggleSystemControlFavorite
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -48,6 +49,27 @@ class PluginCatalogProviderTest {
         assertEquals(a.id, plugin.savedAlbums(1, 30).items.single().id)
         assertEquals(ar.id, plugin.followedArtists(1, 30).items.single().id)
         assertEquals(p.id, plugin.homeFeed(1, 1, 1).recommendedPlaylists.single().id)
+    }
+
+    @Test fun syntheticPluginToggleUsesOneReadAndOneWriteAndKeepsTheCapabilityGate() = runBlocking {
+        val track = MusicTrack(MusicResourceId(source, "track/1"), "Fixture", emptyList())
+        val calls = mutableListOf<String>()
+        val enabled = PluginMusicProvider(
+            PluginManifest(source, "Fixture", "1.0.0", 1, "index.js", setOf(PluginCapability.Favorites), emptySet()),
+            PluginInvoker { method, args ->
+                calls += method
+                assertEquals(track.id.value, args.getJSONObject(0).getString("id"))
+                when (method) {
+                    "isFavorite" -> "true"
+                    "setFavorite" -> { assertFalse(args.getBoolean(1)); "null" }
+                    else -> error(method)
+                }
+            },
+        )
+        assertFalse(enabled.toggleSystemControlFavorite(track) { error("Unexpected metadata fallback") })
+        assertEquals(listOf("isFavorite", "setFavorite"), calls)
+        val denied = provider(emptySet()) { error("Undeclared Favorites invoked the plugin") }
+        assertTrue(runCatching { denied.toggleSystemControlFavorite(track) { false } }.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test fun missingCapabilityNeverInvokesScriptAndCrossSourceInputIsRejected() = runBlocking {

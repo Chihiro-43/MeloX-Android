@@ -33,6 +33,7 @@ import com.lladlam.melox.core.music.provider.collectPlaylistPages
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.music.provider.FavoriteStateCapability
+import com.lladlam.melox.core.music.provider.FavoriteToggleCapability
 import com.lladlam.melox.core.music.provider.FavoriteTracksCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
@@ -48,7 +49,7 @@ class JellyfinProvider(
     httpClient: OkHttpClient,
     private val context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
-    ScopedCatalogTrackCollectionCapability, ScopedPlaylistCollectionCapability, UserLibraryCapability, FavoriteStateCapability, FavoriteTracksCapability,
+    ScopedCatalogTrackCollectionCapability, ScopedPlaylistCollectionCapability, UserLibraryCapability, FavoriteStateCapability, FavoriteToggleCapability, FavoriteTracksCapability,
     PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     private val api = JellyfinApiClient(httpClient)
 
@@ -302,7 +303,7 @@ class JellyfinProvider(
     override suspend fun isFavorite(track: MusicTrack): Boolean =
         withContext(Dispatchers.IO) { readFavorite(track, pinnedSession()) }
 
-    internal suspend fun toggleFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun toggleFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
         val lease = pinnedSession()
         toggleJellyfinFavorite(lease.current, read = { readFavorite(track, lease) }) { favorite ->
             writeFavorite(track, favorite, lease)
