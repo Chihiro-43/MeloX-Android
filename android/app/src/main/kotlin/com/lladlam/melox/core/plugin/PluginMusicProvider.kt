@@ -423,7 +423,8 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         return target
     }
 
-    private suspend fun bindFavoriteInteraction(): (() -> Boolean)? {
+    /** Retain the same guard between a dialog read and its later write. */
+    internal suspend fun bindFavoriteInteraction(): (() -> Boolean)? {
         if (sourceId != ReviewedQQPlaylistWrite.binding.source) return null
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val host = runtime as? PluginRuntime ?: error("UNSUPPORTED_OPERATION")
