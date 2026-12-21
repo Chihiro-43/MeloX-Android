@@ -2,6 +2,7 @@ package com.lladlam.melox.core.provider.youtubemusic
 
 import org.json.JSONObject
 import com.lladlam.melox.core.music.provider.ReviewedMediaSelection
+import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.music.provider.ReviewedGuestCatalog
 import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
 import android.content.Context
@@ -171,12 +172,32 @@ class YouTubeMusicProvider(
         )
     }
 
-    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
+    private val privateLists = YouTubePrivateListPages<PluginMusicProvider>()
+
+    private suspend fun <T : Any> readLibraryShelf(shelf: String, page: Int, size: Int,
+        native: suspend (YouTubeSessionStore.CatalogPin) -> T,
+        reviewed: suspend PluginMusicProvider.(() -> Boolean) -> T,
+    ): T = withContext(Dispatchers.IO) {
         val pin = YouTubeSessionStore.catalogPin(appContext)
-        return LegacyYouTubeLibrary.read(appContext, pin) { guard -> reviewedLegacyYouTubePlaylists(page, pageSize, guard) }?.let { result ->
-            result.copy(items = result.items.map { it.copy(id = LegacyYouTubeLibrary.legacy(it.id)) })
-        } ?: rawUserPlaylists(page, pageSize, pin)
+        // Raw credentials stay in the active call; only non-secret revisions/locale are retained.
+        fun scope(): YouTubePrivateListScope {
+            check(YouTubeSessionStore.current(appContext, pin)) { "YouTube Music 频道已切换，请刷新" }
+            return YouTubePrivateListScope(pin.revision, pin.expired, mutationGeneration.get(),
+                appContext.resources.configuration.locales[0].toLanguageTag())
+        }
+        privateLists.read(shelf, page, size, ::scope, { LegacyYouTubeLibrary.selected(appContext, pin) },
+            native = { native(pin) },
+            reviewed = { selected, current ->
+                LegacyYouTubeLibrary.read(appContext, pin, selected) { guard -> reviewed { current() && guard() } }
+            },
+        )
     }
+
+    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
+        readLibraryShelf("playlists", page, pageSize, { rawUserPlaylists(page, pageSize, it) }) { guard ->
+            val result = reviewedLegacyYouTubePlaylists(page, pageSize, guard)
+            result.copy(items = result.items.map { it.copy(id = LegacyYouTubeLibrary.legacy(it.id)) })
+        }
 
     internal suspend fun rawUserPlaylists(page: Int, pageSize: Int,
         pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext), current: () -> Boolean = { true }): MusicPage<MusicPlaylistSummary> =
@@ -223,25 +244,23 @@ class YouTubeMusicProvider(
         }
     }
 
-    override suspend fun savedAlbums(page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> {
-        val pin = YouTubeSessionStore.catalogPin(appContext)
-        return LegacyYouTubeLibrary.read(appContext, pin) { guard -> savedAlbums(page, pageSize, guard) }?.let { result ->
+    override suspend fun savedAlbums(page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> =
+        readLibraryShelf("albums", page, pageSize, { rawAlbums(page, pageSize, it) }) { guard ->
+            val result = savedAlbums(page, pageSize, guard)
             result.copy(items = result.items.map { row -> row.copy(id = LegacyYouTubeLibrary.legacy(row.id), artists = row.artists.map {
                 it.copy(id = it.id?.let(LegacyYouTubeLibrary::legacy))
             }) })
-        } ?: rawAlbums(page, pageSize, pin)
-    }
+        }
 
     internal suspend fun rawAlbums(page: Int, pageSize: Int,
         pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext), current: () -> Boolean = { true }): MusicPage<MusicAlbumSummary> =
         libraryPage(page, pageSize, SAVED_ALBUMS_BROWSE_ID, pin = pin, current = current) { (it as? AlbumItem)?.toAlbumSummary() }
 
-    override suspend fun followedArtists(page: Int, pageSize: Int): MusicPage<MusicArtistSummary> {
-        val pin = YouTubeSessionStore.catalogPin(appContext)
-        return LegacyYouTubeLibrary.read(appContext, pin) { guard -> followedArtists(page, pageSize, guard) }?.let { result ->
+    override suspend fun followedArtists(page: Int, pageSize: Int): MusicPage<MusicArtistSummary> =
+        readLibraryShelf("artists", page, pageSize, { rawArtists(page, pageSize, it) }) { guard ->
+            val result = followedArtists(page, pageSize, guard)
             result.copy(items = result.items.map { it.copy(id = LegacyYouTubeLibrary.legacy(it.id)) })
-        } ?: rawArtists(page, pageSize, pin)
-    }
+        }
 
     internal suspend fun rawArtists(page: Int, pageSize: Int,
         pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext), current: () -> Boolean = { true }): MusicPage<MusicArtistSummary> =

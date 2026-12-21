@@ -25,13 +25,18 @@ internal object LegacyYouTubeLibrary {
 
     fun playlistId(value: String): String = value.removePrefix("VL").also { require(binding.accepts(it)) }
 
-    suspend fun <T : Any> read(context: Context, pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(context),
-        action: suspend PluginMusicProvider.(() -> Boolean) -> T?): T? {
+    fun selected(context: Context, pin: YouTubeSessionStore.CatalogPin): PluginMusicProvider? {
         binding.initialize(context)
         if (!pin.session.isLoggedIn || pin.expired || !binding.enabled.value) return null
+        val plugin = MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider ?: return null
+        return plugin.takeIf { binding.approved(it.archiveDigest) && PluginCapability.UserLibrary in it.manifest.capabilities }
+    }
+
+    suspend fun <T : Any> read(context: Context, pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(context),
+        expected: PluginMusicProvider? = null, action: suspend PluginMusicProvider.(() -> Boolean) -> T?): T? {
+        val plugin = selected(context, pin) ?: return null
+        if (expected != null && expected !== plugin) return null
         val registry = MeloXMusicProviders.create(context)
-        val plugin = registry[binding.source] as? PluginMusicProvider ?: return null
-        if (!binding.approved(plugin.archiveDigest) || PluginCapability.UserLibrary !in plugin.manifest.capabilities) return null
         fun current() = registry[binding.source] === plugin && binding.approved(plugin.archiveDigest) &&
             YouTubeSessionStore.current(context, pin)
         check(current()) { "YouTube Music 频道已切换，请刷新" }
