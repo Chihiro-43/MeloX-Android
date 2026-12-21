@@ -2,8 +2,6 @@ package com.lladlam.melox.core.music.provider
 
 import android.content.Context
 import androidx.compose.runtime.mutableIntStateOf
-import com.lladlam.melox.core.account.NeteaseSessionStore
-import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MeloXTrackJson
@@ -16,8 +14,8 @@ import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.model.rank
-import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.core.provider.jellyfin.JellyfinProvider
+import com.lladlam.melox.core.provider.netease.toLegacyNeteaseFavorite
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -164,24 +162,7 @@ object MeloXUnifiedFavorites {
         return report
     }
 
-    fun fromNetease(song: SearchSong): MusicTrack = MusicTrack(
-        id = MusicResourceId(MusicSource.Netease, song.id.toString()),
-        title = song.name,
-        artists = song.artists.split(" / ")
-            .map(String::trim)
-            .filter(String::isNotBlank)
-            .map { MusicArtistRef(name = it) }
-            .ifEmpty { listOf(MusicArtistRef(name = "未知歌手")) },
-        album = song.album.takeIf(String::isNotBlank)?.let {
-            MusicAlbumRef(name = it, artworkUrl = song.artworkUrl)
-        },
-        artworkUrl = song.artworkUrl,
-        durationMs = song.durationMs.takeIf { it > 0L },
-        availability = TrackAvailability.Playable,
-        providerMetadata = ProviderTrackMetadata.Netease(song.id),
-        bestQuality = song.bestQuality,
-        bestBitrate = song.bestBitrate,
-    )
+    fun fromNetease(song: SearchSong): MusicTrack = song.toLegacyNeteaseFavorite()
 
     private suspend fun loadFavorites(context: Context, source: MusicSource): List<MusicTrack> = when (source) {
         MusicSource.Netease -> loadNeteaseFavorites(context)
@@ -194,14 +175,9 @@ object MeloXUnifiedFavorites {
     }
 
     private suspend fun loadNeteaseFavorites(context: Context): List<MusicTrack> {
-        val cookie = NeteaseSessionStore.readCookie(context)
-        if (!NeteaseSessionStore.containsMusicU(cookie)) error("请先登录网易云音乐")
-        val client = NeteaseLibraryClient(cookieProvider = { cookie })
-        val profile = NeteaseSearchClient(cookieProvider = { cookie }).accountProfile()
-        val ids = client.likedSongIdsBlocking(profile.userId)
-        return ids.chunked(100)
-            .flatMap { chunk -> client.songDetailsBlocking(chunk) }
-            .map(::fromNetease)
+        val provider = MeloXMusicProviders.create(context)[MusicSource.Netease] as? FavoriteTracksCapability
+            ?: error("网易云当前不提供收藏曲目读取")
+        return provider.favoriteTracks()
     }
 
     private suspend fun loadProviderFavorites(context: Context, source: MusicSource): List<MusicTrack> {

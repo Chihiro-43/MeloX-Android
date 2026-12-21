@@ -16,6 +16,7 @@ import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
+import com.lladlam.melox.core.music.provider.FavoriteTracksCapability
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
 import com.lladlam.melox.core.music.provider.MusicCapability
@@ -36,7 +37,7 @@ class NeteaseProvider(
     private val cookieProvider: () -> String = { "" },
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
     private val context: Context? = null,
-) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability {
+) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability, FavoriteTracksCapability {
     override val source: MusicSource = MusicSource.Netease
     override val displayName: String = source.displayName
     override val capabilities: Set<MusicCapability> = setOf(
@@ -111,6 +112,22 @@ class NeteaseProvider(
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument =
         searchClient.lyrics(track.requireNeteaseId())
+
+    override suspend fun favoriteTracks(): List<MusicTrack> = withContext(Dispatchers.IO) {
+        withNeteaseLibrarySession(cookieProvider) { currentCookie ->
+            val cookie = currentCookie()
+            check(NeteaseSessionStore.containsMusicU(cookie)) { "请先登录网易云音乐" }
+            val user = searchClient.accountProfile(cookie).userId
+            currentCookie()
+            val migration = LegacyNeteaseCommunity(context, currentCookie)
+            val native = NeteaseLibraryClient(currentCookie, httpClient, context)
+            readNeteaseFavoriteTracks(
+                pluginIds = { migration.favorites(user) },
+                nativeIds = { native.likedSongIdsBlocking(user) },
+                details = { ids -> currentCookie(); native.songDetailsBlocking(ids) },
+            )
+        }
+    }
 
     override suspend fun aggregationTracks(page: Int, pageSize: Int): MusicPage<MusicTrack> =
         withContext(Dispatchers.IO) {
