@@ -157,7 +157,11 @@ class JellyfinProvider(
         withPlaylistPages(playlist, pageSize) { load -> load(page.coerceAtLeast(1)) }
 
     override suspend fun playlistCollection(playlist: MusicPlaylistSummary, pageSize: Int): MusicPlaylistDetail =
-        withPlaylistPages(playlist, pageSize.coerceIn(1, 200)) { load -> collectPlaylistPages(playlist, load) }
+        withPlaylistPages(playlist, pageSize.coerceIn(1, 200)) { load ->
+            // A fresh validator per attempt lets an obsolete plugin pass be discarded wholesale.
+            val validator = JellyfinPlaylistConsistency()
+            collectPlaylistPages(playlist) { page -> load(page).also(validator::checkPage) }
+        }
 
     private suspend fun <T : Any> withPlaylistPages(
         playlist: MusicPlaylistSummary, pageSize: Int, collect: suspend (suspend (Int) -> MusicPlaylistDetail) -> T,
