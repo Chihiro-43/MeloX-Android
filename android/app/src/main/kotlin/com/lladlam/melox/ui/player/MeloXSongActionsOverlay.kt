@@ -75,6 +75,7 @@ import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.provider.readSourceFavoriteState
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 import com.lladlam.melox.core.network.MeloXCommentRepliesPage
 import com.lladlam.melox.core.network.MeloXListenTogetherRoom
@@ -257,9 +258,7 @@ fun MeloXSongActionsOverlay(
             return@LaunchedEffect
         }
         runCatching {
-            val profile = account.accountProfile()
-            val ids = withContext(Dispatchers.IO) { library.likedSongIdsBlocking(profile.userId) }
-            liked = song.id in ids
+            liked = readSourceFavoriteState(app, MusicResourceId(MusicSource.Netease, song.id.toString()))
         }
     }
     LaunchedEffect(visible, playbackState != null) { if (!visible) return@LaunchedEffect; if (playbackState != null) MeloXListenTogetherCoordinator.ensureStarted(app) }

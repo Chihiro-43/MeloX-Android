@@ -15,11 +15,11 @@ class NeteaseFavoriteTracksTest {
         durationMs = 15000L, bestQuality = AudioQualityTier.Lossless, bestBitrate = 1200000)
 
     @Test fun pluginMembershipIsSelectedAndLegacyTrackFieldsAreRetained() = runBlocking {
-        val track = readNeteaseFavoriteTracks(
+        val track = NeteaseFavoriteCatalog(
             pluginIds = { listOf(42L) },
             nativeIds = { error("unexpected native membership read") },
             details = { ids -> ids.map(::row) },
-        ).single()
+        ).tracks().single()
         assertEquals(MusicResourceId(MusicSource.Netease, "42"), track.id)
         assertEquals(ProviderTrackMetadata.Netease(42), track.providerMetadata)
         assertEquals(listOf("A", "B"), track.artists.map { it.name })
@@ -30,23 +30,42 @@ class NeteaseFavoriteTracksTest {
     }
 
     @Test fun pluginCanReportAnAuthoritativelyEmptyCollection() = runBlocking {
-        val tracks = readNeteaseFavoriteTracks(
+        val tracks = NeteaseFavoriteCatalog(
             pluginIds = { emptyList() },
             nativeIds = { error("unexpected native membership read") },
             details = { error("no IDs to hydrate") },
-        )
+        ).tracks()
         assertTrue(tracks.isEmpty())
     }
 
     @Test fun noPluginUsesTheOriginalHundredItemBatchesAndLegacyOrdering() = runBlocking {
         val ids = (1L..105L).toList()
         val batches = mutableListOf<List<Long>>()
-        val tracks = readNeteaseFavoriteTracks(
+        val tracks = NeteaseFavoriteCatalog(
             pluginIds = { null },
             nativeIds = { ids },
             details = { batch -> batches += batch; batch.map(::row) },
-        )
+        ).tracks()
         assertEquals(ids.chunked(100), batches)
         assertEquals(ids.map(Long::toString), tracks.map { it.id.value })
+    }
+
+    @Test fun membershipDoesNotDownloadTrackDetailsOrReadNativeMembershipOnAPluginMiss() = runBlocking {
+        val reader = NeteaseFavoriteCatalog(
+            pluginIds = { listOf(42L) },
+            nativeIds = { error("unexpected native membership lookup") },
+            details = { error("unexpected track hydration") },
+        )
+        assertTrue(reader.contains(42L))
+        assertEquals(false, reader.contains(7L))
+    }
+
+    @Test fun membershipUsesLegacyIdsWhenPluginIsUnavailable() = runBlocking {
+        val reader = NeteaseFavoriteCatalog(
+            pluginIds = { null },
+            nativeIds = { listOf(9L) },
+            details = { error("unexpected track hydration") },
+        )
+        assertTrue(reader.contains(9L))
     }
 }

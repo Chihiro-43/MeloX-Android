@@ -16,6 +16,7 @@ import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
+import com.lladlam.melox.core.music.provider.FavoriteMembershipReadCapability
 import com.lladlam.melox.core.music.provider.FavoriteTracksCapability
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
@@ -38,7 +39,7 @@ class NeteaseProvider(
     private val cookieProvider: () -> String = { "" },
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
     private val context: Context? = null,
-) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability, FavoriteTracksCapability {
+) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability, FavoriteTracksCapability, FavoriteMembershipReadCapability {
     override val source: MusicSource = MusicSource.Netease
     override val displayName: String = source.displayName
     override val capabilities: Set<MusicCapability> = setOf(
@@ -121,7 +122,15 @@ class NeteaseProvider(
     override suspend fun lyrics(track: MusicTrack): LyricsDocument =
         searchClient.lyrics(track.requireNeteaseId())
 
-    override suspend fun favoriteTracks(): List<MusicTrack> = withContext(Dispatchers.IO) {
+    override suspend fun favoriteTracks(): List<MusicTrack> = withFavorites { tracks() }
+
+    override suspend fun containsFavoriteTrack(id: MusicResourceId): Boolean {
+        require(id.sourceId.builtIn == MusicSource.Netease)
+        val numeric = requireNotNull(id.value.toLongOrNull()?.takeIf { it > 0L })
+        return withFavorites { contains(numeric) }
+    }
+
+    private suspend fun <T> withFavorites(read: suspend NeteaseFavoriteCatalog.() -> T): T = withContext(Dispatchers.IO) {
         withNeteaseLibrarySession(cookieProvider) { currentCookie ->
             val cookie = currentCookie()
             check(NeteaseSessionStore.containsMusicU(cookie)) { "请先登录网易云音乐" }
@@ -129,11 +138,11 @@ class NeteaseProvider(
             currentCookie()
             val migration = LegacyNeteaseCommunity(context, currentCookie)
             val native = NeteaseLibraryClient(currentCookie, httpClient, context)
-            readNeteaseFavoriteTracks(
+            NeteaseFavoriteCatalog(
                 pluginIds = { migration.favorites(user) },
                 nativeIds = { native.likedSongIdsBlocking(user) },
                 details = { ids -> currentCookie(); native.songDetailsBlocking(ids) },
-            )
+            ).read()
         }
     }
 

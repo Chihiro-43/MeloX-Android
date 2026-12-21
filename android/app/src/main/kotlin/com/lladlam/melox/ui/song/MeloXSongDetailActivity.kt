@@ -39,7 +39,9 @@ import coil3.compose.AsyncImage
 import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
-import com.lladlam.melox.core.library.NeteaseLibraryClient
+import com.lladlam.melox.core.music.model.MusicResourceId
+import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.provider.readSourceFavoriteState
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 import com.lladlam.melox.core.network.NeteaseFavoriteSync
@@ -55,9 +57,7 @@ import com.lladlam.melox.ui.glass.MeloXPinnedListPage
 import com.lladlam.melox.ui.prepareMeloXPageWindow
 import com.lladlam.melox.ui.startMeloXPage
 import com.lladlam.melox.ui.theme.MeloXTheme
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Standalone song information page, matching iOS `SongDetailView`. */
 class MeloXSongDetailActivity : ComponentActivity() {
@@ -147,13 +147,7 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
             return@LaunchedEffect
         }
         runCatching {
-            withContext(Dispatchers.IO) {
-                val session = NeteaseSessionStore(app)
-                if (session.profile == null) session.refreshProfile()
-                val userId = session.profile?.userId ?: return@withContext null
-                val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext)
-                client.likedSongIdsBlocking(userId).contains(song.id)
-            }
+            readSourceFavoriteState(app, MusicResourceId(MusicSource.Netease, song.id.toString()))
         }.onSuccess { if (generation == favoriteGeneration) liked = it }
     }
 

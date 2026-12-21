@@ -128,7 +128,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import com.lladlam.melox.core.account.NeteaseSessionStore
-import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.music.model.MusicAlbumRef
 import com.lladlam.melox.core.music.model.MusicArtistRef
 import com.lladlam.melox.core.music.model.MusicResourceId
@@ -136,11 +135,11 @@ import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
+import com.lladlam.melox.core.music.provider.readSourceFavoriteState
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseRequestException
-import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import com.lladlam.melox.playback.PlaybackTrackIdentity
 
@@ -2426,10 +2425,6 @@ private fun rememberTrackFavorite(state: MeloXPlaybackUiState): MeloXTrackFavori
             )
         }
     }
-    val cookieProvider = remember(app) { { NeteaseSessionStore.readCookie(app) } }
-    val library = remember(app) { NeteaseLibraryClient(cookieProvider = cookieProvider, context = app) }
-    // ⚠ ops（NeteaseMusicOperationsClient）已移除：收藏写入统一走 NeteaseFavoriteSync。
-    val account = remember(app) { NeteaseSearchClient(cookieProvider = cookieProvider) }
     val scope = rememberCoroutineScope()
 
     // ★ 用显式 State 而不是 `var by remember { mutableStateOf(...) }` 委托 —— 委托属性
@@ -2462,8 +2457,7 @@ private fun rememberTrackFavorite(state: MeloXPlaybackUiState): MeloXTrackFavori
             ?.value?.toLongOrNull() ?: return@LaunchedEffect
         val querySeqAtStart = seqState.value
         runCatching {
-            val profile = account.accountProfile()
-            withContext(Dispatchers.IO) { library.likedSongIdsBlocking(profile.userId) }.contains(id)
+            readSourceFavoriteState(app, MusicResourceId(MusicSource.Netease, id.toString()))
         }.onSuccess {
             // 查询期间若用户已 tap 过（seq 变了），结果作废 —— 不能让「服务器旧值」
             //   抹掉「用户刚点的乐观状态」，这是「点了几次之后按钮没反应」的核心根因。

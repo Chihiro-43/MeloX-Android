@@ -11,13 +11,20 @@ import com.lladlam.melox.core.music.model.TrackAvailability
 
 // The approved account-matched plugin can supply favorite membership. Song details
 // still use the existing host reader; a successful empty plugin list needs no requests.
-internal suspend fun readNeteaseFavoriteTracks(
-    pluginIds: suspend () -> List<Long>?,
-    nativeIds: () -> List<Long>,
-    details: (List<Long>) -> List<SearchSong>,
-): List<MusicTrack> {
-    val ids = pluginIds() ?: nativeIds()
-    return ids.chunked(100).flatMap(details).map(SearchSong::toLegacyNeteaseFavorite)
+internal class NeteaseFavoriteCatalog(
+    private val pluginIds: suspend () -> List<Long>?,
+    private val nativeIds: () -> List<Long>,
+    private val details: (List<Long>) -> List<SearchSong>,
+) {
+    private suspend fun ids(): List<Long> = pluginIds() ?: nativeIds()
+
+    suspend fun tracks(): List<MusicTrack> =
+        ids().chunked(100).flatMap(details).map(SearchSong::toLegacyNeteaseFavorite)
+
+    suspend fun contains(songId: Long): Boolean {
+        require(songId > 0L)
+        return songId in ids()
+    }
 }
 
 internal fun SearchSong.toLegacyNeteaseFavorite(): MusicTrack = MusicTrack(
