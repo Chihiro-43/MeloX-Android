@@ -92,24 +92,27 @@ class QishuiProvider(
         } else compatibilityPlaylistDetail(playlist, page, pageSize, before)
     }
 
-    private suspend fun compatibilityPlaylistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int,
-        before: QishuiSession): MusicPlaylistDetail {
-        check(sessionProvider() == before) { "CANCELLED" }
-        if (before.ticket.isNotBlank()) {
-            try {
-                val detail = carApi.playlistDetail(playlist, page, pageSize)
-                // 车机空列表但声明有曲目时才回退 luna（公开歌单 luna 仍可用）。
-                if (detail.tracks.isNotEmpty() || (detail.total ?: 0L) <= 0L) return detail
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                if (page > 1 || sessionProvider() != before) throw e
-                // 回退 luna
-            }
-        }
-        return legacyPlaylist?.load(playlist, page, pageSize) { snapshot -> api.playlist(playlist, page, pageSize, snapshot) }
-            ?: api.playlist(playlist, page, pageSize)
+    private data class ReadKey(val playlist: MusicResourceId?, val size: Int)
+    private val compatibilityReads = QishuiReadRoutePin<ReadKey, QishuiSession>(sessionProvider, QishuiSessionStore::carRevision)
+
+    private suspend fun compatibilityPlaylistDetail(
+        playlist: MusicPlaylistSummary, page: Int, pageSize: Int, before: QishuiSession,
+    ): MusicPlaylistDetail {
+        val size = pageSize.coerceIn(1, 100)
+        return compatibilityReads.read(
+            key = ReadKey(playlist.id, size), page = page, expected = before,
+            hasCar = before.ticket.isNotBlank(), canFallbackToPc = true,
+            acceptCarFirstPage = { it.tracks.isNotEmpty() || (it.total ?: 0L) <= 0L },
+            car = { current -> carApi.playlistDetail(playlist, page, size, current = current) },
+            pc = {
+                legacyPlaylist?.load(playlist, page, size) { snapshot ->
+                    check(snapshot == before) { "CANCELLED" }
+                    api.playlist(playlist, page, size, snapshot)
+                } ?: api.playlist(playlist, page, size, before)
+            },
+        )
     }
+
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
         require(track.id.sourceId.builtIn == source)
         val current = LegacyQishuiFavorite.pin(context, sessionProvider(), sessionProvider)
@@ -190,19 +193,18 @@ class QishuiProvider(
     }
 
     private suspend fun compatibilityUserPlaylists(page: Int, pageSize: Int, before: QishuiSession): MusicPage<MusicPlaylistSummary> {
-        // 车机 OAuth 下 PC 账号接口不支持车机票据。
-        check(sessionProvider() == before) { "CANCELLED" }
-        if (before.ticket.isNotBlank()) {
-            try {
-                return carApi.userPlaylists(page, pageSize)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                if (page > 1 || sessionProvider() != before || before.sessionId.isBlank()) throw e
-                // 车机不可用时回退 luna/pc（仍可能对老 sessionid 有效）。
-            }
-        }
-        return LegacyQishuiLibrary.playlists(context, sessionProvider, page, pageSize) ?: api.userPlaylists(page, pageSize)
+        val size = pageSize.coerceIn(1, 100)
+        return compatibilityReads.read(
+            key = ReadKey(null, size), page = page, expected = before,
+            hasCar = before.ticket.isNotBlank(), canFallbackToPc = before.sessionId.isNotBlank(),
+            allowColdPcPage = true,
+            car = { current -> carApi.userPlaylists(page, size, current) },
+            pc = {
+                val currentSession = { sessionProvider().also { check(it == before) { "CANCELLED" } } }
+                LegacyQishuiLibrary.playlists(context, currentSession, page, size)
+                    ?: api.userPlaylists(page, size, before)
+            },
+        )
     }
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument {

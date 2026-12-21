@@ -153,10 +153,12 @@ internal class QishuiApiClient(
             subtitle = if (user.optBoolean("is_vip")) "汽水音乐 VIP" else "汽水音乐")
     }
 
-    suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
-        if (!sessionProvider().isLoggedIn) throw IOException("请先登录汽水音乐")
+    suspend fun userPlaylists(
+        page: Int, pageSize: Int, session: QishuiSession = sessionProvider(),
+    ): MusicPage<MusicPlaylistSummary> {
+        if (!session.isLoggedIn) throw IOException("请先登录汽水音乐")
         val size = pageSize.coerceIn(1, 100)
-        val response = request("/luna/pc/me/playlist", mapOf("aid" to "386088", "iid" to "27960026095955", "version_code" to "30020100"))
+        val response = request("/luna/pc/me/playlist", mapOf("aid" to "386088", "iid" to "27960026095955", "version_code" to "30020100"), session = session)
         val all = QishuiParsing.objects(response.optJSONArray("playlists")).mapNotNull(QishuiParsing::playlist).distinctBy { it.id }
         return MusicPage(all.drop(((page - 1L) * size).coerceIn(0, all.size.toLong()).toInt()).take(size), page, size, all.size.toLong())
     }
