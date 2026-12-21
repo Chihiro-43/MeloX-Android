@@ -1,7 +1,6 @@
 package com.lladlam.melox.core.provider.bilibili
 
 import android.content.Context
-import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicAccountSummary
 import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicPlaylistDetail
@@ -9,8 +8,6 @@ import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
-import com.lladlam.melox.core.music.model.ProviderTrackMetadata
-import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.plugin.PluginAccountVault
@@ -28,7 +25,7 @@ internal object LegacyBilibiliSearch {
         "281274c59561fae18794844e90b5b7e22fb8c4decefa7490a6abdc1fd353b1b1",
         FOLDER_RELEASE, DETAIL_RELEASE,
     ) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)
-    private val resourcePattern = Regex("BV[A-Za-z0-9]{10}:[1-9][0-9]{0,15}")
+    private val resourcePattern = BilibiliLegacyCatalogTrack.identity
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests,
         preferenceSuffix = "legacy_guest_search",
@@ -239,15 +236,5 @@ internal object LegacyBilibiliSearch {
         return MusicPage(tracks, page, pageSize, hasMore = hasMore)
     }
 
-    private fun legacyTrack(track: MusicTrack): MusicTrack {
-        require(track.id.sourceId == binding.source && binding.accepts(track.id.value))
-        val (bvid, cid) = requireNotNull(BilibiliProvider.parseIdentity(track.id.value))
-        return track.copy(
-            id = MusicResourceId(binding.legacy, track.id.value),
-            availability = TrackAvailability.Playable,
-            providerMetadata = ProviderTrackMetadata.Bilibili(bvid, cid),
-            bestQuality = AudioQualityTier.High,
-            bestBitrate = 192_000,
-        )
-    }
+    private fun legacyTrack(track: MusicTrack): MusicTrack = BilibiliLegacyCatalogTrack.project(track, binding.source)
 }
