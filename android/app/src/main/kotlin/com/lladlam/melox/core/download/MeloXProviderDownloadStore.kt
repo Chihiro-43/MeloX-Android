@@ -376,14 +376,16 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     private suspend fun resolveAndDownload(track: MusicTrack, quality: AudioQualityTier,
         provider: MusicProvider, accountScope: String?): ReceivedAudio {
         var retried = false
+        var nativeJellyfinOnly = false
         while (true) {
             check(downloadAccountScope(track.id) == accountScope) { "DOWNLOAD_ACCOUNT_CHANGED" }
             val jellyfin = track.id.sourceId.builtIn == MusicSource.Jellyfin
             val snapshot = if (jellyfin) JellyfinSessionStore.snapshot(app) else null
             var route: ReviewedDownloadRoute? = null
             val resolution = kotlinx.coroutines.withTimeoutOrNull(30_000L) {
-                route = if (jellyfin) LegacyJellyfinSearch.resolveDownload(app, track, quality)
-                    else ReviewedMediaRoutes.resolve(app, track, quality)
+                route = if (jellyfin) {
+                    if (nativeJellyfinOnly) null else LegacyJellyfinSearch.resolveDownload(app, track, quality)
+                } else ReviewedMediaRoutes.resolve(app, track, quality)
                 route?.resolution ?: when {
                     provider is PluginMusicProvider -> {
                         check(provider.supports(MusicCapability.Download)) { "UNSUPPORTED_OPERATION" }
@@ -412,7 +414,6 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     playable.nativeMediaCurrent?.invoke() != false &&
                     (playable.nativeMediaCurrent == null || downloadAccountScope(track.id) == accountScope)
             }
-            check(current() && downloadAccountScope(track.id) == accountScope) { "DOWNLOAD_ACCOUNT_CHANGED" }
             val destination = File(directory, "${digest(key(track.id))}.${extensionFor(playable.format)}")
             val job = kotlinx.coroutines.currentCoroutineContext()[Job]!!
             val idKey = key(track.id)
@@ -433,13 +434,28 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 }
             }
             try {
+                check(current() && downloadAccountScope(track.id) == accountScope) { "DOWNLOAD_ACCOUNT_CHANGED" }
                 kotlinx.coroutines.runInterruptible {
                     // Keep the legacy file/index key. Only the selected plugin may open its credentialed URL.
                     download(track.id, playable, destination, transport, quality,
                         if (selected == null && playable.nativeMediaCurrent == null) accountScope else null, { job.isActive && current() }, onProgress)
                 }
+                check(current()) { "DOWNLOAD_ACCOUNT_CHANGED" }
                 return ReceivedAudio(playable, destination, current)
-            } catch (rejected: PluginDownloadTransfer.AccessRejected) {
+            } catch (failure: Exception) {
+                job.ensureActive()
+                if (jellyfin && shouldRestartJellyfinDownload(
+                        failure, nativeJellyfinOnly, selected?.current,
+                        sameSession = { JellyfinSessionStore.snapshot(app) == snapshot && downloadAccountScope(track.id) == accountScope },
+                    )) {
+                    // A transfer may have promoted the file just before its route expired.
+                    // Nothing has been added to the offline index yet; discard only this attempt.
+                    PluginDownloadTransfer.clear(destination)
+                    check(!destination.exists() || destination.delete()) { "PERSISTENCE_FAILED" }
+                    nativeJellyfinOnly = true
+                    continue
+                }
+                val rejected = failure as? PluginDownloadTransfer.AccessRejected ?: throw failure
                 val plugin = provider as? com.lladlam.melox.core.plugin.PluginMusicProvider ?: throw rejected
                 if (retried || plugin.manifest.authentication?.type != "oauth2Pkce" || playable.credentialReference != "active") throw rejected
                 plugin.requestAuthorizationRefresh()
