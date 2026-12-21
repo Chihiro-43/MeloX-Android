@@ -161,27 +161,19 @@ internal class ReviewedGuestCatalog(
     // plugin prefix with the native full list, even when a continuation fails.
     suspend fun fullAlbum(row: MusicAlbumSummary) = read(MusicCapability.Albums, "albumAll", row.id.value, 1, 100) { guard ->
         val target = row.copy(id = external(row.id))
-        val tracks = mutableListOf<MusicTrack>()
-        var page = 1
-        do {
-            val part = albumDetail(target, page++, 100, guard)
-            tracks += part.tracks.map(track)
-            require(part.hasMore != true || (part.tracks.isNotEmpty() && page <= 20))
-        } while (part.hasMore == true)
-        require(tracks.isNotEmpty())
-        MusicAlbumDetail(row, tracks, tracks.size.toLong(), false)
+        val result = completeCatalogDetail { page, size ->
+            val part = albumDetail(target, page, size, guard)
+            CatalogDetailSlice(album(part.summary), part.tracks.map(track), part.totalTracks, requireNotNull(part.hasMore))
+        }
+        MusicAlbumDetail(result.summary, result.items, result.items.size.toLong(), hasMore = false)
     }
     suspend fun fullArtist(row: MusicArtistSummary) = read(MusicCapability.Artists, "artistAll", row.id.value, 1, 100) { guard ->
         val target = row.copy(id = external(row.id))
-        val tracks = mutableListOf<MusicTrack>()
-        var page = 1
-        do {
-            val part = artistDetail(target, page++, 100, guard)
-            tracks += part.tracks.map(track)
-            require(part.hasMore != true || (part.tracks.isNotEmpty() && page <= 20))
-        } while (part.hasMore == true)
-        require(tracks.isNotEmpty())
-        MusicArtistDetail(row, tracks, tracks.size.toLong(), false)
+        val result = completeCatalogDetail { page, size ->
+            val part = artistDetail(target, page, size, guard)
+            CatalogDetailSlice(artist(part.summary), part.tracks.map(track), part.totalTracks, requireNotNull(part.hasMore))
+        }
+        MusicArtistDetail(result.summary, result.items, result.items.size.toLong(), hasMore = false)
     }
     suspend fun rankings(page: Int, size: Int) = read(MusicCapability.Rankings, "rankings", "", page, size) { guard ->
         val result = catalogWindow(page, size, 30) { p, n -> rankings(p, n, guard) }
