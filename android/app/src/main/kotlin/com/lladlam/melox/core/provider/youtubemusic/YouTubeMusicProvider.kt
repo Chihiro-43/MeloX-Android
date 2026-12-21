@@ -44,7 +44,7 @@ import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.PlaylistSubscribeCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
-import com.lladlam.melox.core.music.provider.RankingCapability
+import com.lladlam.melox.core.music.provider.RankingCatalogCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.music.provider.loadAllPlaylistTracks
@@ -78,7 +78,7 @@ class YouTubeMusicProvider(
     private val httpClient: okhttp3.OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
 ) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability,
     DownloadCapability, FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
-    AlbumCapability, ArtistCapability, HomeFeedCapability, LyricsCapability, RankingCapability,
+    AlbumCapability, ArtistCapability, HomeFeedCapability, LyricsCapability, RankingCatalogCapability,
     LibraryCollectionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability {
     private val appContext = context.applicationContext
     private val session: YouTubeSession
@@ -314,6 +314,31 @@ class YouTubeMusicProvider(
         mutate(input, before) { YouTube.deletePlaylist(it.getString("playlist")).getOrThrow() }
     }
 
+    private val rankingDirectory = YouTubeRankingDirectory()
+
+    override suspend fun rankings(page: Int, pageSize: Int): MusicPage<MusicRankingSummary> = withContext(Dispatchers.IO) {
+        val scope = requestKey("rankings:$pageSize")
+        rankingDirectory.page(scope, page, pageSize,
+            reviewed = { guestCatalog.rankings(page, pageSize) },
+            native = {
+                val rows = chartSections().mapNotNull { it.toRankingSummary() }
+                check(requestKey("rankings:$pageSize") == scope) { "YouTube Music 榜单已变更，请刷新" }
+                rows
+            },
+        )
+    }
+
+    private fun ChartsPage.ChartSection.toRankingSummary(): MusicRankingSummary? {
+        val preview = items.filterIsInstance<SongItem>().take(3).map { it.toMusicTrack() }
+        if (preview.isEmpty()) return null
+        return MusicRankingSummary(
+            id = MusicResourceId(source, title),
+            title = title,
+            artworkUrl = preview.first().artworkUrl,
+            previewTracks = preview,
+        )
+    }
+
     override suspend fun rankingTracks(
         ranking: MusicRankingSummary,
         page: Int,
@@ -443,16 +468,7 @@ class YouTubeMusicProvider(
             home.sections.forEach { section -> section.collect(playlists, songs) }
         }
         val rankings = runCatching { chartSections() }.getOrDefault(emptyList())
-            .filter { section -> section.items.any { it is SongItem } }
-            .map { section ->
-                val preview = section.items.filterIsInstance<SongItem>().take(3).map { it.toMusicTrack() }
-                MusicRankingSummary(
-                    id = MusicResourceId(source, section.title),
-                    title = section.title,
-                    artworkUrl = preview.firstOrNull()?.artworkUrl,
-                    previewTracks = preview,
-                )
-            }
+            .mapNotNull { it.toRankingSummary() }
         MusicHomeFeed(
             recommendedPlaylists = playlists.distinctBy { it.id }.take(playlistLimit.coerceAtLeast(0)),
             newSongs = songs.distinctBy { it.id }.take(newSongLimit.coerceAtLeast(0)),

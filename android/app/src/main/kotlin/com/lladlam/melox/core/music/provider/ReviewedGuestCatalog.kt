@@ -183,6 +183,10 @@ internal class ReviewedGuestCatalog(
         require(tracks.isNotEmpty())
         MusicArtistDetail(row, tracks, tracks.size.toLong(), false)
     }
+    suspend fun rankings(page: Int, size: Int) = read(MusicCapability.Rankings, "rankings", "", page, size) { guard ->
+        val result = catalogWindow(page, size, 30) { p, n -> rankings(p, n, guard) }
+        result.copy(items = result.items.map(::ranking))
+    }
     suspend fun rankingTracks(row: MusicRankingSummary, page: Int, size: Int) = read(MusicCapability.Rankings, "ranking", row.id.value, page, size) { guard ->
         val result = catalogWindow(page, size, 30) { p, n -> rankingTracks(row.copy(id = rankingId(row.id, true)), p, n, guard) }
         result.copy(items = result.items.map(track))
