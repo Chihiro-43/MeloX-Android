@@ -149,14 +149,15 @@ object MeloXUnifiedFavorites {
                         failures += Failure(source, error.message ?: "${source.displayName} 收藏读取失败")
                     }
             }
-            val merged = TrackAggregation.aggregate(existing + migrated)
-                .mapNotNull { it.recommendation?.track }
-            writeTracks(app, merged, notify = false)
-            prefs(app).edit()
-                .putBoolean(KeyInitialized, true)
-                .putBoolean(KeyEnabled, true)
-                .apply()
-            Report(merged.size, failures)
+            synchronized(writeLock) {
+                val merged = mergeImportedFavorites(existing, readTracks(app), migrated)
+                writeTracks(app, merged, notify = false)
+                prefs(app).edit()
+                    .putBoolean(KeyInitialized, true)
+                    .putBoolean(KeyEnabled, true)
+                    .apply()
+                Report(merged.size, failures)
+            }
         }
         bumpRevision()
         return report
@@ -285,19 +286,6 @@ object MeloXUnifiedFavorites {
 
     private fun bumpRevision() {
         revisionState.intValue++
-    }
-}
-
-/** Index only narrows candidates; duration matching retains the existing favorite semantics. */
-internal class FavoriteTrackIndex(tracks: List<MusicTrack>) {
-    private val byKey = tracks.groupBy(TrackAggregation::keyOf)
-
-    fun contains(track: MusicTrack): Boolean {
-        val duration = track.durationMs?.takeIf { it > 0L }
-        return byKey[TrackAggregation.keyOf(track)].orEmpty().any { candidate ->
-            val candidateDuration = candidate.durationMs?.takeIf { it > 0L }
-            duration == null || candidateDuration == null || abs(duration - candidateDuration) <= 10_000L
-        }
     }
 }
 
