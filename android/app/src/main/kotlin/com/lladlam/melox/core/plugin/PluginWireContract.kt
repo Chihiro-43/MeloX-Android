@@ -227,6 +227,29 @@ internal object PluginWireContract {
         optional(v, "description") { text(v, it, 4096) }
         listOf("songCount", "albumCount").forEach { key -> optional(v, key) { number(v, it) } }
     }
+    /** The standard rankings validation intentionally ignores this optional response member. */
+    internal fun checkRankingSnapshot(value: JSONObject, requestedSize: Int): JSONArray {
+        require(requestedSize in 1..100)
+        number(value, "version", 1, 1)
+        require(value.opt("complete") == true)
+        val total = number(value, "total", 0, requestedSize.toLong())
+        val items = value.getJSONArray("items")
+        require(items.length().toLong() == total)
+        for (index in 0 until items.length()) {
+            val item = items.getJSONObject(index)
+            val chart = item.getJSONObject("ranking")
+            ranking(chart)
+            optional(item, "playlist") { key ->
+                val projection = item.getJSONObject(key)
+                playlist(projection)
+                require(chart.getString("id") == projection.getString("id"))
+                number(projection, "trackCount", 0, Int.MAX_VALUE.toLong())
+                number(projection, "playCount")
+            }
+        }
+        return items
+    }
+
     private fun ranking(v: JSONObject) {
         id(v); text(v, "title", 4096); image(v); optional(v, "subtitle") { text(v, it, 4096) }
         optional(v, "previewTracks") { array(v, it, 0, 3, ::track) }

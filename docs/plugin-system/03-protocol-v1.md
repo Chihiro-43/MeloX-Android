@@ -89,6 +89,20 @@ regionRestricted、copyrightRestricted、unavailable。playable 的 `headers` �
 当前图片请求尚未经过插件网络代理，Provider 会抑制插件封面，避免未经权限校验的 Coil 请求。
 标准 `total` 已保留到 MusicPage，目录详情的轨道页也保留总数。
 
+### 榜单完整快照（只读候选解码，尚未接入）
+
+现有 rankings(page, pageSize) 的标准响应不变。宿主有独立、按需调用的解码器可检查可选的
+rankingSnapshot 对象：{ version: 1, complete: true, total, items: [{ ranking, playlist? }] }。
+这不代表宿主路由会使用它，也不表示现有插件会发出它。只接受与请求一致的第 1 页；
+total 等于扩展条目数且不超过请求页宽（最多 100），整个响应仍遵守 128 KiB JSON 上限。
+保留扩展的顺序和重复项，不与标准 items 拼接；不使用标准页的 total 或 hasMore 推断扩展完整性。
+
+ranking 使用既有榜单对象。只有真实对应同一资源 ID 的歌单才提供 playlist；投影必须明确给出
+trackCount 和 playCount（可以是 0），描述不借用榜单副标题。投影只读，不授予编辑权限。
+无扩展返回缺失，不合规返回无效，有效空快照仍是完整结果；不截断或只取有效行。
+解码通过仅代表形状有效，不证明上游真的完整，也不改变包审核、会话与信任检查。
+无法安全完成一次完整读取、超过现有边界，或尚未审核来源时，不能以此替换旧来源。
+
 ### 本地音乐
 
 插件声明 `localMedia` 后可在 `search` 中调用 `host.localMedia.search` 分页读取宿主已索引的歌曲资料。授权通过插件安装页面确认。宿主只提供歌曲标识与目录资料。文件路径和 URI 留在宿主进程。
