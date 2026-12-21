@@ -10,6 +10,7 @@ import com.lladlam.melox.core.provider.local.LocalPlaylistMembers
 import com.lladlam.melox.core.provider.local.LocalRecognitionCoordinator
 import com.lladlam.melox.core.provider.local.LocalTrackRecord
 import java.util.UUID
+import com.lladlam.melox.core.provider.local.localAlbumGroups
 import com.lladlam.melox.core.provider.local.LocalFileAccess
 import com.lladlam.melox.core.provider.local.LocalScanReport
 import kotlinx.coroutines.CancellationException
@@ -111,44 +112,32 @@ internal class PluginLocalMedia(context: Context) : java.io.Closeable {
     }
 
     fun albums(method: String, args: JSONArray): JSONObject {
-        val tracks = repository.tracks()
-        val grouped = tracks.mapNotNull { record ->
-            val albumName = (record.recognizedAlbum ?: record.album).trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            albumName to record
-        }.groupBy { (albumName, _) -> albumName.lowercase() }
-            .values
-            .map { entries ->
-                val title = entries.first().first
-                val records = entries.map { it.second }
-                val id = PluginPackageTrust.sha256("album:$title".toByteArray(Charsets.UTF_8))
-                val artistNames = records.map { (it.recognizedArtist ?: it.artist).trim() }
-                    .filter { it.isNotEmpty() }.distinct().take(16)
-                Triple(id, title, records to artistNames)
-            }
-            .sortedBy { it.second.lowercase() }
+        val grouped = localAlbumGroups(repository.tracks()) { title ->
+            PluginPackageTrust.sha256("album:$title".toByteArray(Charsets.UTF_8))
+        }
 
         return when (method) {
             "searchAlbums" -> {
                 val query = args.getString(0).trim()
                 val page = args.getInt(1)
                 val size = args.getInt(2)
-                val matched = grouped.filter { (_, title, extra) ->
-                    query.isEmpty() || title.contains(query, ignoreCase = true) ||
-                        extra.second.any { it.contains(query, ignoreCase = true) }
+                val matched = grouped.filter { group ->
+                    query.isEmpty() || group.title.contains(query, ignoreCase = true) ||
+                        group.artists.any { it.contains(query, ignoreCase = true) }
                 }
-                page(matched, page, size) { (id, title, extra) ->
-                    albumSummary(id, title, extra.first, extra.second)
+                page(matched, page, size) { group ->
+                    albumSummary(group.id, group.title, group.tracks, group.artists)
                 }
             }
             "albumDetail" -> {
                 val id = args.getString(0)
                 val page = args.getInt(1)
                 val size = args.getInt(2)
-                val target = grouped.firstOrNull { it.first == id } ?: error("NOT_FOUND")
-                val records = target.third.first
+                val target = grouped.firstOrNull { it.accepts(id) } ?: error("NOT_FOUND")
+                // Echo the requested historical identity; the wire codec checks for exact equality.
                 JSONObject()
-                    .put("summary", albumSummary(target.first, target.second, records, target.third.second))
-                    .put("tracks", page(records, page, size, ::track))
+                    .put("summary", albumSummary(id, target.title, target.tracks, target.artists))
+                    .put("tracks", page(target.tracks, page, size, ::track))
             }
             else -> error("UNSUPPORTED_OPERATION")
         }

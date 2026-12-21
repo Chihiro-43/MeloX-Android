@@ -84,6 +84,21 @@ internal object PluginRcLocalChecks {
                 check(reinstalled.writablePlaylists(1, 10).items.single().id.value == oldPlaylist.id)
             }
             evidence += "PASS local release import, enable, shared search/playback resolution/lyrics/favorites/playlists, disable and reinstall"
+            // Simulate a reordered device index while looking up a previously issued case-sensitive album ID.
+            val original = requireNotNull(index.track(key))
+            val lower = original.copy(fileKey = "b".repeat(64), contentUri = "content://example.invalid/second", album = "album")
+            index.replaceTracks(listOf(lower, original))
+            PluginLocalMedia(sandbox).use { broker ->
+                for (spelling in listOf("album", "Album")) {
+                    val id = PluginPackageTrust.sha256("album:$spelling".toByteArray(Charsets.UTF_8))
+                    val detail = broker.albums("albumDetail", org.json.JSONArray().put(id).put(1).put(10))
+                    check(detail.getJSONObject("summary").getString("id") == id)
+                    val rows = detail.getJSONObject("tracks").getJSONArray("items")
+                    check(rows.length() == 2 && rows.getJSONObject(0).getString("id") == lower.fileKey &&
+                        rows.getJSONObject(1).getString("id") == key)
+                }
+            }
+            evidence += "PASS local host album broker resolves both historical album IDs after reordered scan"
         } finally {
             target.deleteSharedPreferences("$name-melox_local_music")
             target.deleteSharedPreferences("$name-melox_source_migration")
