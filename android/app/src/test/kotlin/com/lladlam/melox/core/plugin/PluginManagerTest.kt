@@ -1,11 +1,17 @@
 package com.lladlam.melox.core.plugin
 
+import com.lladlam.melox.core.download.ProviderDownloadIndexCodec
 import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.*
+import com.lladlam.melox.playback.PlaybackTrackIdentity
+import com.lladlam.melox.playback.SavedQueueEntry
+import com.lladlam.melox.playback.selectSavedQueueEntry
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -66,6 +72,60 @@ class PluginManagerTest {
         assertEquals(id, playback[missingTrack.id.sourceId]?.sourceId)
         assertSame(ui[id], playback[id])
         restored.close()
+    }
+
+    @Test fun jellyfinLegacyRecordsKeepTheirSourceThroughPluginLifecycle() {
+        val nativeId = MusicResourceId(MusicSource.Jellyfin, "audio-fixture")
+        val source = requireNotNull(SourceId.parse("plugin:org.melox.jellyfin"))
+        val pluginId = MusicResourceId(source, nativeId.value)
+        val native = object : MusicProvider {
+            override val sourceId = nativeId.sourceId
+            override val displayName = "Legacy fixture"
+            override val capabilities = emptySet<MusicCapability>()
+        }
+        val registry = MusicProviderRegistry(listOf(native))
+        val manager = PluginManager(MemoryRepository(), registry, PluginManager.ProviderFactory {
+            val candidate = object : MusicProvider {
+                override val sourceId = it.manifest.sourceId
+                override val displayName = "Plugin fixture"
+                override val capabilities = emptySet<MusicCapability>()
+            }
+            PluginManager.LoadedProvider(candidate, Closeable {})
+        })
+        val favorite = MeloXTrackJson.encode(MusicTrack(nativeId, "Favorite", emptyList())).toString()
+        val mediaId = "melox:jellyfin:audio-fixture"
+        val queue = listOf(SavedQueueEntry(0, mediaId, "first"), SavedQueueEntry(2, mediaId, "second"))
+        fun record(id: MusicResourceId) = JSONObject().put("source", id.sourceId.value).put("id", id.value)
+        val downloadIndex = JSONArray().put(record(nativeId)).put(record(pluginId))
+        fun checkLegacyRecords() {
+            assertEquals(nativeId, MeloXTrackJson.decode(JSONObject(favorite))?.id)
+            assertEquals(nativeId, PlaybackTrackIdentity.decodeWithExtras(mediaId, null, null))
+            assertEquals(1 to 1200L, selectSavedQueueEntry(queue, 0, mediaId, "second", 1200L))
+            assertEquals("jellyfin:audio-fixture", ProviderDownloadIndexCodec.identity(downloadIndex.getJSONObject(0)))
+            assertEquals("${source.value}:audio-fixture", ProviderDownloadIndexCodec.identity(downloadIndex.getJSONObject(1)))
+            assertSame(native, registry[nativeId.sourceId])
+        }
+        try {
+            manager.install(archive("1.0.0", packageId = "org.melox.jellyfin"))
+            manager.enable(source)
+            val enabled = registry[source]
+            assertNotNull(enabled)
+            checkLegacyRecords()
+            manager.disable(source)
+            assertNull(registry[source])
+            checkLegacyRecords()
+            manager.uninstall(source)
+            assertNull(registry[source])
+            checkLegacyRecords()
+            manager.install(archive("1.0.1", packageId = "org.melox.jellyfin"))
+            assertNull(registry[source])
+            manager.enable(source)
+            assertNotNull(registry[source])
+            assertNotSame(enabled, registry[source])
+            checkLegacyRecords()
+        } finally {
+            manager.close()
+        }
     }
 
     @Test fun failedPreparationLeavesPreviousPackageAndRunningProviderIntact() {
@@ -192,10 +252,10 @@ class PluginManagerTest {
         manager.close()
     }
 
-    private fun archive(version: String, domains: Set<String> = emptySet()): ByteArray {
+    private fun archive(version: String, domains: Set<String> = emptySet(), packageId: String = "org.example.test"): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
-            val manifest = """{"id":"org.example.test","name":"Test","version":"$version","apiVersion":1,"entry":"index.js","capabilities":[],"networkDomains":${org.json.JSONArray(domains.toList())}}"""
+            val manifest = """{"id":"$packageId","name":"Test","version":"$version","apiVersion":1,"entry":"index.js","capabilities":[],"networkDomains":${org.json.JSONArray(domains.toList())}}"""
             listOf("manifest.json" to manifest, "index.js" to "globalThis.meloxPlugin = {}").forEach { (name, content) ->
                 zip.putNextEntry(ZipEntry(name)); zip.write(content.toByteArray()); zip.closeEntry()
             }
