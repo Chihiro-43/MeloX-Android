@@ -24,6 +24,7 @@ import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.core.network.normalizeNeteaseSongQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -70,17 +71,24 @@ class NeteaseProvider(
         httpClient = httpClient,
     )
 
+    // Each provider instance owns its pagination, independent of the UI's single-page search.
+    private val searchPages = NeteaseSearchPages(
+        selected = { context?.let(LegacyNeteaseSearch::selection) },
+        pluginSearch = LegacyNeteaseSearch::fetchPage,
+    )
+
     override suspend fun searchSongs(
         query: String,
         page: Int,
         pageSize: Int,
     ): MusicPage<MusicTrack> {
         if (page < 1) return MusicPage(emptyList(), 1, pageSize.coerceAtLeast(1), 0)
-        val result = neteaseSearchPageWithNativeFallback(
-            pluginPage = context?.let { LegacyNeteaseSearch.search(it, query, page, pageSize) },
-            nativeSearch = { searchClient.searchSongPage(query, page, pageSize) },
-            nativeArtwork = { searchClient.ensureArtwork(it, authenticated = false) },
-        )
+        val result = withContext(Dispatchers.IO) {
+            searchPages.load(normalizeNeteaseSongQuery(query), page, pageSize) {
+                val native = searchClient.searchSongPage(query, page, pageSize)
+                native.copy(items = searchClient.ensureArtwork(native.items, authenticated = false))
+            }
+        }
         val songs = result.items.map { song ->
             MusicTrack(
                 id = MusicResourceId(MusicSource.Netease, song.id.toString()),

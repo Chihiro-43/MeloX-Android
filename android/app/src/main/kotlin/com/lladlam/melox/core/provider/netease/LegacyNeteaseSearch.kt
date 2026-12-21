@@ -9,9 +9,12 @@ import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.network.normalizeNeteaseSongQuery
+import com.lladlam.melox.core.plugin.PluginAccountVault
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.playback.LegacyPluginPlayback
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal object LegacyNeteaseSearch {
     val binding = LegacyPluginPlayback.Binding(
@@ -20,24 +23,34 @@ internal object LegacyNeteaseSearch {
         preferenceSuffix = "legacy_search",
     )
 
-    suspend fun search(context: Context, query: String, page: Int, pageSize: Int): MusicPage<SearchSong>? {
+    internal data class Selection(val plugin: PluginMusicProvider, val accountStamp: String?)
+
+    internal fun selection(context: Context): Selection? {
         binding.initialize(context)
         if (!binding.enabled.value) return null
-        val registry = MeloXMusicProviders.create(context)
-        val plugin = registry[binding.source] as? PluginMusicProvider ?: return null
+        val plugin = MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider ?: return null
         if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Search)) return null
-        return try {
-            val size = pageSize.coerceIn(1, 20)
-            val result = plugin.searchSongs(normalizeNeteaseSongQuery(query), page, size)
-            val songs = result.items.map(::legacySong)
-            check(registry[binding.source] === plugin && binding.approved(plugin.archiveDigest))
-            MusicPage(songs, result.page, result.pageSize, result.total, result.hasMore)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
+        return Selection(plugin, PluginAccountVault(context, binding.source).sessionStamp())
     }
+
+    internal suspend fun fetchPage(selected: Selection, query: String, page: Int, size: Int,
+        current: () -> Boolean): MusicPage<SearchSong> {
+        val result = selected.plugin.searchSongs(normalizeNeteaseSongQuery(query), page, size.coerceIn(1, 20), current)
+        return MusicPage(result.items.map(::legacySong), result.page, result.pageSize, result.total, result.hasMore)
+    }
+
+    suspend fun search(context: Context, query: String, page: Int, pageSize: Int): MusicPage<SearchSong>? =
+        withContext(Dispatchers.IO) {
+            val selected = selection(context) ?: return@withContext null
+            fun current() = selection(context) == selected
+            try {
+                fetchPage(selected, query, page, pageSize, ::current).also { check(current()) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     internal fun legacySong(track: MusicTrack): SearchSong {
         fun numericId(source: SourceId, id: String): Long {
