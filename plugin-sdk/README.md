@@ -172,3 +172,5 @@ See [protocol](../docs/plugin-system/03-protocol-v1.md),
 ### 界面扩展
 
 声明可选的 `ui` 能力与 `contributions`，实现 `uiPage` 和 `uiAction` 后，宿主可渲染插件页面并派发操作。查看 [界面示例](examples/ui/README.md) 和 [V1 界面协议](../docs/plugin-system/03-protocol-v1.md#声明式界面扩展)。
+
+`catalogSearch` declares only `searchPlaylists`, `searchAlbums`, and `searchArtists`. It does not declare lists, details, home, rankings, account access, or playback. Retain the previous package for older hosts that reject this new capability.

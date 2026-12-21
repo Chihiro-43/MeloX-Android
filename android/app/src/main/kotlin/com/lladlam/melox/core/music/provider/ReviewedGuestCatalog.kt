@@ -2,6 +2,7 @@ package com.lladlam.melox.core.music.provider
 
 import android.content.Context
 import com.lladlam.melox.core.music.model.*
+import com.lladlam.melox.core.plugin.PluginCapability
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
 import java.io.IOException
@@ -50,6 +51,7 @@ internal class ReviewedGuestCatalog(
 
     private suspend fun <T : Any> read(
         capability: MusicCapability, operation: String, resource: String, page: Int, size: Int,
+        searchCapability: PluginCapability? = null,
         action: suspend PluginMusicProvider.(() -> Boolean) -> T,
     ): T? {
         val app = context ?: return null
@@ -76,7 +78,8 @@ internal class ReviewedGuestCatalog(
                 }
                 val registry = MeloXMusicProviders.create(app)
                 fun selected() = (registry[route.source] as? PluginMusicProvider)?.takeIf {
-                    route.approved(it.archiveDigest) && it.supports(capability)
+                    route.approved(it.archiveDigest) && (it.supports(capability) ||
+                        searchCapability != null && it.supportsReviewedCatalogSearch(searchCapability))
                 }
                 val plugin = selected()
                 if (previous != null && (scope != previous.scope || previous.plugin !== plugin)) restart()
@@ -112,16 +115,16 @@ internal class ReviewedGuestCatalog(
         } else catalogWindow(page, size, 20) { p, n -> searchSongs(q, p, n, guard) }
         result.copy(items = result.items.map(track))
     }
-    suspend fun playlists(q: String, page: Int, size: Int) = read(MusicCapability.Playlists, "playlists", q, page, size) { guard ->
-        val result = catalogWindow(page, size, 20) { p, n -> searchPlaylists(q, p, n, guard) }
+    suspend fun playlists(q: String, page: Int, size: Int) = read(MusicCapability.Playlists, "playlists", q, page, size, PluginCapability.Playlists) { guard ->
+        val result = catalogWindow(page, size, 20) { p, n -> searchPlaylists(q, p, n, guard, searchOnly = true) }
         result.copy(items = result.items.map(::playlist))
     }
-    suspend fun albums(q: String, page: Int, size: Int) = read(MusicCapability.Albums, "albums", q, page, size) { guard ->
-        val result = catalogWindow(page, size, 20) { p, n -> searchAlbums(q, p, n, guard) }
+    suspend fun albums(q: String, page: Int, size: Int) = read(MusicCapability.Albums, "albums", q, page, size, PluginCapability.Albums) { guard ->
+        val result = catalogWindow(page, size, 20) { p, n -> searchAlbums(q, p, n, guard, searchOnly = true) }
         result.copy(items = result.items.map(::album))
     }
-    suspend fun artists(q: String, page: Int, size: Int) = read(MusicCapability.Artists, "artists", q, page, size) { guard ->
-        val result = catalogWindow(page, size, 20) { p, n -> searchArtists(q, p, n, guard) }
+    suspend fun artists(q: String, page: Int, size: Int) = read(MusicCapability.Artists, "artists", q, page, size, PluginCapability.Artists) { guard ->
+        val result = catalogWindow(page, size, 20) { p, n -> searchArtists(q, p, n, guard, searchOnly = true) }
         result.copy(items = result.items.map(::artist))
     }
     suspend fun playlistDetail(row: MusicPlaylistSummary, page: Int, size: Int) = read(MusicCapability.Playlists, "playlist", row.id.value, page, size) { guard ->

@@ -40,7 +40,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             PluginCapability.UserLibrary -> MusicCapability.Library
             PluginCapability.Favorites -> MusicCapability.Favorites
             // The read-only candidate is not exposed by the music UI or generic Favorites permission.
-            PluginCapability.FavoriteTracksRead -> null
+            PluginCapability.FavoriteTracksRead, PluginCapability.CatalogSearch -> null
             PluginCapability.Authentication -> MusicCapability.Authentication
             PluginCapability.Download -> MusicCapability.Download
             PluginCapability.Resolver -> MusicCapability.Resolver
@@ -293,15 +293,32 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         } else call(PluginCapability.PlaylistWrite, "addTrackToPlaylist", trackJson(track), playlist.id.value, stillCurrent = stillCurrent)
     }
 
+    // Only the reviewed guest catalog can opt into the search-only bundle.
+    internal fun reviewedCatalogSearchCapability(full: PluginCapability, reviewed: Boolean = true): PluginCapability =
+        if (reviewed && full !in manifest.capabilities && manifest.authentication == null)
+            PluginCapability.CatalogSearch else full
+
+    internal fun supportsReviewedCatalogSearch(full: PluginCapability): Boolean =
+        reviewedCatalogSearchCapability(full) in manifest.capabilities
+
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) = searchPlaylists(query, page, pageSize, null)
-    internal suspend fun searchPlaylists(query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
-        catalogPage(PluginCapability.Playlists, "searchPlaylists", query, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
+    internal suspend fun searchPlaylists(
+        query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?, searchOnly: Boolean = false,
+    ) = codec.page(
+        catalogPage(reviewedCatalogSearchCapability(PluginCapability.Playlists, searchOnly && stillCurrent != null),
+            "searchPlaylists", query, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
     override suspend fun searchAlbums(query: String, page: Int, pageSize: Int) = searchAlbums(query, page, pageSize, null)
-    internal suspend fun searchAlbums(query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
-        catalogPage(PluginCapability.Albums, "searchAlbums", query, page, pageSize, stillCurrent), page, pageSize, codec::album)
+    internal suspend fun searchAlbums(
+        query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?, searchOnly: Boolean = false,
+    ) = codec.page(
+        catalogPage(reviewedCatalogSearchCapability(PluginCapability.Albums, searchOnly && stillCurrent != null),
+            "searchAlbums", query, page, pageSize, stillCurrent), page, pageSize, codec::album)
     override suspend fun searchArtists(query: String, page: Int, pageSize: Int) = searchArtists(query, page, pageSize, null)
-    internal suspend fun searchArtists(query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
-        catalogPage(PluginCapability.Artists, "searchArtists", query, page, pageSize, stillCurrent), page, pageSize, codec::artist)
+    internal suspend fun searchArtists(
+        query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?, searchOnly: Boolean = false,
+    ) = codec.page(
+        catalogPage(reviewedCatalogSearchCapability(PluginCapability.Artists, searchOnly && stillCurrent != null),
+            "searchArtists", query, page, pageSize, stillCurrent), page, pageSize, codec::artist)
     override suspend fun rankings(page: Int, pageSize: Int) = rankings(page, pageSize, null)
     internal suspend fun rankings(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
         catalogPage(PluginCapability.Rankings, "rankings", null, page, pageSize, stillCurrent), page, pageSize, codec::ranking)

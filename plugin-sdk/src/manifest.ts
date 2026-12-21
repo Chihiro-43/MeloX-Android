@@ -1,6 +1,6 @@
 import type { UiEntry } from "./ui.js";
 /** Manifest accepted by Android's PluginManifestParser (API version 1). */
-export type PluginCapability = "search" | "playback" | "lyrics" | "playlists" | "playlistWrite" | "playlistCreate" | "playlistRename" | "playlistDelete" | "playlistRemoveMember" | "playlistReorder" | "albums" | "artists" |
+export type PluginCapability = "search" | "playback" | "lyrics" | "playlists" | "catalogSearch" | "playlistWrite" | "playlistCreate" | "playlistRename" | "playlistDelete" | "playlistRemoveMember" | "playlistReorder" | "albums" | "artists" |
   "supplementalCatalog" | "lyricLookup" | "recognitionRanking" | "mediaSelection" | "privateMessageRead" | "libraryMutation" | "sessionAdapter" | "libraryHistory" | "subscriptionStatus" | "community" | "recommendations" | "rankings" | "homeFeed" | "userLibrary" | "favorites" | "favoriteTracksRead" | "authentication" | "download" | "resolver" | "ui" | "localMedia";
 
 export interface PluginManifest {

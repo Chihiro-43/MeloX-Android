@@ -42,9 +42,7 @@ object MeloXPlugins {
             try {
                 val methods = runBlocking(Dispatchers.IO) { JSONArray(runtime.invoke("__validate")) }
                 val available = (0 until methods.length()).map { methods.getString(it) }.toSet()
-                plugin.manifest.capabilities.forEach { capability ->
-                    require(available.containsAll(capability.methods)) { "declared plugin method is missing: ${capability.wireName}" }
-                }
+                PluginIpcPolicy.requireDeclaredMethods(plugin.manifest, available)
                 PluginManager.LoadedProvider(PluginMusicProvider(plugin.manifest, runtime, plugin.archiveSha256), runtime)
             } catch (error: Throwable) { runtime.close(); throw error }
         },

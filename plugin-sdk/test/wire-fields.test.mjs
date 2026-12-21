@@ -64,3 +64,24 @@ test('read-only favorite tracks declare no write or history methods and keep v1 
   assert.ok(!validate({items:[], page:101, pageSize:1, hasMore:false}));
   assert.ok(!validate({items:[], page:1, pageSize:101, hasMore:false}));
 });
+
+
+test('catalog search manifest adds only typed search; old packages remain valid', () => {
+  const {legacy, candidate, methods} = JSON.parse(readFileSync(new URL('./fixtures/catalog-search-manifests.json', import.meta.url)));
+  const manifest = JSON.parse(readFileSync(new URL('../schema/manifest.schema.json', import.meta.url)));
+  const validate = new Ajv2020({strict:false}).compile(manifest);
+  assert.ok(validate(legacy), JSON.stringify(validate.errors));
+  assert.ok(validate(candidate), JSON.stringify(validate.errors));
+  assert.deepEqual(candidate.capabilities, [...legacy.capabilities, 'catalogSearch']);
+  assert.deepEqual(candidate.networkDomains, legacy.networkDomains);
+  assert.deepEqual(manifest['x-capability-methods'].catalogSearch, methods);
+  assert.deepEqual(methods.map(name => fixture.methods[name]), ['playlistPage', 'albumPage', 'artistPage']);
+  assert.deepEqual(manifest['x-capability-methods'].playlists, ['playlists', 'searchPlaylists', 'playlistDetail']);
+  assert.deepEqual(manifest['x-capability-methods'].albums, ['searchAlbums', 'albumDetail']);
+  assert.deepEqual(manifest['x-capability-methods'].artists, ['searchArtists', 'artistDetail']);
+  const previous = structuredClone(manifest);
+  previous.properties.capabilities.items.enum = previous.properties.capabilities.items.enum.filter(name => name !== 'catalogSearch');
+  const validatePrevious = new Ajv2020({strict:false}).compile(previous);
+  assert.ok(validatePrevious(legacy));
+  assert.equal(validatePrevious(candidate), false);
+});
