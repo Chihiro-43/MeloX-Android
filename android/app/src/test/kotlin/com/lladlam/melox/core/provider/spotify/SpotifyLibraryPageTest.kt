@@ -30,6 +30,17 @@ class SpotifyLibraryPageTest {
         assertNull(liked.creatorId)
     }
 
+    @Test fun likedSongsDetailAndLibraryUseTheSameReadOnlySummary() {
+        val detailSummary = spotifyLikedSongsPlaylist()
+        val page = MusicPage(listOf(playlist), page = 1, pageSize = 30, total = 1L)
+        val row = spotifyLibraryWithLikedSongs(page).items.first()
+        assertEquals(detailSummary, row)
+        assertEquals(MusicResourceId(MusicSource.Spotify, "liked-songs"), row.id)
+        assertEquals("Liked songs", row.title)
+        assertEquals(false, row.isEditable)
+        assertNull(row.creatorId)
+    }
+
     @Test fun aFullFinalContinuationKeepsItsWindowAndDoesNotRepeatTheVirtualRow() {
         val input = MusicPage(listOf(playlist), page = 2, pageSize = 1, total = 2L)
         val display = spotifyLibraryWithLikedSongs(input)

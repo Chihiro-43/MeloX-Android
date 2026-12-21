@@ -222,7 +222,7 @@ class SpotifyApiClient(
     ): MusicPlaylistDetail = withContext(Dispatchers.IO) {
         if (playlist.id.value == LikedSongsPlaylistId) {
             val result = pageItems("me/tracks", page, pageSize, SpotifyJsonMapper::playlistItem)
-            return@withContext MusicPlaylistDetail(likedSongsPlaylist(), result.items, result.total)
+            return@withContext MusicPlaylistDetail(spotifyLikedSongsPlaylist(), result.items, result.total)
         }
         val root = get("playlists/${playlist.id.value}")
         val summary = SpotifyJsonMapper.playlist(root) ?: playlist
