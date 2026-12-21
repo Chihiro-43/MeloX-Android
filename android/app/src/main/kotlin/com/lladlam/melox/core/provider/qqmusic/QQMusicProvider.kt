@@ -249,8 +249,11 @@ class QQMusicProvider(
         userPlaylistsAt(sessionProvider(), page, pageSize)
 
     private suspend fun userPlaylistsAt(expected: QQMusicSession, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        LinkedPluginLibrary.playlists(context, source, page, pageSize, { matchesGrant(expected, it) }) { accountAt(expected) }
-            ?: api.userPlaylists(page, pageSize, expected)
+        qqMusicLibraryRead(expected, sessionProvider,
+            linked = { LinkedPluginLibrary.playlists(context, source, page, pageSize,
+                { matchesGrant(expected, it) }) { accountAt(expected) } },
+            fallback = { api.userPlaylists(page, pageSize, expected) },
+        )
 
     override suspend fun aggregationTracks(page: Int, pageSize: Int): MusicPage<MusicTrack> {
         val before = sessionProvider()
@@ -273,12 +276,17 @@ class QQMusicProvider(
     private suspend fun playlistDetailAt(expected: QQMusicSession, playlist: MusicPlaylistSummary,
         page: Int, pageSize: Int): MusicPlaylistDetail {
         require(playlist.id.sourceId.builtIn == source)
-        LinkedPluginLibrary.detail(context, playlist, page, pageSize, { matchesGrant(expected, it) }) { accountAt(expected) }
-            ?.let { return it }
-        check(sessionProvider() == expected) { "QQ 音乐账号已切换，请刷新" }
-        val guest = if (expected.cookie.isBlank() && expected.musicKey.isBlank()) guestCatalog.playlistDetail(playlist, page, pageSize) else null
-        check(sessionProvider() == expected) { "QQ 音乐账号已切换，请刷新" }
-        return guest ?: playlists.detail(playlist, page, pageSize, expected)
+        return qqMusicLibraryRead(expected, sessionProvider,
+            linked = { LinkedPluginLibrary.detail(context, playlist, page, pageSize,
+                { matchesGrant(expected, it) }) { accountAt(expected) } },
+            fallback = {
+                val guest = if (expected.cookie.isBlank() && expected.musicKey.isBlank()) {
+                    guestCatalog.playlistDetail(playlist, page, pageSize)
+                } else null
+                check(sessionProvider() == expected) { "QQ 音乐账号已切换，请刷新" }
+                guest ?: playlists.detail(playlist, page, pageSize, expected)
+            },
+        )
     }
 
     override suspend fun rankingTracks(
