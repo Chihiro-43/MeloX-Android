@@ -2,6 +2,7 @@ package com.lladlam.melox.core.music.provider
 
 import android.content.Context
 import com.lladlam.melox.core.music.model.*
+import com.lladlam.melox.core.provider.kuwo.readKuwoLinkedPlaylistDetail
 import com.lladlam.melox.core.provider.kuwo.readKuwoLinkedPlaylists
 import com.lladlam.melox.core.plugin.PluginAccountVault
 import com.lladlam.melox.core.plugin.PluginMusicProvider
@@ -109,7 +110,10 @@ internal object LinkedPluginLibrary {
             require(binding.accepts(row.id.value))
             val scope = if (kugou) kugouLibraryScope() ?: return@read null else null
             val target = row.copy(id = MusicResourceId(binding.source, row.id.value), privateLibraryScope = scope)
-            detailWindow(row, target, page, size, limit) { p, n -> playlistDetail(target, p, n, guard) }.let { result ->
+            val fetch: suspend (Int, Int) -> MusicPlaylistDetail = { p, n -> playlistDetail(target, p, n, guard) }
+            val detail = if (source == MusicSource.Kuwo) readKuwoLinkedPlaylistDetail(row, target, page, size, fetch)
+                else detailWindow(row, target, page, size, limit, fetch)
+            detail.let { result ->
                 result.copy(tracks = result.tracks.map { track ->
                     require(track.id.sourceId == binding.source)
                     if (source == MusicSource.QQMusic) com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog.legacyTrack(track)
