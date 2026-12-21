@@ -3001,14 +3001,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             ?: providerDownloadStore.localPlaybackUri(id)
     }
 
-    private fun autoMixLocalSource(item: MediaItem): Boolean {
-        if (autoMixLocalUri(item) != null) return true
-        val id = PlaybackTrackIdentity.fromMediaItem(item) ?: return false
-        if (id.sourceId.builtIn == MusicSource.Local) return true
-        val plugin = ProviderPlaybackRuntime.registryOrNull()?.get(id.sourceId)
-            as? com.lladlam.melox.core.plugin.PluginMusicProvider
-        return plugin?.manifest?.capabilities?.contains(com.lladlam.melox.core.plugin.PluginCapability.LocalMedia) == true
-    }
+    private fun autoMixLocalSource(item: MediaItem): Boolean = canAttemptOfflineAutoMix(
+        hasLocalAudio = autoMixLocalUri(item) != null,
+        sourceId = { PlaybackTrackIdentity.fromMediaItem(item)?.sourceId },
+        provider = { ProviderPlaybackRuntime.registryOrNull()?.get(it) },
+    )
 
     private fun startAutoMixAnalysis(
         active: ExoPlayer,
