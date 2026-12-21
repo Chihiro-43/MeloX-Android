@@ -51,6 +51,46 @@ class QishuiReadOnlyHttpTest {
         assertEquals(1, requests)
     }
 
+    @Test fun anonymousHomeKeepsFirstMetadataInWireOrderBeforeApplyingLimit() = runBlocking {
+        val body = requireNotNull(javaClass.getResource("/qishui_guest_home_grouped_fixture.json")).readText()
+        var requests = 0
+        val api = QishuiApiClient({ QishuiSession() }, fixture { request ->
+            requests++
+            assertEquals("/luna/discover/mix", request.url.encodedPath)
+            assertEquals("POST", request.method)
+            assertNull(request.header("Cookie"))
+            val sent = Buffer().also { request.body!!.writeTo(it) }
+            assertEquals(2, JSONObject(sent.readUtf8()).getInt("count"))
+            body
+        })
+
+        val feed = api.home(2)
+        assertEquals(1, requests)
+        assertEquals(listOf("9223372036854775807", "205"), feed.recommendedPlaylists.map { it.id.value })
+        assertTrue(feed.recommendedPlaylists.all { it.id.sourceId.builtIn == MusicSource.Qishui && it.isEditable == false })
+        val original = feed.recommendedPlaylists.first()
+        assertEquals("First metadata", original.title)
+        assertEquals("Original description", original.description)
+        assertEquals("https://p3.douyinpic.com/aweme/720x720/fixture-home.jpeg", original.artworkUrl)
+        assertEquals(0, original.trackCount)
+        assertEquals(7, feed.recommendedPlaylists[1].trackCount)
+        assertTrue(feed.newSongs.isEmpty())
+        assertTrue(feed.rankings.isEmpty())
+    }
+
+    @Test fun anonymousHomeTreatsAnEmptyRecommendationSetAsEmptyRatherThanASyntheticResult() = runBlocking {
+        var requests = 0
+        val api = QishuiApiClient({ QishuiSession() }, fixture {
+            requests++
+            """{"inner_block":[{},{"resources":[]}]}"""
+        })
+        val feed = api.home(8)
+        assertEquals(1, requests)
+        assertTrue(feed.recommendedPlaylists.isEmpty())
+        assertTrue(feed.newSongs.isEmpty())
+        assertTrue(feed.rankings.isEmpty())
+    }
+
     private fun fixture(response: (Request) -> String) = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
