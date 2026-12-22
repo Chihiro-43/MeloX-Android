@@ -44,4 +44,25 @@ class PluginScopedMutationTest {
         current=false;assertEquals("PERMISSION_DENIED",runCatching{c.mutate(msg())}.exceptionOrNull()?.message)
         current=true;assertEquals("PERMISSION_DENIED",runCatching{c.mutate(msg())}.exceptionOrNull()?.message)
     }
+
+    @Test fun workerCompletionCannotInventOrAlterHostEvidence() {
+        val p=port {true}
+        val never=PluginScopedMutation.open(2,b,ticket,p){true}
+        assertEquals("PERMISSION_DENIED",runCatching{never.finish(true)}.exceptionOrNull()?.message)
+        val c=PluginScopedMutation.open(2,b,ticket,p){true}
+        val seen=c.mutate(msg());seen.getJSONObject("data").put("id","guest-changed")
+        assertEquals("target",c.finish(true).getJSONObject("data").getString("id"))
+    }
+    @Test fun losingWorkerWhileNativeDispatchIsInFlightIsUnknownAndTerminal() {
+        val start=CountDownLatch(1);val release=CountDownLatch(1)
+        val c=PluginScopedMutation.open(2,b,ticket,port{start.countDown();release.await(4,TimeUnit.SECONDS);true}){true}
+        val pool=Executors.newSingleThreadExecutor()
+        try {
+            val send=pool.submit(Callable {runCatching{c.mutate(msg())}.exceptionOrNull()?.message})
+            assertTrue(start.await(4,TimeUnit.SECONDS))
+            assertEquals("WRITE_OUTCOME_UNKNOWN",runCatching{c.finish(false)}.exceptionOrNull()?.message)
+            release.countDown();assertEquals("WRITE_OUTCOME_UNKNOWN",send.get())
+            assertEquals("WRITE_OUTCOME_UNKNOWN",runCatching{c.finish(true)}.exceptionOrNull()?.message)
+        } finally {release.countDown();pool.shutdownNow()}
+    }
 }

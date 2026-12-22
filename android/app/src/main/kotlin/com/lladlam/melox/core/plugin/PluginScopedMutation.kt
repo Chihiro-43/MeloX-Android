@@ -42,6 +42,18 @@ internal class PluginScopedMutation private constructor(
         if(!currentInvocation() || !port.isCurrent()) revoked.set(true)
         return !revoked.get()
     }
+    private enum class Phase { Ready, Sending, Confirmed, Denied, Unknown, Delivered }
+    private var phase=Phase.Ready
+    private var evidence:String?=null
+
+    /** Mutation-only worker close gate. Host discards guest JSON and returns its own receipt only
+     * when a confirmed side effect AND a successful IPC completion exist. No production route. */
+    @Synchronized fun finish(workerCompleted:Boolean):JSONObject {
+        if(phase==Phase.Ready || phase==Phase.Denied){ phase=Phase.Denied;error("PERMISSION_DENIED") }
+        if(!workerCompleted || phase!=Phase.Confirmed || !current()){phase=Phase.Unknown;error("WRITE_OUTCOME_UNKNOWN")}
+        phase=Phase.Delivered
+        return JSONObject(checkNotNull(evidence))
+    }
     fun mutate(message: JSONObject): JSONObject {
         require(message.length()==3 && message.opt("operation")=="catalogMutate" &&
             message.opt("id")==ticket.binding.scope.operation) { "PERMISSION_DENIED" }
@@ -51,13 +63,21 @@ internal class PluginScopedMutation private constructor(
         // Claim before any possible side effect; no exception or lost reply returns the ticket.
         // Replaying a spent ticket must never imply that the previous request was rejected.
         check(ticket.claim()) { "WRITE_OUTCOME_UNKNOWN" }
-        check(current()) { "PERMISSION_DENIED" }
+        synchronized(this) {
+            check(phase==Phase.Ready && current()) { "PERMISSION_DENIED" }
+            phase=Phase.Sending
+        }
         try {
             if(!port.dispatchOnce() || !current()) error("WRITE_OUTCOME_UNKNOWN")
             val data=JSONObject()
             ticket.arguments.forEach { (key,value)->data.put(key,value) }
-            return JSONObject().put("status",200).put("data",data.put("committed",true))
-        } catch (_: Exception) { error("WRITE_OUTCOME_UNKNOWN") }
+            val receipt=JSONObject().put("status",200).put("data",data.put("committed",true))
+            synchronized(this) {
+                if(phase!=Phase.Sending || !current()) error("WRITE_OUTCOME_UNKNOWN")
+                evidence=receipt.toString();phase=Phase.Confirmed
+            }
+            return receipt
+        } catch (_: Exception) { synchronized(this) {phase=Phase.Unknown};error("WRITE_OUTCOME_UNKNOWN") }
     }
     companion object {
         fun open(version: Int, expected: Binding, ticket: Ticket, port: Port, currentInvocation: ()->Boolean): PluginScopedMutation {
