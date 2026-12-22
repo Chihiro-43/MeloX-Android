@@ -239,30 +239,30 @@ private fun PluginUiDialog(
                                 if (entry.slot == PluginUiSlot.PluginDetails && entry.id == "login" && stack.size == 1) {
                                     PluginNativeSignInControl(manager, state, row, !working) { status -> message = status; revision++ }
                                 }
-                                return@key
-                            }
-                            PluginUiControl(row, !working, onLink = {
-                                if (stack.size < 12) {
-                                    content = null
-                                    stack = stack + it
-                                    index = 1
-                                    message = null
-                                }
-                            }) { value ->
-                                if (!working) {
-                                    val activeState = manager.plugins.value[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled } ?: return@PluginUiControl
-                                    working = true
-                                    message = null
-                                    val action = request().put("control", row.getString("id"))
-                                    if (value != null) action.put("value", value)
-                                    scope.launch {
-                                        try {
-                                            val result = manager.invokeUi(activeState, "uiAction", action)
-                                            message = result.optString("message").takeIf(String::isNotBlank)
-                                            if (result.optBoolean("refresh", true)) revision++
-                                        } catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (failure: Exception) { message = PluginErrors.describe(failure) }
-                                        finally { working = false }
+                            } else {
+                                PluginUiControl(row, !working, onLink = {
+                                    if (stack.size < 12) {
+                                        content = null
+                                        stack = stack + it
+                                        index = 1
+                                        message = null
+                                    }
+                                }) { value ->
+                                    if (!working) {
+                                        val activeState = manager.plugins.value[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled } ?: return@PluginUiControl
+                                        working = true
+                                        message = null
+                                        val action = request().put("control", row.getString("id"))
+                                        if (value != null) action.put("value", value)
+                                        scope.launch {
+                                            try {
+                                                val result = manager.invokeUi(activeState, "uiAction", action)
+                                                message = result.optString("message").takeIf(String::isNotBlank)
+                                                if (result.optBoolean("refresh", true)) revision++
+                                            } catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (failure: Exception) { message = PluginErrors.describe(failure) }
+                                            finally { working = false }
+                                        }
                                     }
                                 }
                             }
