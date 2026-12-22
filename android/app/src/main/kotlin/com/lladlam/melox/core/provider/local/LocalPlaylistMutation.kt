@@ -16,6 +16,7 @@ internal class LocalPlaylistMutation(
     private val lease = UUID.randomUUID().toString()
     private val generation = UUID.randomUUID().toString()
     private val opened = clock()
+    private val boundEpoch = repository.indexRevision()
     private var revision: Long? = null
     private var consumed = false
 
@@ -29,9 +30,13 @@ internal class LocalPlaylistMutation(
         if (!prepare) check(request.opt("lease") == lease && request.opt("generation") == generation) { "CONFLICT" }
         return repository.transaction {
             val epoch = repository.indexRevision()
-            check(if (prepare) revision == null else revision == epoch) { "CONFLICT" }
+            check(epoch == boundEpoch && (if (prepare) revision == null else revision == epoch)) { "CONFLICT" }
             check(active() && clock() - opened in 0L..30_000_000_000L) { "CANCELLED" }
             val raw = repository.rawPlaylistRows()
+            // The V1 typed reader intentionally tolerates malformed rows. It cannot authorize edits.
+            repository.strictIndexPlaylists()
+            repository.strictIndexRoots()
+            val indexed = repository.strictIndexTracks()
             val rows = JSONArray(raw)
             val listId = intent.opt("playlistId") as? String
             var where = -1
@@ -57,7 +62,7 @@ internal class LocalPlaylistMutation(
                 requiredKeys += keys[at]
             }
             (intent.opt("fileKey") as? String)?.let(requiredKeys::add)
-            val affected = if (requiredKeys.isEmpty()) emptyList() else repository.tracks()
+            val affected = if (requiredKeys.isEmpty()) emptyList() else indexed
                 .filter { it.fileKey in requiredKeys }
             fun current() = active() && clock() - opened in 0L..30_000_000_000L &&
                 affected.size == requiredKeys.size && affected.map { it.fileKey }.toSet() == requiredKeys && affected.all(visible)

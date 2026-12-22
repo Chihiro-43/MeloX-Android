@@ -100,4 +100,18 @@ class LocalPlaylistMutationTest {
         assertEquals("WRITE_OUTCOME_UNKNOWN",runCatching { p.exchange(commit(i,ready)) }.exceptionOrNull()?.message)
         assertTrue(runCatching { p.exchange(commit(i,ready)) }.isFailure)
     }
+
+    @Test fun corruptSiblingOrTargetOrPrebindEpochChangesDoNotAuthorizePartialWrites() {
+        val i=intent("deletePlaylist","playlistId" to "list")
+        val p=bind("deletePlaylist",listOf("list"));repo.savePlaylist(repo.playlists().single())
+        assertTrue(runCatching { p.exchange(prep(i)) }.isFailure)
+        for ((key,broken) in listOf("playlists" to "[", "tracks" to "[{}]", "roots" to "[false]")) {
+            val original=prefs.getString(key,null)
+            prefs.edit().putString(key,broken).commit()
+            val q=bind("deletePlaylist",listOf("list"))
+            assertTrue(runCatching { q.exchange(prep(i)) }.isFailure)
+            assertEquals(broken,prefs.getString(key,null))
+            prefs.edit().putString(key,original).commit()
+        }
+    }
 }
