@@ -47,14 +47,19 @@ class PluginManager(
     }
     /** Stage the already signed, independently reviewed package disabled. No V1 store change,
      * adapter construction, registry publication, implicit enable, or restart persistence. */
-    internal fun stageReviewedCatalog(review: PluginCatalogReview, ownerCurrent: () -> Boolean): PluginCatalogSessionInstall = synchronized(lock) {
+    internal fun stageReviewedCatalog(review: PluginCatalogReview, ownerCurrent: () -> Boolean): PluginCatalogSessionInstall =
+        stageReviewedCatalog(review,null,ownerCurrent)
+    internal fun stageReviewedCatalog(review: PluginCatalogReview, owner: CatalogOwner): PluginCatalogSessionInstall =
+        stageReviewedCatalog(review,owner.fingerprint,owner.current)
+    private fun stageReviewedCatalog(review: PluginCatalogReview, ownerFingerprint:String?,
+        ownerCurrent: () -> Boolean): PluginCatalogSessionInstall = synchronized(lock) {
         checkOpen()
         val pkg=review.candidate
         val source=pkg.manifest.sourceId
         require(review.readyForExplicitReview && review.requested.grants.isNotEmpty())
         require(source !in loaded && store.read(source)==null && store.installed().none { it.sourceId == null || it.sourceId == source })
         require(source in reviewedSessions || source !in state.value)
-        val receipt=PluginCatalogSessionInstall(review,ownerCurrent,{ System.nanoTime()/1_000_000L })
+        val receipt=PluginCatalogSessionInstall(review,ownerCurrent,{ System.nanoTime()/1_000_000L },ownerFingerprint=ownerFingerprint)
         check(receipt.current())
         withdrawReviewed(source)
         val slot=ReviewedSlot(receipt)
@@ -98,6 +103,32 @@ class PluginManager(
     internal fun revokeReviewedCatalog(install: PluginCatalogSessionInstall) = synchronized(lock) {
         val id=install.review.candidate.manifest.sourceId
         if(reviewedSessions[id]?.install===install) withdrawReviewed(id)
+    }
+    /** A third, distinct native user action: keep a disabled package for a limited time.
+     * Neither an enabled session nor a caller without the exact staged owner may persist it. */
+    internal fun retainReviewedCatalog(store:PluginRetainedCatalog, owner:CatalogOwner, install:PluginCatalogSessionInstall,
+        archive:ByteArray, confirmedArchive:String, confirmedPublisher:String, selected:CatalogApproval,
+        retentionMillis:Long) = synchronized(lock) {
+        checkOpen()
+        val source=install.review.candidate.manifest.sourceId
+        val slot=requireNotNull(reviewedSessions[source])
+        require(slot.install===install && slot.resource==null && install.ownerFingerprint==owner.fingerprint)
+        val bound=CatalogOwner(owner.fingerprint){install.current() && owner.current()}
+        store.retain(bound,archive,install.review,confirmedArchive,confirmedPublisher,selected,retentionMillis)
+        withdrawReviewed(source)
+    }
+    /** Never called by startup restore. Even a fully revalidated shelf record returns a fresh DISABLED
+     * instance. Only a separate enableReviewedCatalog action may publish it. */
+    internal fun reopenReviewedCatalog(store:PluginRetainedCatalog,owner:CatalogOwner,source:SourceId,
+        reviewer:(ByteArray)->PluginCatalogReview):PluginCatalogSessionInstall = synchronized(lock) {
+        checkOpen()
+        val saved=store.reopen(owner,source.value,reviewer)
+        stageReviewedCatalog(saved.review,CatalogOwner(owner.fingerprint,saved.current))
+    }
+    internal fun forgetReviewedCatalog(store:PluginRetainedCatalog,owner:CatalogOwner,source:SourceId) = synchronized(lock) {
+        checkOpen();check(owner.current())
+        if(reviewedSessions[source]?.install?.ownerFingerprint==owner.fingerprint) withdrawReviewed(source)
+        store.forget(owner,source.value)
     }
     private fun revokeTrials() {
         reviewedSessions.keys.toList().forEach(::withdrawReviewed)

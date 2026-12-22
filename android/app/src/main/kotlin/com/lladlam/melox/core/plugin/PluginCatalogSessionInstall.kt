@@ -7,6 +7,7 @@ internal class PluginCatalogSessionInstall(
     private val ownerCurrent: () -> Boolean,
     private val now: () -> Long,
     private val started: Long = now(),
+    val ownerFingerprint:String? = null,
 ) {
     private val revoked = java.util.concurrent.atomic.AtomicBoolean(false)
     private val enabled = java.util.concurrent.atomic.AtomicBoolean(false)
