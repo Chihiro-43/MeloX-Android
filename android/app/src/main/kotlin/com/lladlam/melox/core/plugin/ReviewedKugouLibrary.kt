@@ -1,8 +1,8 @@
 package com.lladlam.melox.core.plugin
 
+import com.lladlam.melox.core.provider.kugou.KugouLinkedIdentity
 import android.content.Context
 import com.lladlam.melox.core.music.model.MusicSource
-import com.lladlam.melox.core.music.provider.LinkedPluginLibrary
 import com.lladlam.melox.core.network.MeloXHttpClient
 import com.lladlam.melox.core.provider.kugou.*
 import kotlinx.coroutines.Dispatchers
@@ -106,7 +106,7 @@ internal object ReviewedKugouLibrary {
         val uid = lease.fields["userid"]?.toLongOrNull()?.takeIf { it > 0 } ?: error("AUTH_EXPIRED")
         val seed = if (source == MusicSource.KugouLite) KugouSessionStore.readLite(context) else KugouSessionStore.read(context)
         val linked = lease.linkedFingerprint != null
-        if (linked) check(LinkedPluginLibrary.matchesKugouGrant(source, seed, lease.fields)) { "AUTH_EXPIRED" }
+        if (linked) check(KugouLinkedIdentity.matchesKugouGrant(source, seed, lease.fields)) { "AUTH_EXPIRED" }
         val session = if (linked) seed else seed.copy(userId = uid, token = lease.fields["token"] ?: error("AUTH_EXPIRED"),
             mid = lease.fields["mid"] ?: error("AUTH_EXPIRED"), dfid = lease.fields["dfid"] ?: error("AUTH_EXPIRED"),
             auth = "", vipToken = "", vipType = 0, vipActive = false, superVip = false, vipExpiresAtEpochSeconds = 0L, freeListenEligible = false)

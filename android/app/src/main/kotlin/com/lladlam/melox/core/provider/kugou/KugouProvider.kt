@@ -151,7 +151,7 @@ class KugouProvider(
     override suspend fun accountSummary(): MusicAccountSummary? {
         val expected = sessionProvider()
         if (!expected.isLoggedIn) return null
-        val linked = LinkedPluginLibrary.account(context, source, { LinkedPluginLibrary.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
+        val linked = LinkedPluginLibrary.account(context, source, { KugouLinkedIdentity.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
         val existing = discovery.accountSummary(expected) ?: return null
         return existing.copy(displayName = linked?.displayName ?: existing.displayName, avatarUrl = linked?.avatarUrl)
     }
@@ -168,10 +168,10 @@ class KugouProvider(
 
     private suspend fun userPlaylistsAt(expected: KugouSession, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
         val library = LinkedPluginLibrary.playlists(context, source, page, pageSize,
-            { LinkedPluginLibrary.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
+            { KugouLinkedIdentity.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
             ?: discovery.userPlaylists(page, pageSize, expected)
         check(sessionProvider() == expected) { "酷狗账号已切换，请刷新" }
-        val scope = LinkedPluginLibrary.kugouScope(source, expected)
+        val scope = KugouLinkedIdentity.kugouScope(source, expected)
         return library.copy(items = library.items.map { it.copy(privateLibraryScope = scope) })
     }
 
@@ -198,9 +198,9 @@ class KugouProvider(
         val scope = playlist.privateLibraryScope
         if (scope == null) return guestCatalog.playlistDetail(playlist, page, pageSize)
             ?: playlists.detail(playlist, page, pageSize, expected)
-        check(accountAt(expected) != null && scope == LinkedPluginLibrary.kugouScope(source, expected)) { "酷狗账号已切换，请刷新歌单" }
+        check(accountAt(expected) != null && scope == KugouLinkedIdentity.kugouScope(source, expected)) { "酷狗账号已切换，请刷新歌单" }
         return LinkedPluginLibrary.detail(context, playlist, page, pageSize,
-            { LinkedPluginLibrary.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
+            { KugouLinkedIdentity.matchesKugouGrant(source, expected, it) }) { accountAt(expected) }
             ?: playlists.detail(playlist, page, pageSize, expected)
     }
 

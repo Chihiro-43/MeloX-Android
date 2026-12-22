@@ -19,17 +19,6 @@ internal object LinkedPluginLibrary {
     val routes = listOf(route(MusicSource.QQMusic, "qqmusic"), route(MusicSource.Kuwo, "kuwo"),
         route(MusicSource.Kugou, "kugou"), route(MusicSource.KugouLite, "kugou-lite"))
 
-    fun matchesKugouGrant(legacy: MusicSource, session: com.lladlam.melox.core.provider.kugou.KugouSession,
-        fields: Map<String, String>): Boolean = legacy in setOf(MusicSource.Kugou, MusicSource.KugouLite) &&
-        session.isLoggedIn && session.platform.isLite == (legacy == MusicSource.KugouLite) &&
-        fields["userid"] == session.userId.toString() && fields["token"] == session.token &&
-        fields["mid"] == session.mid && fields["dfid"] == session.dfid.ifBlank { "-" }
-
-    fun kugouScope(source: MusicSource, session: com.lladlam.melox.core.provider.kugou.KugouSession): String? =
-        if (session.isLoggedIn && session.platform.isLite == (source == MusicSource.KugouLite))
-            com.lladlam.melox.core.plugin.PluginPackageTrust.sha256(listOf(source.storageValue, session.userId.toString(),
-                session.token, session.mid, session.dfid.ifBlank { "-" }).joinToString("\u0000").toByteArray()) else null
-
     private suspend fun <T> read(context: Context?, source: MusicSource, user: () -> String?,
         matchesGrant: (Map<String, String>) -> Boolean = { true },
         fallbackOnError: Boolean = true,

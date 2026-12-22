@@ -1,7 +1,7 @@
 package com.lladlam.melox.core.plugin
 
+import com.lladlam.melox.core.provider.kugou.KugouLinkedIdentity
 import com.lladlam.melox.core.music.model.MusicSource
-import com.lladlam.melox.core.music.provider.LinkedPluginLibrary
 import com.lladlam.melox.core.provider.kugou.KugouPlatform
 import com.lladlam.melox.core.provider.kugou.KugouSession
 import org.json.JSONArray
@@ -36,8 +36,8 @@ class ReviewedKugouLibraryTest {
     @Test fun standardAndLiteScopesAreDistinctAndExpireOnACredentialChange() {
         val standard = KugouSession("test-account", 70, "", 0, "test-dfid", "test-mid", "", "", "", "")
         val lite = standard.copy(platform = KugouPlatform.Lite)
-        assertNotEquals(LinkedPluginLibrary.kugouScope(MusicSource.Kugou, standard), LinkedPluginLibrary.kugouScope(MusicSource.KugouLite, lite))
-        assertNull(LinkedPluginLibrary.kugouScope(MusicSource.KugouLite, standard))
-        assertNotEquals(LinkedPluginLibrary.kugouScope(MusicSource.Kugou, standard), LinkedPluginLibrary.kugouScope(MusicSource.Kugou, standard.copy(token = "rotated")))
+        assertNotEquals(KugouLinkedIdentity.kugouScope(MusicSource.Kugou, standard), KugouLinkedIdentity.kugouScope(MusicSource.KugouLite, lite))
+        assertNull(KugouLinkedIdentity.kugouScope(MusicSource.KugouLite, standard))
+        assertNotEquals(KugouLinkedIdentity.kugouScope(MusicSource.Kugou, standard), KugouLinkedIdentity.kugouScope(MusicSource.Kugou, standard.copy(token = "rotated")))
     }
 }
