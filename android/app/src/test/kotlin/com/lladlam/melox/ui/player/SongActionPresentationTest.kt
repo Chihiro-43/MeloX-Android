@@ -1,6 +1,7 @@
 package com.lladlam.melox.ui.player
 
 import com.lladlam.melox.core.music.model.*
+import com.lladlam.melox.core.music.provider.legacySongActions
 import com.lladlam.melox.core.plugin.PluginTrackLink
 import org.junit.Assert.*
 import org.junit.Test
@@ -58,5 +59,47 @@ class SongActionPresentationTest {
         }
         assertEquals(ProviderTrackMetadata.Kuwo(0), songActionFallbackMetadata(id(MusicSource.Kuwo, "invalid")))
         assertEquals(ProviderTrackMetadata.Empty, songActionFallbackMetadata(id(MusicSource.KugouLite, "hash")))
+    }
+
+    @Test fun favoriteControlFallbackPreservesEverySourceAndReadsTheLocalHintOnlyForLocal() {
+        val value = "42"
+        val rows = mapOf(
+            MusicSource.Netease to ProviderTrackMetadata.Netease(42),
+            MusicSource.QQMusic to ProviderTrackMetadata.QQMusic("42"),
+            MusicSource.Kugou to ProviderTrackMetadata.Kugou("42"),
+            MusicSource.KugouLite to ProviderTrackMetadata.Kugou("42"),
+            MusicSource.Kuwo to ProviderTrackMetadata.Kuwo(42),
+            MusicSource.AppleMusic to ProviderTrackMetadata.AppleMusic("42", "us"),
+            MusicSource.Bilibili to ProviderTrackMetadata.Empty,
+            MusicSource.Jellyfin to ProviderTrackMetadata.Empty,
+            MusicSource.Spotify to ProviderTrackMetadata.Spotify("42"),
+            MusicSource.Qishui to ProviderTrackMetadata.Empty,
+            MusicSource.YouTubeMusic to ProviderTrackMetadata.YouTube("42"),
+            MusicSource.Local to ProviderTrackMetadata.Local("content://test/42", "42"),
+        )
+        assertEquals(MusicSource.entries.toSet(), rows.keys)
+        for ((source, expected) in rows) {
+            var hintReads = 0
+            val actual = legacySongActions.favoriteMetadata(id(source, value)) { hintReads++; "content://test/42" }
+            assertEquals(expected, actual)
+            assertEquals(if (source == MusicSource.Local) 1 else 0, hintReads)
+        }
+        for (source in listOf("plugin:org.melox.local", "future_native")) {
+            val key = MusicResourceId(requireNotNull(SourceId.parse(source)), "42")
+            assertSame(ProviderTrackMetadata.Empty, legacySongActions.favoriteMetadata(key) { error("not Local") })
+        }
+    }
+
+    @Test fun favoritesPreserveMalformedIdsAndUseOnlyCallerSuppliedLocalIndexOrUriHint() {
+        fun hint(source: MusicSource, key: String): ProviderTrackMetadata =
+            legacySongActions.favoriteMetadata(id(source, key)) { error("must not read") }
+        assertEquals(ProviderTrackMetadata.Netease(0), hint(MusicSource.Netease, "no-number"))
+        assertEquals(ProviderTrackMetadata.Kuwo(0), hint(MusicSource.Kuwo, "9223372036854775808"))
+        assertEquals(ProviderTrackMetadata.Bilibili("BV:part", 12), hint(MusicSource.Bilibili, "BV:part:12"))
+        assertSame(ProviderTrackMetadata.Empty, hint(MusicSource.Bilibili, "bad:cid"))
+        val key = id(MusicSource.Local, "key")
+        for (value in listOf(null, "", "content://index/A", "content://item/B")) {
+            assertEquals(ProviderTrackMetadata.Local(value.orEmpty(), "key"), legacySongActions.favoriteMetadata(key) { value })
+        }
     }
 }

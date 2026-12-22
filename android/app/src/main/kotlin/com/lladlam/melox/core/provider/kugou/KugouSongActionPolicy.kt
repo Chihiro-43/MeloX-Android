@@ -8,3 +8,9 @@ internal val kugouSongActionPolicy = LegacySongActionPolicy(
     source = MusicSource.Kugou,
     fallbackMetadata = { ProviderTrackMetadata.Kugou(hash = it) },
 )
+
+// Lite historically used hash metadata for favorite controls but not for the generic song menu.
+internal val kugouLiteSongActionPolicy = LegacySongActionPolicy(
+    source = MusicSource.KugouLite,
+    favoriteMetadata = { id, _ -> ProviderTrackMetadata.Kugou(hash = id) },
+)

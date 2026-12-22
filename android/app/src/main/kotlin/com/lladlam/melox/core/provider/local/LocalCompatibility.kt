@@ -12,6 +12,7 @@ internal val localCompatibility = LegacyProviderRegistration(
     construct = {
         LocalProvider(context)
     },
+    indexedFavoriteUri = { context, key -> LocalMusicRepository(context).track(key)?.contentUri },
     playbackScope = protectedPlaybackScope { "local" },
     account = { _ -> SourceAccountLifecycle(MusicSource.Local,
         read = { AccountSummary(true, "local") },

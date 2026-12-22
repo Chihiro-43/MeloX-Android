@@ -133,14 +133,14 @@ import com.lladlam.melox.core.music.model.MusicArtistRef
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
-import com.lladlam.melox.core.music.model.ProviderTrackMetadata
+import com.lladlam.melox.core.music.provider.legacySongActions
 import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.music.provider.readSourceFavoriteState
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseRequestException
-import com.lladlam.melox.core.provider.local.LocalMusicRepository
+import com.lladlam.melox.core.music.provider.legacyProviderCatalog
 import com.lladlam.melox.playback.PlaybackTrackIdentity
 
 /**
@@ -2395,32 +2395,8 @@ private fun rememberTrackFavorite(state: MeloXPlaybackUiState): MeloXTrackFavori
                 artworkUrl = state.artworkUrl,
                 durationMs = state.durationMs.takeIf { it > 0L },
                 availability = TrackAvailability.Playable,
-                providerMetadata = when (id.sourceId.builtIn) {
-                    MusicSource.Netease -> ProviderTrackMetadata.Netease(
-                        numericId = id.value.toLongOrNull() ?: 0L,
-                    )
-                    MusicSource.QQMusic -> ProviderTrackMetadata.QQMusic(songMid = id.value)
-                    MusicSource.Kugou, MusicSource.KugouLite ->
-                        ProviderTrackMetadata.Kugou(hash = id.value)
-                    MusicSource.Kuwo -> ProviderTrackMetadata.Kuwo(
-                        mid = id.value.toLongOrNull() ?: 0L,
-                    )
-                    MusicSource.AppleMusic -> ProviderTrackMetadata.AppleMusic(
-                        catalogId = id.value,
-                        storefront = "us",
-                    )
-                    MusicSource.Bilibili -> com.lladlam.melox.core.provider.bilibili.BilibiliProvider
-                        .parseIdentity(id.value)
-                        ?.let { (bvid, cid) -> ProviderTrackMetadata.Bilibili(bvid, cid) }
-                        ?: ProviderTrackMetadata.Empty
-                    MusicSource.Spotify -> ProviderTrackMetadata.Spotify(trackId = id.value)
-                    MusicSource.YouTubeMusic -> ProviderTrackMetadata.YouTube(videoId = id.value)
-                    MusicSource.Local -> ProviderTrackMetadata.Local(
-                        contentUri = LocalMusicRepository(app).track(id.value)?.contentUri.orEmpty(),
-                        fileKey = id.value,
-                    )
-                    MusicSource.Jellyfin, MusicSource.Qishui -> ProviderTrackMetadata.Empty
-                    null -> ProviderTrackMetadata.Empty
+                providerMetadata = legacySongActions.favoriteMetadata(id) {
+                    legacyProviderCatalog.indexedFavoriteUri(app, id)
                 },
             )
         }

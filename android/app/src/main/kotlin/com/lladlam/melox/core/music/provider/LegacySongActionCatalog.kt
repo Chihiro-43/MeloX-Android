@@ -6,6 +6,9 @@ import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.provider.applemusic.appleMusicSongActionPolicy
 import com.lladlam.melox.core.provider.bilibili.bilibiliSongActionPolicy
 import com.lladlam.melox.core.provider.kugou.kugouSongActionPolicy
+import com.lladlam.melox.core.provider.kugou.kugouLiteSongActionPolicy
+import com.lladlam.melox.core.provider.local.localSongActionPolicy
+import com.lladlam.melox.core.provider.netease.neteaseSongActionPolicy
 import com.lladlam.melox.core.provider.kuwo.kuwoSongActionPolicy
 import com.lladlam.melox.core.provider.qishui.qishuiSongActionPolicy
 import com.lladlam.melox.core.provider.qqmusic.qqMusicSongActionPolicy
@@ -18,6 +21,8 @@ internal class LegacySongActionPolicy(
     val source: MusicSource,
     val publicLink: (String) -> String? = { null },
     val fallbackMetadata: (String) -> ProviderTrackMetadata = { ProviderTrackMetadata.Empty },
+    /** Used only if favorite controls have no restored track. The local hint is never opened here. */
+    val favoriteMetadata: (String, () -> String?) -> ProviderTrackMetadata = { id, _ -> fallbackMetadata(id) },
 )
 
 internal class LegacySongActionCatalog(registrations: List<LegacySongActionPolicy>) {
@@ -28,6 +33,8 @@ internal class LegacySongActionCatalog(registrations: List<LegacySongActionPolic
 
     fun fallbackMetadata(id: MusicResourceId): ProviderTrackMetadata =
         entries[id.sourceId.builtIn]?.fallbackMetadata?.invoke(id.value) ?: ProviderTrackMetadata.Empty
+    fun favoriteMetadata(id: MusicResourceId, localContentUri: () -> String?): ProviderTrackMetadata =
+        entries[id.sourceId.builtIn]?.favoriteMetadata?.invoke(id.value, localContentUri) ?: ProviderTrackMetadata.Empty
 }
 
 // Composition only. Sources without public links or historical menu metadata need no registration.
@@ -39,5 +46,8 @@ internal val legacySongActions = LegacySongActionCatalog(listOf(
     qishuiSongActionPolicy,
     bilibiliSongActionPolicy,
     kugouSongActionPolicy,
+    kugouLiteSongActionPolicy,
+    neteaseSongActionPolicy,
+    localSongActionPolicy,
     kuwoSongActionPolicy,
 ))

@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.music.provider
 
 import android.content.Context
+import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.SourceId
 import okhttp3.OkHttpClient
@@ -18,6 +19,7 @@ internal class LegacyProviderRegistration(
     val clearPlaybackAccount: ((Context) -> Unit)? = null,
     val linkedLanPlayback: LinkedLanPlaybackAdapter? = null,
     val playbackSessionMode: ((Context) -> PlaybackSessionMode)? = null,
+    val indexedFavoriteUri: ((Context, String) -> String?)? = null,
 )
 
 internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistration>) {
@@ -32,6 +34,10 @@ internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistrat
     fun clearPlaybackAccounts(context: Context) {
         entries.values.forEach { it.clearPlaybackAccount?.invoke(context) }
     }
+
+    /** Read a native index hint only for the exact built-in registration; never open the URI. */
+    fun indexedFavoriteUri(context: Context, id: MusicResourceId): String? =
+        entries[id.sourceId.builtIn]?.indexedFavoriteUri?.invoke(context, id.value)
 
     fun linkedLanPlayback(source: MusicSource) = entries[source]?.linkedLanPlayback
 
