@@ -10,6 +10,8 @@ import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MusicCapability
+import com.lladlam.melox.core.music.provider.orCompatibility
+import com.lladlam.melox.core.music.provider.selectedPluginRead
 import com.lladlam.melox.core.plugin.PluginLan
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.plugin.PluginPackageTrust
@@ -179,12 +181,29 @@ internal object LegacyJellyfinSearch {
         return true
     }
 
-    suspend fun <T> read(
+    /** These non-null catalog results may fall back only if the route is not selected. */
+    suspend fun <T : Any> read(
         context: Context?,
         session: () -> JellyfinSession,
         capability: MusicCapability,
-        fetch: suspend (PluginMusicProvider) -> T,
-    ): T? = readScoped(context, binding, session, capability) { plugin, _ -> fetch(plugin) }
+        fetch: suspend (PluginMusicProvider, () -> Boolean) -> T,
+    ): T? {
+        val app = context ?: return null
+        return selectedPluginRead(app, binding, { it.supports(capability) }) { packageCurrent ->
+            val nativeStamp = JellyfinSessionStore.snapshot(app)
+            val legacy = session()
+            check(legacy.isLoggedIn)
+            val lan = PluginLan(app, manifest)
+            val stamp = lan.stamp()
+            check(stamp.first != null && stamp.second != null)
+            fun current() = packageCurrent() && session() == legacy && JellyfinSessionStore.snapshot(app) == nativeStamp &&
+                lan.stamp() == stamp
+            check(current())
+            val account = checkNotNull(accountSummary(::current))
+            check(current() && sameLibrary(legacy, account.id, account.subtitle))
+            fetch(this, ::current).also { check(current()) }
+        }.orCompatibility { null }
+    }
 
     suspend fun <T> readScoped(
         context: Context?,

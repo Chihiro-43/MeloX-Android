@@ -19,5 +19,19 @@ class GuestReadBoundaryTest(unittest.TestCase):
     def test_dispatcher_has_no_source_specific_dependency(self):
         dispatcher = (ROOT / "core/music/provider/ReviewedCapabilityRead.kt").read_text()
         self.assertNotIn("com.lladlam.melox.core.provider.", dispatcher)
-        self.assertIn("capability !in plugin.manifest.capabilities", dispatcher)
+        self.assertIn("capability in it.manifest.capabilities", dispatcher)
+        self.assertIn("!accepts(plugin)", dispatcher)
         self.assertIn("registry[route.source] === plugin && route.approved(plugin.archiveDigest)", dispatcher)
+
+    def test_all_six_private_jellyfin_catalog_calls_carry_the_server_and_account_lease(self):
+        adapter = (ROOT / "core/provider/jellyfin/JellyfinProvider.kt").read_text()
+        calls = adapter.split("LegacyJellyfinSearch.read(context, sessionProvider,")[1:]
+        self.assertEqual(len(calls), 6)
+        for call in calls:
+            self.assertIn("plugin, current ->", call.splitlines()[0])
+            self.assertTrue(call.splitlines()[1].endswith(", current)"))
+        selector = (ROOT / "core/provider/jellyfin/LegacyJellyfinSearch.kt").read_text()
+        read = selector.split("suspend fun <T : Any> read(", 1)[1].split("suspend fun <T> readScoped", 1)[0]
+        for guard in ["packageCurrent()", "session() == legacy", "lan.stamp() == stamp",
+                      "sameLibrary(legacy, account.id, account.subtitle)", "fetch(this, ::current)"]:
+            self.assertIn(guard, read)
