@@ -374,6 +374,11 @@ class MusicProviderRegistry(
     val providers: List<MusicProvider>
         get() = providersBySource.values.map { it.value }
 
+    /** The caller supplies its own legacy identity. Do not instantiate an excluded provider or
+     * promote dynamic sources into legacy cross-source matching without explicitly selecting one. */
+    internal fun compatibilityAlternatives(excluded: MusicSource): List<MusicProvider> =
+        providersBySource.filterKeys { it.builtIn != excluded }.values.map { it.value }
+
     operator fun get(source: MusicSource): MusicProvider? = get(SourceId.fromBuiltIn(source))
 
     /** Unknown identities are unavailable, never mapped to a default provider. */

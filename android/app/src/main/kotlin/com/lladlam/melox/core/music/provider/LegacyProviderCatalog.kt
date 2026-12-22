@@ -1,0 +1,28 @@
+package com.lladlam.melox.core.music.provider
+
+import android.content.Context
+import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.model.SourceId
+import okhttp3.OkHttpClient
+
+/** Composition only. Platform clients, sessions and cache invalidation belong to each legacy adapter. */
+internal class LegacyProviderEnvironment(val context: Context, val httpClient: OkHttpClient,
+    val forPlayback: Boolean, val alternatives: (MusicSource) -> List<MusicProvider>)
+
+internal class LegacyProviderRegistration(
+    val source: MusicSource,
+    val construct: LegacyProviderEnvironment.() -> MusicProvider,
+    val playbackScope: (Context) -> String,
+)
+
+internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistration>) {
+    private val entries = registrations.associateBy { it.source }
+    init { require(entries.size == registrations.size) { "duplicate compatibility source" } }
+
+    fun factories(env: LegacyProviderEnvironment): Map<MusicSource, () -> MusicProvider> =
+        entries.mapValues { (_, registration) -> { registration.construct(env) } }
+
+    fun playbackCacheScopes(context: Context): Map<SourceId, () -> String> = entries.values.associate { registration ->
+        SourceId.fromBuiltIn(registration.source) to { registration.playbackScope(context) }
+    }
+}

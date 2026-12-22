@@ -35,3 +35,17 @@ class GuestReadBoundaryTest(unittest.TestCase):
         for guard in ["packageCurrent()", "session() == legacy", "lan.stamp() == stamp",
                       "sameLibrary(legacy, account.id, account.subtitle)", "fetch(this, ::current)"]:
             self.assertIn(guard, read)
+
+    def test_composition_keeps_session_reads_and_constructors_out_of_registry(self):
+        provider = ROOT / "core/music/provider"
+        catalog = (provider / "LegacyProviderCatalog.kt").read_text()
+        registry = (provider / "MeloXMusicProviders.kt").read_text()
+        self.assertNotIn("com.lladlam.melox.core.provider.", catalog)
+        self.assertNotIn("MusicSource.", registry)
+        self.assertNotIn("SessionStore", (provider / "LegacyProviderFactories.kt").read_text())
+        names = {"Spotify", "Local", "Jellyfin", "Bilibili", "Netease", "QQMusic", "Kugou",
+                 "KugouLite", "Kuwo", "Qishui", "YouTubeMusic", "AppleMusic"}
+        descriptors = [p for p in (ROOT / "core/provider").glob("*/*Compatibility.kt")
+                       if " = LegacyProviderRegistration(" in p.read_text()]
+        self.assertEqual(names, {p.stem.removesuffix("Compatibility") for p in descriptors})
+        self.assertEqual(len(names), len(descriptors))

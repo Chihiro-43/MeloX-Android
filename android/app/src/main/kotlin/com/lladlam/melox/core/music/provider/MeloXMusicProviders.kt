@@ -1,7 +1,6 @@
 package com.lladlam.melox.core.music.provider
 
 import android.content.Context
-import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.network.MeloXHttpClient
 import okhttp3.OkHttpClient
 
@@ -34,15 +33,15 @@ object MeloXMusicProviders {
         forPlayback: Boolean = false,
     ): MusicProviderRegistry {
         lateinit var registry: MusicProviderRegistry
-        val factories = LegacyProviderFactories.create(context, httpClient, forPlayback) {
-            registry.providers.filterNot { it.sourceId.builtIn == MusicSource.Spotify }
+        val environment = LegacyProviderEnvironment(context, httpClient, forPlayback) { excluded ->
+            registry.compatibilityAlternatives(excluded)
         }
         registry = MusicProviderRegistry(
             providers = emptyList(),
-            factories = factories,
+            factories = legacyProviderCatalog.factories(environment),
             dynamic = dynamicProviders,
             awaitDynamicReady = { com.lladlam.melox.core.plugin.MeloXPlugins.awaitRestored() },
-            playbackCacheScopes = if (forPlayback) LegacyProviderFactories.playbackCacheScopes(context) else emptyMap(),
+            playbackCacheScopes = if (forPlayback) legacyProviderCatalog.playbackCacheScopes(context) else emptyMap(),
         )
         return registry
     }

@@ -31,6 +31,21 @@ class ProviderFactoryIsolationTest {
         assertEquals(1, created)
     }
 
+    @Test fun compatibilityCandidatesNeverConstructExcludedFactoryOrIncludeDynamicProvider() {
+        val local = stub(SourceId.fromBuiltIn(MusicSource.Local))
+        val registry = MusicProviderRegistry(emptyList(), factories = linkedMapOf(
+            MusicSource.Spotify to { error("Excluded factory initialized") },
+            MusicSource.Local to { local },
+        ))
+        registry.registerDynamic(stub(requireNotNull(SourceId.parse("plugin:org.melox.optional"))))
+        assertEquals(listOf(local), registry.compatibilityAlternatives(MusicSource.Spotify))
+    }
+
+    @Test fun duplicateRegistrationFailsWithoutConstructingAnyPlatformClient() {
+        val one = LegacyProviderRegistration(MusicSource.Local, { error("eager construction") }, { error("eager account read") })
+        assertThrows(IllegalArgumentException::class.java) { LegacyProviderCatalog(listOf(one, one)) }
+    }
+
     @Test fun factoriesCannotSubstituteAnotherIdentity() {
         val registry = MusicProviderRegistry(emptyList(), factories = mapOf(MusicSource.Local to {
             stub(SourceId.fromBuiltIn(MusicSource.Spotify))
