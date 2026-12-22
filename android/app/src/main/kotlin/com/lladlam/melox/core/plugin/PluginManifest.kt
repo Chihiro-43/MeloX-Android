@@ -108,6 +108,7 @@ object PluginManifestParser {
         require(json.toByteArray(Charsets.UTF_8).size <= MaxManifestBytes) { "manifest too large" }
         PluginJson.check(json, 32 * 1024)
         val value = JSONObject(json)
+        require(!value.has("catalogMutations")) { "mutation declarations require separate signed review" }
         listOf("id", "name", "version", "entry").forEach { require(value.opt(it) is String) { "manifest field must be a string: $it" } }
         val rawId = value.getString("id")
         val sourceId = SourceId.parse("plugin:$rawId")

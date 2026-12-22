@@ -19,7 +19,7 @@ object PluginArchiveReader {
     fun read(bytes: ByteArray): Package = read(bytes, preview = false)
     /** Verified, inert inspection only. Installation, update and restore still use read(). */
     internal fun inspect(bytes: ByteArray): Package = read(bytes, preview = true)
-    private fun read(bytes: ByteArray, preview: Boolean): Package {
+    private fun unpack(bytes:ByteArray):Map<String,ByteArray> {
         require(bytes.isNotEmpty() && bytes.size <= MaxArchiveBytes) { "invalid plugin archive size" }
         val files = linkedMapOf<String, ByteArray>()
         var total = 0
@@ -44,6 +44,22 @@ object PluginArchiveReader {
                 zip.closeEntry()
             }
         }
+        return files
+    }
+    internal data class SignedMutationPayload(val manifest:String,val script:String,val digest:String,val publisher:String)
+    /** Separate strict inspection; neither read() nor catalog inspect() admits a mutation package. */
+    internal fun inspectMutation(bytes:ByteArray):SignedMutationPayload {
+        require(bytes.size in 1..MaxArchiveBytes)
+        val original=bytes.copyOf()
+        val files=unpack(original)
+        val publisher=requireNotNull(PluginPackageTrust.verify(files)) { "signed mutation package required" }
+        require(files.keys==setOf("manifest.json","index.js","integrity.json","publisher.json"))
+        val manifest=files.getValue("manifest.json").also {require(it.size<=32768)}
+        val script=decode(files.getValue("index.js").also {require(it.size<=128*1024)}).also {require(it.isNotBlank())}
+        return SignedMutationPayload(decode(manifest),script,PluginPackageTrust.sha256(original),publisher.fingerprint)
+    }
+    private fun read(bytes: ByteArray, preview: Boolean): Package {
+        val files=unpack(bytes)
         val publisher = PluginPackageTrust.verify(files)
         val manifestBytes = files["manifest.json"] ?: error("missing manifest")
         require(manifestBytes.size <= 32 * 1024) { "manifest too large" }
