@@ -1,0 +1,68 @@
+package com.lladlam.melox.core.plugin
+
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+
+/** Inactive V2 seam. Never reconstructed from a package message, identifier, saved intent, or retry.
+ * One owner-approved gesture owns exactly one Ticket object, shared even if a worker reopens.
+ * Process death discards that approval; the native host must not recreate/replay it automatically. */
+internal class PluginScopedMutation private constructor(
+    private val ticket: Ticket, private val port: Port, private val currentInvocation: () -> Boolean,
+) {
+    internal data class Binding(val scope: CatalogScope, val accountRevision: String,
+        val installationRevision: String, val invocation: String) {
+        init { require(listOf(accountRevision, installationRevision, invocation).all { it.length in 1..256 }) }
+    }
+    /** Host adapter must bind frozen native call arguments, not guest data, to the actual send.
+     * Never retry, redirect, switch account or send more than once. True means a matching
+     * provider receipt was proved; all other outcomes are indeterminate after dispatch. */
+    internal interface Port {
+        val binding: Binding
+        val arguments: Map<String, Any>
+        fun isCurrent(): Boolean
+        fun dispatchOnce(): Boolean
+    }
+    internal class Ticket private constructor(val binding: Binding, arguments: Map<String, Any>) {
+        val arguments: Map<String,Any> = java.util.Collections.unmodifiableMap(arguments.toMap())
+        private val spent = AtomicBoolean(false)
+        internal fun claim() = spent.compareAndSet(false,true)
+        companion object {
+            /** For a future native explicit per-operation consent handler ONLY. No production caller.
+             * No permanent grant, consent cache, wire constructor or write operation is installed. */
+            fun fromExplicitConsent(binding: Binding, arguments: Map<String,Any>): Ticket {
+                require(arguments.size in 1..16 && arguments.keys.all { it.matches(Regex("[a-zA-Z][a-zA-Z0-9]{0,63}")) && it!="committed" })
+                require(arguments.values.all { it is Boolean || it is Int || it is String && it.length in 1..256 })
+                return Ticket(binding,arguments)
+            }
+        }
+    }
+    private val revoked=AtomicBoolean(false)
+    private fun current(): Boolean {
+        if(revoked.get()) return false
+        if(!currentInvocation() || !port.isCurrent()) revoked.set(true)
+        return !revoked.get()
+    }
+    fun mutate(message: JSONObject): JSONObject {
+        require(message.length()==3 && message.opt("operation")=="catalogMutate" &&
+            message.opt("id")==ticket.binding.scope.operation) { "PERMISSION_DENIED" }
+        val args=message.optJSONObject("args") ?: error("INVALID_ARGUMENT")
+        require(args.length()==ticket.arguments.size && ticket.arguments.all { (k,v)->args.opt(k)==v }) { "INVALID_ARGUMENT" }
+        check(current()) { "PERMISSION_DENIED" }
+        // Claim before any possible side effect; no exception or lost reply returns the ticket.
+        // Replaying a spent ticket must never imply that the previous request was rejected.
+        check(ticket.claim()) { "WRITE_OUTCOME_UNKNOWN" }
+        check(current()) { "PERMISSION_DENIED" }
+        try {
+            if(!port.dispatchOnce() || !current()) error("WRITE_OUTCOME_UNKNOWN")
+            val data=JSONObject()
+            ticket.arguments.forEach { (key,value)->data.put(key,value) }
+            return JSONObject().put("status",200).put("data",data.put("committed",true))
+        } catch (_: Exception) { error("WRITE_OUTCOME_UNKNOWN") }
+    }
+    companion object {
+        fun open(version: Int, expected: Binding, ticket: Ticket, port: Port, currentInvocation: ()->Boolean): PluginScopedMutation {
+            require(version==2 && ticket.binding==expected && port.binding==expected && port.arguments==ticket.arguments) { "PERMISSION_DENIED" }
+            return PluginScopedMutation(ticket,port,currentInvocation).also { check(it.current()) { "PERMISSION_DENIED" } }
+        }
+    }
+}
