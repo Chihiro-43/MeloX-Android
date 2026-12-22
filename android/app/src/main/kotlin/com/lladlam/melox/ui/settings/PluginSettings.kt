@@ -65,6 +65,8 @@ internal fun PluginSettings() {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var catalogOpen by remember { mutableStateOf(false) }
+    var catalogArchive by remember { mutableStateOf<ByteArray?>(null) }
     var pendingArchive by remember { mutableStateOf<ByteArray?>(null) }
     var pendingManifest by remember { mutableStateOf<PluginManifest?>(null) }
     var pendingPackage by remember { mutableStateOf<PluginArchiveReader.Package?>(null) }
@@ -107,6 +109,10 @@ internal fun PluginSettings() {
                 output.toByteArray()
             } ?: error("无法读取插件包")
             val parsed = PluginArchiveReader.inspect(archive)
+            if (parsed.manifest.apiVersion == 2) {
+                withContext(Dispatchers.Main.immediate) { catalogArchive=archive;catalogOpen=true }
+                return@perform
+            }
             val remembered = manager.publisherFingerprint(parsed.manifest.sourceId)
             withContext(Dispatchers.Main.immediate) {
                 pendingArchive = archive
@@ -118,6 +124,7 @@ internal fun PluginSettings() {
         }
     }
 
+    if(catalogOpen) ReviewedCatalogSettings(manager,catalogArchive) { catalogOpen=false;catalogArchive=null }
     pendingManifest?.let { manifest ->
         val previous = plugins[manifest.sourceId]?.manifest
         val previousPublisher = plugins[manifest.sourceId]?.let { it.publisher?.fingerprint ?: "unsigned" }
@@ -351,13 +358,16 @@ internal fun PluginSettings() {
                 onClick = if (busy) null else ({ importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }),
                 showTopSeparator = false,
             )
-            if (plugins.isEmpty()) {
+            MeloXIosListRow(title="管理只读音源（V2）", detail="审核 / 会话 / 已保存的禁用包",
+                onClick=if(busy)null else ({catalogArchive=null;catalogOpen=true}),showTopSeparator=true)
+            val legacy=plugins.values.filter{it.manifest.apiVersion!=2}
+            if (legacy.isEmpty()) {
                 MeloXIosListRow(
-                    title = "还没有安装插件",
+                    title = "还没有安装传统插件",
                     showTopSeparator = true,
                 )
             } else {
-                plugins.values.sortedBy { it.manifest.sourceId.value }.forEach { plugin ->
+                legacy.sortedBy { it.manifest.sourceId.value }.forEach { plugin ->
                     MeloXIosListRow(
                         title = plugin.manifest.name,
                         onClick = { selectedPluginId = plugin.manifest.sourceId },
