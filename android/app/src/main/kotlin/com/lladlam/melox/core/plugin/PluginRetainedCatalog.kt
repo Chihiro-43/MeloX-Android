@@ -116,9 +116,9 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
         }
     }
     /** Explicit removal invalidates all existing restored handles before returning. */
-    fun forget(owner:CatalogOwner,source:String)=synchronized(lock) {
+    fun forget(owner:CatalogOwner,source:String):Unit=synchronized(lock) {
         check(live(owner));val f=file(owner,source)
         val g=generation(f)
-        if(f.exists())retire(f,g,g.get()) else g.incrementAndGet()
+        if(f.exists())retire(f,g,g.get()) else { g.incrementAndGet(); Unit }
     }
 }
