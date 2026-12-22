@@ -93,6 +93,18 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     var taskRecoveryError by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
 
+    // Only remember a failed *actual* SAF probe for this exact record. No resolver IO in UI lookups.
+    private val unreadableDocument = ConcurrentHashMap<String,String>()
+    private fun settleRetry(task: ProviderDownloadTaskStore.Task, record: MeloXProviderDownloadedSong) =
+        taskStore.settleIfReadable(task, record.fileName, record.storageUri) {
+            record.storageUri?.let { uri ->
+                val readable = Uri.parse(uri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.exists(app,it) } == true
+                val idKey = key(task.track.id)
+                if (readable) unreadableDocument.remove(idKey,uri) else unreadableDocument[idKey] = uri
+                readable
+            } ?: File(directory,record.fileName).isFile
+        }
+
     fun retry(id: MusicResourceId) {
         val idKey = key(id)
         val attempt = attempts[idKey] ?: return
@@ -101,10 +113,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         // The retry button can re-check a restored SAF grant; it must not replace the user's document.
         scope.launch {
             val cleared = withContext(Dispatchers.IO) {
-                runCatching { taskStore.settleIfReadable(
-                    ProviderDownloadTaskStore.Task(attempt.track, attempt.quality, attempt.revision),
-                    record.fileName, record.storageUri,
-                ) { Uri.parse(record.storageUri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.exists(app, it) } == true } }.getOrDefault(false)
+                runCatching { settleRetry(ProviderDownloadTaskStore.Task(attempt.track,attempt.quality,attempt.revision),record) }.getOrDefault(false)
             }
             if (cleared && attempts[idKey]?.revision == attempt.revision) {
                 attempts.remove(idKey); downloadErrors.remove(idKey)
@@ -145,11 +154,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     val idKey = key(task.track.id)
                     val record = recordsByKey[idKey]
                     val confirmed = record != null && withContext(Dispatchers.IO) {
-                        taskStore.settleIfReadable(task, record.fileName, record.storageUri) {
-                            record.storageUri?.let { uri ->
-                                Uri.parse(uri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.exists(app, it) } == true
-                            } ?: File(directory, record.fileName).isFile
-                        }
+                        settleRetry(task,record)
                     }
                     if (!confirmed && idKey !in attempts && idKey !in removedIndexKeys && task.revision !in dismissedTaskRevisions) {
                         attempts[idKey] = Attempt(task.track, task.quality, task.revision, task.accountScope)
@@ -164,7 +169,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     }
 
     fun isDownloaded(id: MusicResourceId): Boolean = recordsByKey[key(id)]?.let { record ->
-        record.storageUri != null || File(directory, record.fileName).isFile
+        record.storageUri?.let { unreadableDocument[key(id)] != it } ?: File(directory,record.fileName).isFile
     } == true
 
     fun isDownloading(id: MusicResourceId): Boolean = activeDownloads[key(id)] == true
@@ -203,6 +208,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     clearPartialFiles(idKey)
                 }
                 recordsByKey.remove(idKey)
+                unreadableDocument.remove(idKey)
                 downloads.removeAll { key(it.track.id) == idKey }
                 if (attempt != null && attempts[idKey]?.revision == attempt.revision) attempts.remove(idKey)
                 downloadErrors.remove(idKey)
@@ -213,15 +219,20 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     }
 
     fun localPlaybackUri(id: MusicResourceId): Uri? = recordsByKey[key(id)]?.let { record ->
-        record.storageUri?.let(Uri::parse)
-            ?: File(directory, record.fileName).takeIf(File::isFile)?.let(Uri::fromFile)
+        if (record.storageUri != null) record.storageUri.takeUnless { unreadableDocument[key(id)] == it }?.let(Uri::parse)
+        else File(directory, record.fileName).takeIf(File::isFile)?.let(Uri::fromFile)
     }
 
     fun start(track: MusicTrack, quality: AudioQualityTier = AudioQualityTier.Standard) = start(track, quality, null)
 
     private fun start(track: MusicTrack, quality: AudioQualityTier, expectedAccountScope: String?) {
+        if (!restoreReady.isCompleted) {
+            scope.launch { restoreReady.await(); start(track,quality,expectedAccountScope) }
+            return
+        }
         val idKey = key(track.id)
-        if (idKey in removedIndexKeys || isDownloaded(track.id) || jobs.containsKey(idKey)) return
+        // An unreadable recorded document is not playable, but it still owns this ID.
+        if (idKey in removedIndexKeys || recordsByKey.containsKey(idKey) || jobs.containsKey(idKey)) return
         if (completedDownloadsBytes() >= MAX_COMPLETED_DOWNLOAD_BYTES) {
             downloadErrors[idKey] = "下载存储已满，请先删除部分下载"
             return
