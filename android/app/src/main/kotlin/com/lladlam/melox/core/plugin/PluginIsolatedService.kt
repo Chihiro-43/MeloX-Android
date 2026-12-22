@@ -226,7 +226,7 @@ class PluginIsolatedService : Service() {
                 Promise.resolve().then(() => {
                   const plugin = globalThis.meloxPlugin;
                   if (!plugin || typeof plugin !== 'object') throw {code:'INVALID_PLUGIN'};
-                  if (method === '__validate') return Object.keys(plugin).filter(key => typeof plugin[key] === 'function');
+                  if (method === '__validate') return Object.keys(plugin).filter(key => typeof Object.getOwnPropertyDescriptor(plugin, key)?.value === 'function');
                   if (!Object.prototype.hasOwnProperty.call(plugin, method) || typeof plugin[method] !== 'function')
                     throw {code:'UNSUPPORTED_OPERATION'};
                   return plugin[method](...args, host);
