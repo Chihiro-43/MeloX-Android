@@ -23,7 +23,7 @@ internal object PluginRcDownloadChecks {
         val manifest = PluginManifestParser.parse("""{"id":"org.melox.rc.download","name":"Download fixture","version":"1.0.0","apiVersion":1,"entry":"index.js","capabilities":["download"],"networkDomains":["${origin.host}"]}""")
         val destination = File(root, "fixture.audio")
         var scope = "opaque-initial-scope"
-        fun transfer(query: String) = PluginHttpBroker(manifest).use { broker ->
+        fun transfer(query: String) = PluginHttpBroker(manifest, use = PluginBrokerUse.Download).use { broker ->
             PluginDownloadTransfer.run(broker.mediaClient(), Request.Builder().url("$base/fault/progressive?$query").build(), destination,
                 scope = { scope }, active = { true }, discard = { false })
         }

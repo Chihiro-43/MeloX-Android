@@ -19,6 +19,13 @@ import okio.buffer
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** V1 permissions remain origin-based, but an individual broker belongs to one host entry point. */
+internal enum class PluginBrokerUse {
+    Http, ResolvingHttp, Playback, Download, Artwork, OAuthExchange, OAuthRefresh, Validation;
+    val http get() = this == Http || this == ResolvingHttp
+    val media get() = this == Playback || this == Download || this == ResolvingHttp
+}
+
 /** Per-invocation broker. Never shares the app's cookies, interceptors, proxy or authenticators. */
 class PluginHttpBroker internal constructor(
     private val manifest: PluginManifest,
@@ -26,6 +33,7 @@ class PluginHttpBroker internal constructor(
     private val lanOrigin: HttpUrl? = null,
     private val lanCredentialValue: String? = null,
     private val loginJar: MutableMap<String, String>? = null,
+    private val use: PluginBrokerUse = PluginBrokerUse.Http,
     private val accountCurrent: () -> Boolean = { true },
 ) : java.io.Closeable {
     internal constructor(
@@ -33,10 +41,11 @@ class PluginHttpBroker internal constructor(
         credential: PluginAccountVault.Lease? = null,
         lanOrigin: HttpUrl? = null,
         lanCredentialValue: String? = null,
+        use: PluginBrokerUse = PluginBrokerUse.Http,
         accountCurrent: () -> Boolean = { true },
-    ) : this(manifest, credential, lanOrigin, lanCredentialValue, null, accountCurrent)
+    ) : this(manifest, credential, lanOrigin, lanCredentialValue, null, use, accountCurrent)
 
-    init { require(credential == null || credential.source == manifest.sourceId) { "credential source mismatch" } }
+    init { require(manifest.apiVersion == 1) { "unsupported legacy broker protocol" }; require(credential == null || credential.source == manifest.sourceId) { "credential source mismatch" } }
     private val requests = AtomicInteger()
     private val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<Call>()
     @Volatile private var closed = false
@@ -54,6 +63,7 @@ class PluginHttpBroker internal constructor(
         com.lladlam.melox.core.network.RestrictedHttpClient.create(baseClient, followRedirects = false) else baseClient
 
     fun request(json: String): String {
+        require(use.http) { "PERMISSION_DENIED" }
         check(!closed) { "plugin request cancelled" }
         require(json.toByteArray(Charsets.UTF_8).size <= 48 * 1024) { "request too large" }
         PluginJson.check(json, 48 * 1024)
@@ -289,10 +299,14 @@ class PluginHttpBroker internal constructor(
         ) { "PERMISSION_DENIED" }
     }
 
-    fun authorizeMediaUrl(url: String) = authorize(url.toHttpUrl(), allowMediaSuffix = true)
+    fun authorizeMediaUrl(url: String) {
+        require(use.media) { "PERMISSION_DENIED" }
+        authorize(url.toHttpUrl(), allowMediaSuffix = true)
+    }
 
     /** LAN artwork uses the origin-bound credential. Public artwork remains anonymous. */
     internal fun imageBytes(url: String): ByteArray {
+        require(use == PluginBrokerUse.Artwork) { "PERMISSION_DENIED" }
         val destination = url.toHttpUrl()
         authorize(destination)
         check(!closed && accountCurrent())
@@ -327,6 +341,11 @@ class PluginHttpBroker internal constructor(
 
     /** Host-only OAuth exchange; plugin JS has no access to form fields or the token response. */
     internal fun tokenRequest(url: String, fields: Map<String, String>): JSONObject {
+        require(when (use) {
+            PluginBrokerUse.OAuthExchange -> fields["grant_type"] == "authorization_code"
+            PluginBrokerUse.OAuthRefresh -> fields["grant_type"] == "refresh_token"
+            else -> false
+        }) { "PERMISSION_DENIED" }
         val destination = url.toHttpUrl()
         authorize(destination)
         check(!closed && accountCurrent()) { "plugin session revoked" }
@@ -401,8 +420,9 @@ class PluginHttpBroker internal constructor(
         return auth.header to (auth.prefix + lease.token)
     }
 
-    fun mediaClient(credentialRequested: Boolean = false): OkHttpClient =
-        (if (credentialRequested) baseClient else mediaDnsClient).newBuilder().callTimeout(0, TimeUnit.SECONDS)
+    fun mediaClient(credentialRequested: Boolean = false): OkHttpClient {
+        require(use.media) { "PERMISSION_DENIED" }
+        return (if (credentialRequested) baseClient else mediaDnsClient).newBuilder().callTimeout(0, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS).addInterceptor { chain ->
             val call = chain.call()
             calls.add(call)
@@ -466,6 +486,7 @@ class PluginHttpBroker internal constructor(
         }.build().let { mediaClient ->
             if (lanOrigin?.scheme == "http") com.lladlam.melox.core.network.RestrictedHttpClient.create(mediaClient, followRedirects = false) else mediaClient
         }
+    }
 
     override fun close() {
         closed = true

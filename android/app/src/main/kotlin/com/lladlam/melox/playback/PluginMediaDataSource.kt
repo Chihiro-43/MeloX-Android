@@ -59,7 +59,7 @@ class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSour
                 if (request.provider.localPlayback(localId) != dataSpec.uri) throw IOException("Local track no longer available")
                 fallback.createDataSource()
             } else {
-                val secure = request.provider.mediaBroker(stillCurrent = request.remainsApproved)
+                val secure = request.provider.mediaBroker(com.lladlam.melox.core.plugin.PluginBrokerUse.Playback, stillCurrent = request.remainsApproved)
                 broker = secure
                 secure.authorizeMediaUrl(dataSpec.uri.toString())
                 OkHttpDataSource.Factory(secure.mediaClient(request.credentialRequested)).createDataSource()

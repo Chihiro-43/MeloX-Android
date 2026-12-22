@@ -55,9 +55,9 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     internal fun localPlayback(id: String) = (runtime as? PluginRuntime)?.localPlayback(id)
     internal fun lanOrigin() = (runtime as? PluginRuntime)?.lanOrigin()
     private val codec = PluginCatalogCodec(manifest, ::lanOrigin)
-    internal fun mediaBroker(expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker =
-        (runtime as? PluginRuntime)?.mediaBroker(expectedAccountScope, stillCurrent)
-            ?: PluginHttpBroker(manifest, accountCurrent = stillCurrent)
+    internal fun mediaBroker(use: PluginBrokerUse, expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker =
+        (runtime as? PluginRuntime)?.mediaBroker(use, expectedAccountScope, stillCurrent)
+            ?: error("plugin runtime not available")
     internal fun kugouLibraryScope(): String? = (runtime as? PluginRuntime)?.kugouLibraryScope()
     internal fun downloadResumeScope(): String? = (runtime as? PluginRuntime)?.downloadResumeScope()
     internal fun requestAuthorizationRefresh() { (runtime as? PluginRuntime)?.requestAuthorizationRefresh() }

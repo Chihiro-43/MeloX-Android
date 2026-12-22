@@ -124,10 +124,10 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     internal suspend fun nativeAccountMedia(track: com.lladlam.melox.core.music.model.MusicTrack,
         quality: com.lladlam.melox.core.music.model.AudioQualityTier, download: Boolean, current: (() -> Boolean)?):
         com.lladlam.melox.core.music.model.PlaybackResolution {
-        fun active() = !closed.get() && current?.invoke() != false
+        fun active() = published() && current?.invoke() != false
         fun allowUrl(uri: String) = runCatching {
             PluginMediaFormats.check(uri)
-            PluginHttpBroker(plugin.manifest).use { it.authorizeMediaUrl(uri) }
+            PluginHttpBroker(plugin.manifest, use = if (download) PluginBrokerUse.Download else PluginBrokerUse.Playback).use { it.authorizeMediaUrl(uri) }
         }.isSuccess
         return if (ReviewedQishuiMedia.authorized(plugin.manifest, plugin.archiveSha256)) {
             ReviewedQishuiMedia.resolve(app, plugin.manifest, plugin.archiveSha256, track, quality, download, ::active, ::allowUrl)
@@ -193,8 +193,13 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
             accounts?.sessionStamp().orEmpty() + (car?.let { "\ncar:$it" } ?: "") +
             (if (plugin.manifest.usesLan) lan.stamp().toString() else "")).toByteArray(Charsets.UTF_8))
     }
-    internal fun mediaBroker(expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker {
+    internal fun mediaBroker(use: PluginBrokerUse, expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker {
         check(published()) { "plugin runtime is not published" }
+        require(use in setOf(PluginBrokerUse.Playback, PluginBrokerUse.Download, PluginBrokerUse.Artwork))
+        // Public artwork is anonymous: do not even open a credential lease.
+        if (use == PluginBrokerUse.Artwork && !plugin.manifest.usesLan) {
+            return trackBroker(PluginHttpBroker(plugin.manifest, use = use) { published() && stillCurrent() })
+        }
         val scopeVault = if (expectedAccountScope != null) accounts ?: PluginAccountVault(app, plugin.manifest.sourceId) else accounts
         val selected = scopeVault?.sessionStamp()
         if (expectedAccountScope != null) {
@@ -207,11 +212,15 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         val origin = lanStamp?.first
         val lanCredential = origin?.let { runCatching { lan.credentialValue(it) }.getOrNull() }
         check(stillCurrent()) { "CANCELLED" }
-        val broker = PluginHttpBroker(plugin.manifest, lease, origin, lanCredential, null) {
+        val broker = PluginHttpBroker(plugin.manifest, lease, origin, lanCredential, null, use) {
             published() && lease?.current?.invoke() != false && scopeVault?.sessionStamp() == selected && (lanStamp == null || lan.stamp() == lanStamp) && stillCurrent()
         }
+        return trackBroker(broker)
+    }
+
+    private fun trackBroker(broker: PluginHttpBroker): PluginHttpBroker {
         synchronized(media) {
-            if (closed.get()) { broker.close(); error("CANCELLED") }
+            if (!published()) { broker.close(); error("CANCELLED") }
             media.add(broker)
         }
         return broker
@@ -333,7 +342,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         if (method != "__validate" && currentLease != null && currentLease.policy == plugin.manifest.authentication &&
             plugin.manifest.authentication?.type == "oauth2Pkce" &&
             (forceRefresh || currentLease.expiresAt?.let { it <= System.currentTimeMillis() + 30_000 } == true)) {
-            PluginHttpBroker(plugin.manifest, currentLease) { operationCurrent() && invocationAccounts?.sessionStamp() == selectedSession }.use { refreshBroker ->
+            PluginHttpBroker(plugin.manifest, currentLease, use = PluginBrokerUse.OAuthRefresh) { operationCurrent() && invocationAccounts?.sessionStamp() == selectedSession }.use { refreshBroker ->
                 active.set(refreshBroker)
                 try {
                     val tokens = PluginOAuth.refresh(plugin.manifest, currentLease, refreshBroker)
@@ -361,7 +370,12 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         val http = Executors.newSingleThreadExecutor()
         val sessionJar = activeLoginJar(method)
         val sessionTokenAtStart = selectedSession
-        val broker = PluginHttpBroker(plugin.manifest, lease, origin, lanCredential, sessionJar) {
+        val use = when {
+            validating -> PluginBrokerUse.Validation
+            method == "resolvePlayback" || method == "resolveDownload" -> PluginBrokerUse.ResolvingHttp
+            else -> PluginBrokerUse.Http
+        }
+        val broker = PluginHttpBroker(plugin.manifest, lease, origin, lanCredential, sessionJar, use) {
             operationCurrent() && currentLease?.current?.invoke() != false && (pendingAccountRefresh.get() || invocationAccounts?.sessionStamp() == sessionTokenAtStart) &&
                 (lanStamp == null || lan.stamp() == lanStamp) && (!carLyrics || qishuiLyrics.approved()) && stillCurrent?.invoke() != false
         }
@@ -545,7 +559,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                                     if (operation != "localMedia.scan") require(com.lladlam.melox.core.provider.local.LegacyLocalPlugin
                                         .supportsBackgroundScan(plugin.manifest.sourceId, plugin.archiveSha256)) { "PERMISSION_DENIED" }
                                     when (operation) {
-                                        "localMedia.scanStart" -> localMedia.startScan { operationCurrent() }
+                                        "localMedia.scanStart" -> localMedia.startScan { published() }
                                         "localMedia.scanStatus" -> localMedia.scanStatus()
                                         else -> runBlocking { localMedia.scan { accepting.get() && operationCurrent() && stillCurrent?.invoke() != false } }
                                     }

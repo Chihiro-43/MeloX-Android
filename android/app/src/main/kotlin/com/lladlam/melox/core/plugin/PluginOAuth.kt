@@ -78,7 +78,7 @@ object PluginOAuth {
             val config = requireNotNull(attempt.manifest.authentication?.oauth)
             // Claim the state before network I/O; keep it cancellable until credential commit.
             synchronized(lock) { check(pending[source] === attempt) { "OAuth login cancelled" } }
-            val tokens = PluginHttpBroker(attempt.manifest, accountCurrent = { manager.plugins.value[source] === attempt.installation && synchronized(lock) { pending[source] === attempt } }).use { broker ->
+            val tokens = PluginHttpBroker(attempt.manifest, use = PluginBrokerUse.OAuthExchange, accountCurrent = { manager.plugins.value[source] === attempt.installation && synchronized(lock) { pending[source] === attempt } }).use { broker ->
                 synchronized(lock) {
                     check(pending[source] === attempt) { "OAuth login cancelled" }
                     attempt.broker = broker

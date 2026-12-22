@@ -524,7 +524,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         val request = Request.Builder().url(resolution.url).apply {
             resolution.requestHeaders.forEach(::header)
         }.build()
-        val broker = plugin?.mediaBroker(accountScope, stillCurrent = active)
+        val broker = plugin?.mediaBroker(com.lladlam.melox.core.plugin.PluginBrokerUse.Download, accountScope, stillCurrent = active)
         try {
             broker?.authorizeMediaUrl(resolution.url)
             val client = broker?.mediaClient(resolution.credentialReference == "active")

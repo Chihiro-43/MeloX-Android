@@ -327,7 +327,7 @@ private fun PluginAccountContent(expected: PluginManager.State, manager: PluginM
                             onClick = {
                                 action {
                                     val lease = vault.lease() ?: error("LOGIN_REQUIRED")
-                                    PluginHttpBroker(manifest, lease) { vault.sessionStamp() == lease.selectionStamp }.use { broker ->
+                                    PluginHttpBroker(manifest, lease, use = com.lladlam.melox.core.plugin.PluginBrokerUse.OAuthRefresh) { vault.sessionStamp() == lease.selectionStamp }.use { broker ->
                                         vault.replaceTokens(lease, PluginOAuth.refresh(manifest, lease, broker))
                                     }
                                 }
