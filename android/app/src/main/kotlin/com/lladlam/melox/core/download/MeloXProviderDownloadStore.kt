@@ -53,6 +53,7 @@ data class MeloXProviderDownloadedSong(
     val bitrate: Int? = null,
     val downloadedAt: Long,
     val storageUri: String? = null,
+    internal val readOnlyLegacyLyricsName: String? = null,
 )
 
 data class MeloXProviderActiveDownload(
@@ -92,7 +93,24 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     var taskRecoveryError by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
 
-    fun retry(id: MusicResourceId) { attempts[key(id)]?.let { start(it.track, it.quality, it.accountScope) } }
+    fun retry(id: MusicResourceId) {
+        val idKey = key(id)
+        val attempt = attempts[idKey] ?: return
+        val record = recordsByKey[idKey]
+        if (record?.storageUri == null) { start(attempt.track, attempt.quality, attempt.accountScope); return }
+        // The retry button can re-check a restored SAF grant; it must not replace the user's document.
+        scope.launch {
+            val cleared = withContext(Dispatchers.IO) {
+                runCatching { taskStore.settleIfReadable(
+                    ProviderDownloadTaskStore.Task(attempt.track, attempt.quality, attempt.revision),
+                    record.fileName, record.storageUri,
+                ) { Uri.parse(record.storageUri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.exists(app, it) } == true } }.getOrDefault(false)
+            }
+            if (cleared && attempts[idKey]?.revision == attempt.revision) {
+                attempts.remove(idKey); downloadErrors.remove(idKey)
+            }
+        }
+    }
     fun cancel(id: MusicResourceId) { jobs[key(id)]?.cancel() }
     fun dismissError(id: MusicResourceId) {
         val idKey = key(id)
@@ -127,17 +145,16 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     val idKey = key(task.track.id)
                     val record = recordsByKey[idKey]
                     val confirmed = record != null && withContext(Dispatchers.IO) {
-                        val generation = metadata.generation()
-                        val rawRows = JSONArray(generation.index)
-                        val indexRow = ProviderDownloadIndexCodec.uniqueOwner(rawRows, idKey, record.fileName, record.storageUri)
-                        val readable = indexRow && (record.storageUri?.let { uri ->
-                            Uri.parse(uri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.exists(app, it) } == true
-                        } ?: File(directory, record.fileName).isFile)
-                        readable && metadata.ifCurrent(generation) { taskStore.remove(task.track.id, task.revision) }
+                        taskStore.settleIfReadable(task, record.fileName, record.storageUri) {
+                            record.storageUri?.let { uri ->
+                                Uri.parse(uri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.exists(app, it) } == true
+                            } ?: File(directory, record.fileName).isFile
+                        }
                     }
-                    if (!confirmed && (idKey !in attempts && idKey !in removedIndexKeys && task.revision !in dismissedTaskRevisions)) {
+                    if (!confirmed && idKey !in attempts && idKey !in removedIndexKeys && task.revision !in dismissedTaskRevisions) {
                         attempts[idKey] = Attempt(task.track, task.quality, task.revision, task.accountScope)
-                        downloadErrors[idKey] = com.lladlam.melox.core.plugin.PluginErrors.message(task.errorCode ?: "DOWNLOAD_INTERRUPTED")
+                        downloadErrors[idKey] = if (record?.storageUri != null) "外部文件尚未确认可读；已保留重试记录。请恢复文件夹授权后重试。"
+                            else com.lladlam.melox.core.plugin.PluginErrors.message(task.errorCode ?: "DOWNLOAD_INTERRUPTED")
                     }
                 }
             } catch (_: Exception) {
@@ -169,6 +186,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 val record = recordsByKey[idKey]
                 val attempt = attempts[idKey]
                 withContext(Dispatchers.IO) {
+                    synchronized(indexLock) {
                     val generation = metadata.generation()
                     val rows = JSONArray(generation.index)
                     // Never drop an opaque/torn row, or unlink an aliased legacy path or URI.
@@ -182,6 +200,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                             ProviderDownloadIndexCodec.merge(old, JSONArray(), setOf(idKey))
                         }
                     })
+                    }
                     if (record != null) {
                         if (record.storageUri == null) File(directory, record.fileName).delete()
                         else Uri.parse(record.storageUri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.delete(app, it) }
@@ -554,13 +573,18 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         }
     }
 
-    internal fun localLyrics(id: MusicResourceId): LyricsDocument? =
-        if (isDownloaded(id)) DownloadedLyrics.read(lyricsFile(id)) else null
+    internal fun localLyrics(id: MusicResourceId): LyricsDocument? {
+        if (!isDownloaded(id)) return null
+        return DownloadedLyrics.read(lyricsFile(id)) ?: recordsByKey[key(id)]?.readOnlyLegacyLyricsName?.let {
+            DownloadedLyrics.read(File(directory, it))
+        }
+    }
 
     private fun lyricsFile(id: MusicResourceId) = File(directory, "${digest(key(id))}.lyrics.json")
 
     private fun readIndex(): List<MeloXProviderDownloadedSong> = runCatching {
         val array = synchronized(indexLock) { readRawIndex() }
+        val legacyOwners = ProviderDownloadIndexCodec.legacyLyricOwners(array)
         buildList {
             for (index in 0 until array.length()) {
                 try {
@@ -596,6 +620,8 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                         bitrate = json.optInt("bitrate").takeIf { it > 0 },
                         downloadedAt = json.optLong("downloadedAt"),
                         storageUri = storageUri,
+                        readOnlyLegacyLyricsName = legacyOwners[key(track.id)]?.takeIf { fileName.substringBefore('.') == digest(it) }
+                            ?.let { "${digest(it)}.lyrics.json" },
                     ),
                 )
                 } catch (_: Exception) { /* Preserve opaque row in readRawIndex; other records remain usable. */ }

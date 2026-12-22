@@ -62,6 +62,16 @@ internal class ProviderDownloadTaskStore(directory: File) {
         }
     }
 
+    /** No network work. Caller checks the recorded destination off-main; remove only the same revision. */
+    fun settleIfReadable(task: Task, fileName: String, uri: String?, readable: () -> Boolean): Boolean {
+        val current = files.generation()
+        val owners = JSONArray(current.index)
+        val matching = matches(JSONArray(current.tasks), task.track.id)
+        if (matching.size != 1 || decode(matching.single())?.revision != task.revision) return false
+        if (!ProviderDownloadIndexCodec.uniqueOwner(owners, key(task.track.id), fileName, uri) || !readable()) return false
+        return files.ifCurrent(current) { remove(task.track.id, task.revision) }
+    }
+
     private fun matches(rows: JSONArray, id: MusicResourceId) =
         (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { ProviderDownloadIndexCodec.identity(it) == key(id) }
 

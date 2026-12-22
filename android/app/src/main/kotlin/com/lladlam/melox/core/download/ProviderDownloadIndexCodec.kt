@@ -31,6 +31,20 @@ internal object ProviderDownloadIndexCodec {
         return found
     }
 
+    /** Read-only legacy lyric lookup: refuse duplicate stems/aliases, opaque rows or uncertain names. */
+    fun legacyLyricOwners(rows: JSONArray): Map<String, String> {
+        val entries = (0 until rows.length()).map { i ->
+            val row = rows.optJSONObject(i) ?: return emptyMap()
+            val owner = identity(row) ?: return emptyMap()
+            if (row.has("track") && row.optJSONObject("track")?.let(::identity) != owner) return emptyMap()
+            val file = row.opt("fileName") as? String ?: return emptyMap()
+            Triple(owner, row.getString("source") + ":" + row.getString("id"), file.substringBefore('.'))
+        }
+        val aliases = entries.groupingBy { it.second }.eachCount()
+        val files = entries.groupingBy { it.third }.eachCount()
+        return entries.filter { aliases[it.second] == 1 && files[it.third] == 1 }.associate { it.first to it.second }
+    }
+
     fun merge(previous: JSONArray, updates: JSONArray, removed: Set<String>): JSONArray {
         val replacements = linkedMapOf<String, JSONObject>()
         for (i in 0 until updates.length()) {
