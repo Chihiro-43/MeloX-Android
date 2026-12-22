@@ -54,6 +54,7 @@ class UnifiedMusicService(
         require(page > 0 && pageSizePerProvider in 1..100 && sources.size <= 64)
         val generation = registry.generation
         val orderedSources = sources.sortedBy { it.value }
+        val lifetimes = registry.searchLifetimes()
         val requests = orderedSources.map { source ->
             async {
                 val provider = registry[source]
@@ -75,16 +76,24 @@ class UnifiedMusicService(
                 }
             }
         }.awaitAll()
+        val atHandoff = registry.searchLifetimes()
+        val published = requests.map { (source, result) ->
+            // Another source may have suspended after this source already finished.
+            // Do not publish a page from a disabled or superseded provider lifetime.
+            source to if (result.isSuccess && !lifetimes.unchanged(source, atHandoff))
+                Result.failure(IllegalStateException("音源状态已变化"))
+            else result
+        }
 
         // Keep provider results distinct. Same-title tracks are not silently
         // merged here because their rights/quality/account availability differ.
-        val pages = requests.mapNotNull { (source, result) -> result.getOrNull()?.let { source to it } }.toMap()
+        val pages = published.mapNotNull { (source, result) -> result.getOrNull()?.let { source to it } }.toMap()
         val tracks = pages.values.flatMap { it.items }
         SearchResult(
             tracks = tracks,
             // 失败文案在这里就收敛成**可上屏**的中文（`SearchErrorText`）：不再把
             // `Throwable.message` 原样塞进模型 —— 那样英文技术串会一路漂到搜索页的红字里。
-            failures = requests.mapNotNull { (source, result) ->
+            failures = published.mapNotNull { (source, result) ->
                 result.exceptionOrNull()?.let { SearchFailure(source, SearchErrorText.of(it, "搜索失败")) }
             },
             aggregated = TrackAggregation.aggregate(tracks),

@@ -379,6 +379,8 @@ class MusicProviderRegistry(
     /** Unknown identities are unavailable, never mapped to a default provider. */
     operator fun get(source: SourceId): MusicProvider? = providersBySource[source]?.value ?: dynamic[source]
 
+    internal fun searchLifetimes() = dynamic.searchLifetimes()
+
     fun playbackCacheKey(source: SourceId): String {
         val scope = playbackCacheScopes[source]?.invoke() ?: return ""
         return java.security.MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8))
@@ -419,6 +421,21 @@ class DynamicMusicProviders {
     private data class Entry(val provider: MusicProvider, val enabled: Boolean)
 
     operator fun get(source: SourceId): MusicProvider? = entries[source]?.takeIf { it.enabled }?.provider
+
+    internal class SearchLifetimes(
+        private val generation: Long,
+        private val entry: (SourceId) -> Any?,
+    ) {
+        fun unchanged(source: SourceId, newer: SearchLifetimes): Boolean =
+            if (source.builtIn != null) generation == newer.generation else entry(source) === newer.entry(source)
+    }
+
+    internal fun searchLifetimes() = synchronized(lock) {
+        val snapshot = entries
+        // A built-in can delegate to a legacy plugin. Without a per-route lease,
+        // conservatively invalidate its result on any dynamic registry change.
+        SearchLifetimes(generation) { source -> snapshot[source] }
+    }
 
     /** Atomically swaps an already enabled provider without a transient missing-source window. */
     fun replace(provider: MusicProvider) = synchronized(lock) {

@@ -39,6 +39,42 @@ class UnifiedMusicServiceTest {
         assertEquals(dynamic, unavailable.failures.single().sourceId)
     }
 
+    @Test fun completedPagesAreScopedToTheirOwnProviderLifetime() = runBlocking {
+        for (mutation in listOf("disable", "reenable", "replace")) {
+            val registry = MusicProviderRegistry(emptyList())
+            val fast = com.lladlam.melox.core.music.model.SourceId.parse("plugin:org.example.a")!!
+            val stable = com.lladlam.melox.core.music.model.SourceId.parse("plugin:org.example.b")!!
+            val peer = com.lladlam.melox.core.music.model.SourceId.parse("plugin:org.example.c")!!
+            for (id in listOf(fast, stable, peer)) registry.registerDynamic(object : MusicProvider, SearchCapability {
+                override val sourceId = id
+                override val displayName = id.value
+                override val capabilities = setOf(MusicCapability.Search)
+                override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
+                    if (id == peer) {
+                        when (mutation) {
+                            "disable" -> registry.setDynamicEnabled(fast, false)
+                            "reenable" -> {
+                                registry.setDynamicEnabled(fast, false)
+                                registry.setDynamicEnabled(fast, true)
+                            }
+                            "replace" -> registry.replaceDynamic(object : MusicProvider, SearchCapability by (registry[fast] as SearchCapability) {
+                                override val sourceId = fast
+                                override val displayName = "Replacement"
+                                override val capabilities = setOf(MusicCapability.Search)
+                            })
+                        }
+                    }
+                    return MusicPage(listOf(MusicTrack(MusicResourceId(id, "1"), query, emptyList())), page, pageSize)
+                }
+            })
+            val result = UnifiedMusicService(registry).searchSourceIds("test", setOf(fast, stable, peer))
+            assertEquals(setOf(stable), result.pages.keys)
+            assertEquals(stable, result.tracks.single().id.sourceId)
+            assertEquals(stable, result.aggregated.single().recommendation?.track?.id?.sourceId)
+            assertEquals(setOf(fast, peer), result.failures.map { it.sourceId }.toSet())
+        }
+    }
+
     @Test fun cancelledProviderCallIsNotConvertedToPartialSuccess() {
         val provider = object : MusicProvider, SearchCapability {
             override val source = MusicSource.QQMusic
