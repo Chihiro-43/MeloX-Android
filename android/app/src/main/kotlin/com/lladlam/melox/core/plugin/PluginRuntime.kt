@@ -35,31 +35,32 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         catalogAdmission = admission
     }
     private fun published() = !closed.get() && publication.get()?.invoke() == true
+    private fun publishedV1() = plugin.manifest.apiVersion == 1 && published()
     private val app = context.applicationContext
     private val lan = PluginLan(app, plugin.manifest)
     private val qishuiSearch by lazy { ReviewedQishuiSearch(app, plugin.manifest, plugin.archiveSha256) }
     private val qishuiLyrics by lazy { ReviewedQishuiLyrics(app, plugin.manifest, plugin.archiveSha256) }
-    private val qishuiLibrary by lazy { ReviewedQishuiLibrary(app, plugin.manifest, plugin.archiveSha256) { !closed.get() } }
+    private val qishuiLibrary by lazy { ReviewedQishuiLibrary(app, plugin.manifest, plugin.archiveSha256) { publishedV1() } }
     private val localMediaDelegate = lazy { PluginLocalMedia(app) }
     private val localMedia by localMediaDelegate
-    internal fun localPlayback(id: String) = if (!closed.get() && PluginCapability.LocalMedia in plugin.manifest.capabilities) localMedia.playbackUri(id) else null
+    internal fun localPlayback(id: String) = if (publishedV1() && PluginCapability.LocalMedia in plugin.manifest.capabilities) localMedia.playbackUri(id) else null
     internal fun localPlaybackLease(id: String): Pair<android.net.Uri, () -> Boolean>? {
-        if (closed.get() || PluginCapability.LocalMedia !in plugin.manifest.capabilities) return null
+        if (!publishedV1() || PluginCapability.LocalMedia !in plugin.manifest.capabilities) return null
         val (uri, current) = localMedia.playbackLease(id) ?: return null
-        return uri to { !closed.get() && current() }
+        return uri to { publishedV1() && current() }
     }
     internal suspend fun captureSpotifyMedia(method: String, stillCurrent: (() -> Boolean)?): ReviewedSpotifyMedia.Pin? {
-        if (method !in setOf("resolvePlayback", "resolveDownload") || plugin.manifest.sourceId != ReviewedSpotifyMedia.binding.source ||
+        if (!publishedV1() || method !in setOf("resolvePlayback", "resolveDownload") || plugin.manifest.sourceId != ReviewedSpotifyMedia.binding.source ||
             !ReviewedSpotifyMedia.trusted(plugin.manifest, plugin.archiveSha256)) return null
         return kotlinx.coroutines.withContext(Dispatchers.IO) {
             val gate = ReviewedSpotifyMedia.binding
             gate.initialize(app)
             if (!gate.approved(plugin.archiveSha256)) return@withContext null
             if (stillCurrent == null) accounts?.prepareLinkedAccount(plugin.archiveSha256, plugin.manifest.authentication) {
-                !closed.get() && gate.approved(plugin.archiveSha256)
+                publishedV1() && gate.approved(plugin.archiveSha256)
             }
             ReviewedSpotifyMedia.capture(app, plugin.manifest, plugin.archiveSha256) {
-                !closed.get() && stillCurrent?.invoke() != false
+                publishedV1() && stillCurrent?.invoke() != false
             }
         }
     }
@@ -71,7 +72,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     internal data class NeteaseMediaPin(val maxQuality: String?, val current: () -> Boolean)
 
     internal suspend fun captureNeteaseMedia(method: String): NeteaseMediaPin? {
-        if (method !in setOf("resolvePlayback", "resolveDownload") || plugin.manifest.sourceId.value != "plugin:org.melox.netease") return null
+        if (!publishedV1() || method !in setOf("resolvePlayback", "resolveDownload") || plugin.manifest.sourceId.value != "plugin:org.melox.netease") return null
         val policy = plugin.manifest.authentication ?: return null
         if (LegacyAccountLink.approved(plugin.manifest.sourceId, plugin.archiveSha256, policy) !=
             com.lladlam.melox.core.music.model.MusicSource.Netease) return null
@@ -83,7 +84,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                 check(lease != null && lease.policy == policy && lease.selectionStamp == stamp && lease.current()) { "LOGIN_REQUIRED" }
             }
             val compat = com.lladlam.melox.core.remoteconfig.MeloXHotStrategies.neteaseCompatMode()
-            fun current() = !closed.get() && vault.sessionStamp() == stamp && lease?.current?.invoke() != false &&
+            fun current() = publishedV1() && vault.sessionStamp() == stamp && lease?.current?.invoke() != false &&
                 lease?.expiresAt?.let { it > System.currentTimeMillis() } != false &&
                 com.lladlam.melox.core.remoteconfig.MeloXHotStrategies.neteaseCompatMode() == compat
             check(current()) { "CANCELLED" }
@@ -92,7 +93,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     }
 
     internal suspend fun captureBilibiliMedia(method: String, track: com.lladlam.melox.core.music.model.MusicTrack): ReviewedBilibiliMedia.Pin? {
-        if (method !in setOf("resolvePlayback", "resolveDownload") || !ReviewedBilibiliMedia.trusted(plugin.manifest, plugin.archiveSha256)) return null
+        if (!publishedV1() || method !in setOf("resolvePlayback", "resolveDownload") || !ReviewedBilibiliMedia.trusted(plugin.manifest, plugin.archiveSha256)) return null
         require(track.id.sourceId == plugin.manifest.sourceId) { "INVALID_ARGUMENT" }
         return kotlinx.coroutines.withContext(Dispatchers.IO) {
             val stamp = accounts?.sessionStamp()
@@ -101,14 +102,14 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                 check(lease != null && lease.selectionStamp == stamp && lease.policy == plugin.manifest.authentication) { "LOGIN_REQUIRED" }
             }
             ReviewedBilibiliMedia.pin(app, track) {
-                !closed.get() && accounts?.sessionStamp() == stamp && lease?.current?.invoke() != false &&
+                publishedV1() && accounts?.sessionStamp() == stamp && lease?.current?.invoke() != false &&
                     lease?.expiresAt?.let { it > System.currentTimeMillis() } != false
             }
         }
     }
 
     internal suspend fun captureNativeMediaSession(method: String): (() -> Boolean)? {
-        if (method !in setOf("resolvePlayback", "resolveDownload")) return null
+        if (!publishedV1() || method !in setOf("resolvePlayback", "resolveDownload")) return null
         val car = ReviewedQishuiMedia.authorized(plugin.manifest, plugin.archiveSha256)
         if (!car && ReviewedKugouMedia.source(plugin.manifest, plugin.archiveSha256) == null) return null
         return kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -116,7 +117,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
             val ticket = if (car) ReviewedQishuiMedia.activeSession(app, accounts?.selected()) else null
             val kugou = if (car) null else accounts?.lease(plugin.archiveSha256)
             val guard: () -> Boolean = {
-                !closed.get() && accounts?.sessionStamp() == stamp &&
+                publishedV1() && accounts?.sessionStamp() == stamp &&
                     (if (car) ticket != null && ReviewedQishuiMedia.activeSession(app, accounts?.selected()) == ticket
                     else kugou != null && kugou.current() && kugou.expiresAt?.let { it > System.currentTimeMillis() } != false)
             }
@@ -126,7 +127,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     internal suspend fun nativeAccountMedia(track: com.lladlam.melox.core.music.model.MusicTrack,
         quality: com.lladlam.melox.core.music.model.AudioQualityTier, download: Boolean, current: (() -> Boolean)?):
         com.lladlam.melox.core.music.model.PlaybackResolution {
-        fun active() = published() && current?.invoke() != false
+        fun active() = publishedV1() && current?.invoke() != false
         fun allowUrl(uri: String) = runCatching {
             PluginMediaFormats.check(uri)
             PluginHttpBroker(plugin.manifest, use = if (download) PluginBrokerUse.Download else PluginBrokerUse.Playback).use { it.authorizeMediaUrl(uri) }
@@ -219,7 +220,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
             (if (plugin.manifest.usesLan) lan.stamp().toString() else "")).toByteArray(Charsets.UTF_8))
     }
     internal fun mediaBroker(use: PluginBrokerUse, expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker {
-        check(published()) { "plugin runtime is not published" }
+        check(publishedV1()) { "legacy media runtime unavailable" }
         require(use in setOf(PluginBrokerUse.Playback, PluginBrokerUse.Download, PluginBrokerUse.Artwork))
         // Public artwork is anonymous: do not even open a credential lease.
         if (use == PluginBrokerUse.Artwork && !plugin.manifest.usesLan) {

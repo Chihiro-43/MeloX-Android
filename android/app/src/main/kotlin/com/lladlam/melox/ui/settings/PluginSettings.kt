@@ -106,7 +106,7 @@ internal fun PluginSettings() {
                 }
                 output.toByteArray()
             } ?: error("无法读取插件包")
-            val parsed = PluginArchiveReader.read(archive)
+            val parsed = PluginArchiveReader.inspect(archive)
             val remembered = manager.publisherFingerprint(parsed.manifest.sourceId)
             withContext(Dispatchers.Main.immediate) {
                 pendingArchive = archive
@@ -134,7 +134,7 @@ internal fun PluginSettings() {
                     pendingPackage = null
                 }
             },
-            title = if (previous == null) "安装 ${manifest.name}" else "更新 ${manifest.name}",
+            title = if (manifest.apiVersion == 2) "查看只读协议申请" else if (previous == null) "安装 ${manifest.name}" else "更新 ${manifest.name}",
             maxHeightFraction = .92f,
         ) { close ->
             Column(
@@ -215,7 +215,7 @@ internal fun PluginSettings() {
                     onClick = {
                         close {
                             val archive = pendingArchive
-                            if (archive != null) {
+                            if (archive != null && manifest.apiVersion == 1) {
                                 val approvedHash = if (changedPublisher && publisherChangeApproved) {
                                     pendingPackage?.archiveSha256
                                 } else null
@@ -230,10 +230,10 @@ internal fun PluginSettings() {
                             }
                         }
                     },
-                    enabled = !busy && (!changedPublisher || publisherChangeApproved),
+                    enabled = manifest.apiVersion == 1 && !busy && (!changedPublisher || publisherChangeApproved),
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.BorderedProminent,
-                ) { Text(if (previous == null) "确认安装" else "确认更新") }
+                ) { Text(if (manifest.apiVersion == 2) "未开放安装" else if (previous == null) "确认安装" else "确认更新") }
             }
         }
     }

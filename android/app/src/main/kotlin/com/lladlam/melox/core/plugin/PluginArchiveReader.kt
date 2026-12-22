@@ -16,7 +16,10 @@ object PluginArchiveReader {
     data class Package(val manifest: PluginManifest, val script: String, val archiveSha256: String = "",
         val publisher: PluginPackageTrust.Publisher? = null, val integrityChecked: Boolean = false)
 
-    fun read(bytes: ByteArray): Package {
+    fun read(bytes: ByteArray): Package = read(bytes, preview = false)
+    /** Verified, inert inspection only. Installation, update and restore still use read(). */
+    internal fun inspect(bytes: ByteArray): Package = read(bytes, preview = true)
+    private fun read(bytes: ByteArray, preview: Boolean): Package {
         require(bytes.isNotEmpty() && bytes.size <= MaxArchiveBytes) { "invalid plugin archive size" }
         val files = linkedMapOf<String, ByteArray>()
         var total = 0
@@ -44,7 +47,8 @@ object PluginArchiveReader {
         val publisher = PluginPackageTrust.verify(files)
         val manifestBytes = files["manifest.json"] ?: error("missing manifest")
         require(manifestBytes.size <= 32 * 1024) { "manifest too large" }
-        val manifest = PluginManifestParser.parse(decode(manifestBytes))
+        val manifest = if (preview) PluginManifestParser.inspect(decode(manifestBytes)) else PluginManifestParser.parse(decode(manifestBytes))
+        require(manifest.apiVersion == 1 || "integrity.json" in files) { "scoped catalog requires archive integrity" }
         require(manifest.entry !in setOf("integrity.json", "publisher.json", "manifest.json")) { "reserved plugin entry" }
         val entry = files[manifest.entry] ?: error("missing plugin entry")
         require(entry.size <= 128 * 1024) { "plugin entry too large" }

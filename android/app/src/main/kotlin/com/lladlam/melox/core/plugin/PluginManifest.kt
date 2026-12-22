@@ -23,6 +23,7 @@ data class PluginManifest(
     val mediaDomainSuffixes: Set<String> = emptySet(),
     /** Isolated login jar only. Never a destination for an active credential. */
     val loginJarHost: String? = null,
+    val catalogReads: List<PluginCatalogRequest> = emptyList(),
 ) {
     /**
      * Resolver-only plugins participate in the third-party playback stage and
@@ -100,7 +101,10 @@ object PluginManifestParser {
     private val pathSegment = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
 
     /** Reject unsupported versions and capabilities instead of silently granting them. */
-    fun parse(json: String): PluginManifest {
+    fun parse(json: String): PluginManifest = parse(json, catalogPreview = false)
+    internal fun inspect(json: String): PluginManifest = parse(json, catalogPreview = true)
+
+    private fun parse(json: String, catalogPreview: Boolean): PluginManifest {
         require(json.toByteArray(Charsets.UTF_8).size <= MaxManifestBytes) { "manifest too large" }
         PluginJson.check(json, 32 * 1024)
         val value = JSONObject(json)
@@ -112,9 +116,14 @@ object PluginManifestParser {
         require(name.isNotEmpty() && value.getString("name").length <= 120) { "invalid plugin name" }
         val version = value.getString("version")
         require(version.length <= 80 && PluginVersion.valid(version)) { "invalid plugin version" }
-        require(value.opt("apiVersion") is Number && value.getDouble("apiVersion") == 1.0) { "unsupported plugin API version" }
-        val apiVersion = value.getInt("apiVersion")
-        require(apiVersion == 1) { "unsupported plugin API version" }
+        val versionNumber = value.opt("apiVersion") as? Number ?: error("unsupported plugin API version")
+        val apiVersion = versionNumber.toInt()
+        val catalog = apiVersion == 2 && catalogPreview
+        require(versionNumber.toDouble() == apiVersion.toDouble() && (apiVersion == 1 || catalog)) { "unsupported plugin API version" }
+        if (catalog) require(value.keys().asSequence().all {
+            it in setOf("id", "name", "version", "apiVersion", "entry", "capabilities", "author", "homepage", "catalogReads")
+        }) { "legacy fields cannot be used by a scoped catalog" }
+        else require(!value.has("catalogReads")) { "catalog reads require the scoped protocol" }
         val entry = value.getString("entry")
         require(entry.length <= 512 && entry.endsWith(".js") &&
             entry.split('/').all { it != "." && it != ".." && pathSegment.matches(it) }
@@ -130,6 +139,7 @@ object PluginManifestParser {
                 require(add(capability)) { "duplicate capability" }
             }
         }
+        val catalogReads = if (catalog) PluginCatalogRequest.parse(value, capabilities) else emptyList()
         val domains = value.optJSONArray("networkDomains")
         require(!value.has("networkDomains") || domains != null) { "networkDomains must be an array" }
         require(domains == null || domains.length() <= 32) { "too many network domains" }
@@ -255,7 +265,7 @@ object PluginManifestParser {
                 else -> error("unsupported authentication mode")
             }
         } else null
-        require(PluginCapability.Authentication !in capabilities || authentication != null) { "authentication configuration is required" }
+        require(catalog || PluginCapability.Authentication !in capabilities || authentication != null) { "authentication configuration is required" }
         val author = if (value.has("author")) {
             require(value.opt("author") is String)
             value.getString("author").also { require(it.isNotBlank() && it.length <= 120) }
@@ -298,6 +308,6 @@ object PluginManifestParser {
             host
         } else null
         return PluginManifest(sourceId, name, version, apiVersion, entry, capabilities, networkDomains,
-            authentication, author, homepage, contributions, lanCookie, lanTokenHeader, mediaDomainSuffixes, loginJarHost)
+            authentication, author, homepage, contributions, lanCookie, lanTokenHeader, mediaDomainSuffixes, loginJarHost, catalogReads)
     }
 }

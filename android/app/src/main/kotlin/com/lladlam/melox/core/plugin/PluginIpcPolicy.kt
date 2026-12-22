@@ -8,10 +8,12 @@ internal object PluginIpcPolicy {
     fun validToken(expected: String, actual: String?): Boolean = actual != null && actual.length <= 64 &&
         java.security.MessageDigest.isEqual(expected.toByteArray(Charsets.US_ASCII), actual.toByteArray(Charsets.US_ASCII))
     fun validHostCall(id: Int, count: Int, bytes: Int): Boolean = id in 1..MAX_HOST_CALLS && count in 1..MAX_HOST_CALLS && bytes in 0..48 * 1024
-    fun methodAllowed(manifest: PluginManifest, method: String): Boolean = method == "__validate" || manifest.capabilities.any { method in it.methods }
+    fun methodAllowed(manifest: PluginManifest, method: String): Boolean = method == "__validate" || (manifest.apiVersion == 1 || manifest.apiVersion == 2 && method in PluginCatalogRequest.readEntries) &&
+        manifest.capabilities.any { method in it.methods }
     fun requireDeclaredMethods(manifest: PluginManifest, available: Set<String>) {
         manifest.capabilities.forEach { capability ->
-            require(available.containsAll(capability.methods)) { "declared plugin method is missing: ${capability.wireName}" }
+            val required = if (manifest.apiVersion == 2) capability.methods.intersect(PluginCatalogRequest.readEntries) else capability.methods
+            require(available.containsAll(required)) { "declared plugin method is missing: ${capability.wireName}" }
         }
     }
     fun errorCode(raw: String): String {

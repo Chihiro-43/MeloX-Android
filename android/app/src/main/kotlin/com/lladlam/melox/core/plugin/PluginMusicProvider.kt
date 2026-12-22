@@ -20,6 +20,9 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override val sourceId = manifest.sourceId
     override val displayName = manifest.name
     override val capabilities = manifest.capabilities.mapNotNullTo(mutableSetOf()) {
+        // A scoped read from a mixed V1 capability is not a playback, file or mutation grant.
+        if (manifest.apiVersion == 2 && it in setOf(PluginCapability.LocalMedia, PluginCapability.Favorites, PluginCapability.PlaylistWrite))
+            return@mapNotNullTo null
         when (it) {
             PluginCapability.LocalMedia -> MusicCapability.IndexedLocalLibrary
             PluginCapability.UserInterface, PluginCapability.SessionAdapter, PluginCapability.LibraryMutation, PluginCapability.MediaSelection, PluginCapability.LyricLookup, PluginCapability.SupplementalCatalog, PluginCapability.RecognitionRanking, PluginCapability.PrivateMessageRead -> null
