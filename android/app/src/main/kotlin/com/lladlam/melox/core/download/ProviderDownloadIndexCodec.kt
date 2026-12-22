@@ -10,6 +10,27 @@ internal object ProviderDownloadIndexCodec {
     fun identity(value: JSONObject): String? = if (value.opt("source") is String && value.opt("id") is String)
         key(value.getString("source"), value.getString("id")) else null
 
+    /** Positive, unique ownership is required before treating a retry as complete. */
+    fun uniqueOwner(rows: JSONArray, key: String, fileName: String, uri: String?): Boolean {
+        var found = false
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: return false
+            val owner = identity(row) ?: return false
+            val file = row.opt("fileName") as? String ?: return false
+            val external = when (val v = row.opt("storageUri")) {
+                null, "" -> null
+                is String -> v
+                else -> return false
+            }
+            if (row.has("track") && row.optJSONObject("track")?.let(::identity) != owner) return false
+            if (owner == key) {
+                if (found || file != fileName || external != uri) return false
+                found = true
+            } else if (file == fileName || (uri != null && uri == external)) return false
+        }
+        return found
+    }
+
     fun merge(previous: JSONArray, updates: JSONArray, removed: Set<String>): JSONArray {
         val replacements = linkedMapOf<String, JSONObject>()
         for (i in 0 until updates.length()) {

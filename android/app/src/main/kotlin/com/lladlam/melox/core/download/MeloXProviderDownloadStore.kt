@@ -125,9 +125,17 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 val savedTasks = withContext(Dispatchers.IO) { taskStore.load() }
                 for (task in savedTasks) {
                     val idKey = key(task.track.id)
-                    if (isDownloaded(task.track.id)) {
-                        withContext(Dispatchers.IO) { taskStore.remove(task.track.id, task.revision) }
-                    } else if (idKey !in attempts && idKey !in removedIndexKeys && task.revision !in dismissedTaskRevisions) {
+                    val record = recordsByKey[idKey]
+                    val confirmed = record != null && withContext(Dispatchers.IO) {
+                        val generation = metadata.generation()
+                        val rawRows = JSONArray(generation.index)
+                        val indexRow = ProviderDownloadIndexCodec.uniqueOwner(rawRows, idKey, record.fileName, record.storageUri)
+                        val readable = indexRow && (record.storageUri?.let { uri ->
+                            Uri.parse(uri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.exists(app, it) } == true
+                        } ?: File(directory, record.fileName).isFile)
+                        readable && metadata.ifCurrent(generation) { taskStore.remove(task.track.id, task.revision) }
+                    }
+                    if (!confirmed && (idKey !in attempts && idKey !in removedIndexKeys && task.revision !in dismissedTaskRevisions)) {
                         attempts[idKey] = Attempt(task.track, task.quality, task.revision, task.accountScope)
                         downloadErrors[idKey] = com.lladlam.melox.core.plugin.PluginErrors.message(task.errorCode ?: "DOWNLOAD_INTERRUPTED")
                     }

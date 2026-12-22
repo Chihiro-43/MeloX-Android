@@ -15,28 +15,22 @@ internal class ProviderDownloadTaskStore(directory: File) {
         val accountScope: String? = null)
     private val files = ProviderDownloadFiles(directory)
 
-    fun load(): List<Task> = run {
-        val rows = files.rows(ProviderDownloadFiles.Part.Tasks)
-        buildList {
-            for (i in 0 until rows.length()) {
-                // An unknown/future row survives subsequent writes even if this build cannot display it.
-                val task = runCatching {
-                    val value = rows.getJSONObject(i)
-                    val track = requireNotNull(MeloXTrackJson.decode(value.getJSONObject("track")))
-                    require(ProviderDownloadIndexCodec.identity(value) == key(track.id))
-                    val quality = AudioQualityTier.entries.first { it.name == value.getString("quality") }
-                    val revision = value.getString("revision").also { require(it.matches(REVISION)) }
-                    require(value.getString("state") in setOf("pending", "failed"))
-                    val code = if (value.getString("state") == "pending") "DOWNLOAD_INTERRUPTED" else
-                        value.getString("errorCode").takeIf(PluginErrors::known) ?: "DOWNLOAD_FAILED"
-                    val accountScope = if (value.has("accountScope") && !value.isNull("accountScope"))
-                        value.getString("accountScope").also { require(it.matches(Regex("[a-f0-9]{64}"))) } else null
-                    Task(track, quality, revision, code, accountScope)
-                }.getOrNull()
-                if (task != null) add(task)
-            }
-        }
+    fun load(): List<Task> = files.rows(ProviderDownloadFiles.Part.Tasks).let { rows ->
+        (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.let(::decode) }
     }
+
+    private fun decode(value: JSONObject): Task? = runCatching {
+        val track = requireNotNull(MeloXTrackJson.decode(value.getJSONObject("track")))
+        require(ProviderDownloadIndexCodec.identity(value) == key(track.id))
+        val quality = AudioQualityTier.entries.first { it.name == value.getString("quality") }
+        val revision = value.getString("revision").also { require(it.matches(REVISION)) }
+        require(value.getString("state") in setOf("pending", "failed"))
+        val code = if (value.getString("state") == "pending") "DOWNLOAD_INTERRUPTED" else
+            value.getString("errorCode").takeIf(PluginErrors::known) ?: "DOWNLOAD_FAILED"
+        val accountScope = if (value.has("accountScope") && !value.isNull("accountScope"))
+            value.getString("accountScope").also { require(it.matches(Regex("[a-f0-9]{64}"))) } else null
+        Task(track, quality, revision, code, accountScope)
+    }.getOrNull()
 
     fun save(task: Task) = run {
         require(task.revision.matches(REVISION))
@@ -47,26 +41,32 @@ internal class ProviderDownloadTaskStore(directory: File) {
             .put("state", if (task.errorCode == null) "pending" else "failed")
             .put("errorCode", task.errorCode ?: JSONObject.NULL)
             .put("accountScope", task.accountScope ?: JSONObject.NULL)
-        files.update(ProviderDownloadFiles.Part.Tasks) { ProviderDownloadIndexCodec.merge(it, JSONArray().put(update), emptySet()) }
+        files.update(ProviderDownloadFiles.Part.Tasks) { rows ->
+            val matching = matches(rows, task.track.id)
+            require(matching.isEmpty() || (matching.size == 1 && decode(matching.single()) != null)) { "unrecognized retry row" }
+            ProviderDownloadIndexCodec.merge(rows, JSONArray().put(update), emptySet())
+        }
     }
 
     /** Old cancellation/dismissal must never delete a newer retry for the same resource. */
     fun remove(id: MusicResourceId, revision: String) = run {
         files.update(ProviderDownloadFiles.Part.Tasks) { rows ->
-        val remaining = JSONArray()
-        for (i in 0 until rows.length()) {
-            val row = rows.opt(i)
-            if (row is JSONObject && ProviderDownloadIndexCodec.identity(row) == key(id) && row.optString("revision") == revision) continue
-            remaining.put(row)
-        }
-        remaining
+            val matching = matches(rows, id)
+            if (matching.isEmpty()) return@update rows
+            require(matching.size == 1) { "ambiguous retry rows" }
+            val existing = requireNotNull(decode(matching.single())) { "unrecognized retry row" }
+            if (existing.revision != revision) return@update rows
+            JSONArray().also { result ->
+                for (i in 0 until rows.length()) if (rows.opt(i) !== matching.single()) result.put(rows.opt(i))
+            }
         }
     }
+
+    private fun matches(rows: JSONArray, id: MusicResourceId) =
+        (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { ProviderDownloadIndexCodec.identity(it) == key(id) }
 
     private fun key(id: MusicResourceId) = ProviderDownloadIndexCodec.key(id.sourceId.value, id.value)
     private companion object {
         val REVISION = Regex("[a-f0-9-]{36}")
-        const val MAX_TASKS = 100
-        const val MAX_BYTES = 1024 * 1024
     }
 }
