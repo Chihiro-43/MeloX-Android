@@ -33,5 +33,18 @@ internal object DownloadPairScenario {
         check(files.staged(before) == null && runCatching { files.staged(files.generation()) }.isFailure)
         check(store.settleIfReadable(task,name,uri) { true })
         check(files.generation().index == before.index && files.rows(ProviderDownloadFiles.Part.Tasks).getString(0) == "unknown-retry")
+        store.save(task)
+        var unlinks = 0
+        check(runCatching { store.removeRecorded(track.id,name,uri,task.revision) { unlinks++; false } }.isFailure)
+        val requested = files.rows(ProviderDownloadFiles.Part.Index).getJSONObject(0)
+        check(requested.getString(ProviderDownloadTaskStore.DELETE_FIELD) == "requested" && requested.getString("futureField") == "keep")
+        check(store.load().single().revision == task.revision)
+        check(!store.settleIfReadable(task,name,uri) { true })
+        check(runCatching { store.removeRecorded(track.id,name,uri,"stale") { error("stale deletion") } }.isFailure)
+        // Simulate a process exit after confirmed unlink but before retry and index cleanup.
+        files.update(ProviderDownloadFiles.Part.Index) { it.getJSONObject(0).put(ProviderDownloadTaskStore.DELETE_FIELD,"mediaRemoved"); it }
+        store.removeRecorded(track.id,name,uri,task.revision) { error("already-removed file must not be deleted twice") }
+        check(unlinks == 1 && files.rows(ProviderDownloadFiles.Part.Index).length() == 0)
+        check(store.load().isEmpty() && files.rows(ProviderDownloadFiles.Part.Tasks).getString(0) == "unknown-retry")
     }
 }

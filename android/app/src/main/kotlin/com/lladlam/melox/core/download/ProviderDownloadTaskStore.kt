@@ -68,15 +68,48 @@ internal class ProviderDownloadTaskStore(directory: File) {
         val owners = JSONArray(current.index)
         val matching = matches(JSONArray(current.tasks), task.track.id)
         if (matching.size != 1 || decode(matching.single())?.revision != task.revision) return false
-        if (!ProviderDownloadIndexCodec.uniqueOwner(owners, key(task.track.id), fileName, uri) || !readable()) return false
+        if (!ProviderDownloadIndexCodec.uniqueOwner(owners, key(task.track.id), fileName, uri) ||
+            matches(owners, task.track.id).single().has(DELETE_FIELD) || !readable()) return false
         return files.ifCurrent(current) { remove(task.track.id, task.revision) }
+    }
+
+    /**
+     * Explicit user removal only, never completed on startup. A revoked grant, failed unlink,
+     * or interrupted persistence leaves a visible index record. Confirmed media is not unlinked twice.
+     */
+    fun removeRecorded(id: MusicResourceId, fileName: String, uri: String?, revision: String?, unlink: () -> Boolean) {
+        val observed = files.generation()
+        check(files.ifCurrent(observed) {
+            val index = JSONArray(observed.index)
+            val owner = key(id)
+            check(ProviderDownloadIndexCodec.uniqueOwner(index,owner,fileName,uri))
+            val record = matches(index,id).single()
+            val state = if (record.has(DELETE_FIELD)) record.getString(DELETE_FIELD) else null
+            check(state == null || state == "requested" || state == "mediaRemoved") { "unknown deletion state" }
+            val retries = matches(JSONArray(observed.tasks),id)
+            check(retries.isEmpty() || (revision != null && retries.size == 1 && decode(retries.single())?.revision == revision))
+            fun mark(next: String) = files.update(ProviderDownloadFiles.Part.Index) { rows ->
+                matches(rows,id).single().put(DELETE_FIELD,next)
+                rows
+            }
+            if (state == null) mark("requested")
+            if (state != "mediaRemoved") {
+                check(unlink()) { "download media deletion was not confirmed" }
+                mark("mediaRemoved")
+            }
+            if (revision != null && retries.isNotEmpty()) remove(id,revision)
+            files.update(ProviderDownloadFiles.Part.Index) { rows ->
+                ProviderDownloadIndexCodec.merge(rows,JSONArray(),setOf(owner))
+            }
+        })
     }
 
     private fun matches(rows: JSONArray, id: MusicResourceId) =
         (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { ProviderDownloadIndexCodec.identity(it) == key(id) }
 
     private fun key(id: MusicResourceId) = ProviderDownloadIndexCodec.key(id.sourceId.value, id.value)
-    private companion object {
+    companion object {
+        const val DELETE_FIELD = "meloxExplicitDeleteV1"
         val REVISION = Regex("[a-f0-9-]{36}")
     }
 }

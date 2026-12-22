@@ -187,27 +187,19 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 val attempt = attempts[idKey]
                 withContext(Dispatchers.IO) {
                     synchronized(indexLock) {
-                    val generation = metadata.generation()
-                    val rows = JSONArray(generation.index)
-                    // Never drop an opaque/torn row, or unlink an aliased legacy path or URI.
-                    if (record == null) {
-                        check((0 until rows.length()).none { rows.optJSONObject(it)?.let(ProviderDownloadIndexCodec::identity) == idKey })
-                    } else {
-                        check(ProviderDownloadIndexCodec.uniqueOwner(rows, idKey, record.fileName, record.storageUri))
-                    }
-                    check(metadata.ifCurrent(generation) {
-                        if (record != null) metadata.update(ProviderDownloadFiles.Part.Index) { old ->
-                            ProviderDownloadIndexCodec.merge(old, JSONArray(), setOf(idKey))
+                        if (record != null) {
+                            taskStore.removeRecorded(id,record.fileName,record.storageUri,attempt?.revision) {
+                                record.storageUri?.let { DownloadFolderStorage.deleteConfirmed(app,Uri.parse(it)) }
+                                    ?: File(directory, record.fileName).delete()
+                            }
+                        } else {
+                            val rows = readRawIndex()
+                            check((0 until rows.length()).none { rows.optJSONObject(it)?.let(ProviderDownloadIndexCodec::identity) == idKey })
+                            if (attempt != null) taskStore.remove(id,attempt.revision)
                         }
-                    })
                     }
-                    if (record != null) {
-                        if (record.storageUri == null) File(directory, record.fileName).delete()
-                        else Uri.parse(record.storageUri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.delete(app, it) }
-                        // Only the new scoped lyric name is mutable; legacy sidecars stay on disk.
-                        lyricsFile(id).delete()
-                    }
-                    if (attempt != null) taskStore.remove(id, attempt.revision)
+                    // Derived sidecars are best effort, never a reason to drop an unconfirmed audio index.
+                    if (record != null) lyricsFile(id).delete()
                     clearPartialFiles(idKey)
                 }
                 recordsByKey.remove(idKey)
@@ -614,7 +606,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 if (track.id != MusicResourceId(source, id)) continue
                 val storageUri = json.optString("storageUri").takeIf(String::isNotBlank)
                 val file = File(directory, fileName)
-                if (storageUri != null || file.isFile) add(
+                if (storageUri != null || file.isFile || json.has(ProviderDownloadTaskStore.DELETE_FIELD)) add(
                     MeloXProviderDownloadedSong(
                         track = track,
                         quality = AudioQualityTier.entries.firstOrNull { it.name == json.optString("quality") }
