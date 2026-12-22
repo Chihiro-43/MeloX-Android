@@ -75,6 +75,29 @@ class UnifiedMusicServiceTest {
         }
     }
 
+    @Test fun recommendationDiscardsRetiredFeedAndPreservesUnchangedCompletedSibling() = runBlocking {
+        val registry = MusicProviderRegistry(emptyList())
+        val ids = listOf("a", "b", "c").map {
+            com.lladlam.melox.core.music.model.SourceId.parse("plugin:org.example.$it")!!
+        }
+        for (id in ids) registry.registerDynamic(object : MusicProvider, com.lladlam.melox.core.music.provider.HomeFeedCapability {
+            override val sourceId = id
+            override val displayName = id.value
+            override val capabilities = setOf(MusicCapability.HomeRecommendations)
+            override suspend fun homeFeed(playlistLimit: Int, newSongLimit: Int, rankingLimit: Int): com.lladlam.melox.core.music.model.MusicHomeFeed {
+                if (id == ids.last()) {
+                    registry.setDynamicEnabled(ids.first(), false)
+                    registry.setDynamicEnabled(ids.first(), true)
+                }
+                return com.lladlam.melox.core.music.model.MusicHomeFeed(newSongs = listOf(
+                    MusicTrack(MusicResourceId(id, "track"), displayName, emptyList())
+                ))
+            }
+        })
+        val tracks = UnifiedMusicService(registry).collectRecommendationCandidatesSourceIds(ids.toSet())
+        assertEquals(listOf(ids[1]), tracks.map { it.id.sourceId })
+    }
+
     @Test fun cancelledProviderCallIsNotConvertedToPartialSuccess() {
         val provider = object : MusicProvider, SearchCapability {
             override val source = MusicSource.QQMusic

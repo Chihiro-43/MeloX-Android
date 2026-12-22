@@ -54,7 +54,7 @@ class UnifiedMusicService(
         require(page > 0 && pageSizePerProvider in 1..100 && sources.size <= 64)
         val generation = registry.generation
         val orderedSources = sources.sortedBy { it.value }
-        val lifetimes = registry.searchLifetimes()
+        val lifetimes = registry.providerLifetimes()
         val requests = orderedSources.map { source ->
             async {
                 val provider = registry[source]
@@ -76,7 +76,7 @@ class UnifiedMusicService(
                 }
             }
         }.awaitAll()
-        val atHandoff = registry.searchLifetimes()
+        val atHandoff = registry.providerLifetimes()
         val published = requests.map { (source, result) ->
             // Another source may have suspended after this source already finished.
             // Do not publish a page from a disabled or superseded provider lifetime.
@@ -141,7 +141,8 @@ class UnifiedMusicService(
     ): List<MusicTrack> = coroutineScope {
         require(sources.size <= 64)
         val generation = registry.generation
-        sources.sortedBy { it.value }.map { source ->
+        val lifetimes = registry.providerLifetimes()
+        val results = sources.sortedBy { it.value }.map { source ->
             async {
                 val provider = registry[source] ?: return@async emptyList()
                 if (!provider.supports(MusicCapability.HomeRecommendations)) return@async emptyList()
@@ -157,7 +158,9 @@ class UnifiedMusicService(
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { emptyList() }
             }
-        }.awaitAll().flatten().distinctBy { "${it.id.sourceId.value}:${it.id.value}" }
+        }.awaitAll()
+        val atHandoff = registry.providerLifetimes()
+        results.flatten().filter { lifetimes.unchanged(it.id.sourceId, atHandoff) }.distinctBy { "${it.id.sourceId.value}:${it.id.value}" }
     }
 
     private data class ProviderResult(
