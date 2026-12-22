@@ -7,9 +7,9 @@ import com.lladlam.melox.core.music.model.MusicTrack
 internal class YouTubeRankingTrackPages {
     private val snapshots = YouTubeCursorPager<MusicTrack> { null }
 
-    suspend fun page(scope: String, page: Int, size: Int, load: suspend () -> List<MusicTrack>): MusicPage<MusicTrack> =
+    suspend fun page(scope: String, page: Int, size: Int, verifyScope: () -> Unit, load: suspend () -> List<MusicTrack>): MusicPage<MusicTrack> =
         snapshots.page(scope, page, size,
-            first = { YouTubeCursorPager.Batch(load(), null) },
+            first = { YouTubeCursorPager.Batch(load().also { verifyScope() }, null) },
             next = { error("native chart snapshot has no cursor") },
-        )
+        ).also { verifyScope() }
 }

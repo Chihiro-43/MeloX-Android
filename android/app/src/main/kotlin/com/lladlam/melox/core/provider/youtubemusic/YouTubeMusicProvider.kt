@@ -359,10 +359,9 @@ class YouTubeMusicProvider(
         guestCatalog.rankingTracks(ranking, page, pageSize)?.let { return@withContext it }
         val key = "ranking-tracks:${ranking.id.value}:$pageSize"
         val scope = requestKey(key)
-        rankingTrackPages.page(scope, page, pageSize) {
-            legacyCharts.tracks(ranking.id.value) {
-                check(requestKey(key) == scope) { "YouTube Music 榜单已变更，请刷新" }
-            }
+        fun verifyScope() = check(requestKey(key) == scope) { "YouTube Music 榜单已变更，请刷新" }
+        rankingTrackPages.page(scope, page, pageSize, ::verifyScope) {
+            legacyCharts.tracks(ranking.id.value, ::verifyScope)
         }
     }
 
