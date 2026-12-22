@@ -247,6 +247,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             var saved = false
             var publishedUri: Uri? = null
             var publishedRecord: MeloXProviderDownloadedSong? = null
+            var ownedOutput: File? = null
             var indexCommitted = false
             var accountScope = expectedAccountScope
             try {
@@ -271,6 +272,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 downloadSlots.acquire()
                 acquired = true
                 val (playable, destination, current) = resolveAndDownload(track, quality, provider, accountScope)
+                ownedOutput = destination
                 check(current() && downloadAccountScope(track.id) == accountScope) { "DOWNLOAD_ACCOUNT_CHANGED" }
                 check(completedDownloadsBytes() + destination.length() <= MAX_COMPLETED_DOWNLOAD_BYTES) {
                     "下载存储已满，请先删除部分下载"
@@ -316,7 +318,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                         downloads.removeAll { key(it.track.id) == idKey }
                         downloads += record
                     }
-                    writeIndex()
+                    writeIndex(record)
                     indexCommitted = true
                     if (publishedUri != null) destination.delete()
                 }
@@ -331,7 +333,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                             if (recordsByKey.remove(idKey, record)) downloads.removeAll { key(it.track.id) == idKey }
                         }
                     }
-                    if (!indexCommitted) clearUncommittedFiles(idKey)
+                    if (!indexCommitted) ownedOutput?.let { discardUncommittedOutput(it, idKey) }
                     if (!indexCommitted) publishedUri?.let { DownloadFolderStorage.delete(app, it) }
                     val removed = runCatching { taskStore.remove(track.id, attempt.revision) }.isSuccess
                     withContext(Dispatchers.Main.immediate) {
@@ -347,7 +349,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                         if (recordsByKey.remove(idKey, record)) downloads.removeAll { key(it.track.id) == idKey }
                     }
                 }
-                if (!indexCommitted) clearUncommittedFiles(idKey)
+                if (!indexCommitted) ownedOutput?.let { discardUncommittedOutput(it, idKey) }
                 val code = if (saved) com.lladlam.melox.core.plugin.PluginErrors.code(failure) else "PERSISTENCE_FAILED"
                 val persisted = runCatching { taskStore.save(ProviderDownloadTaskStore.Task(track, quality, attempt.revision, code, accountScope)) }.isSuccess
                 withContext(Dispatchers.Main.immediate) {
@@ -392,12 +394,10 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         for (extension in listOf("mp3", "m4a", "ogg", "audio")) PluginDownloadTransfer.clear(File(directory, "${digest(idKey)}.$extension"))
     }
 
-    private fun clearUncommittedFiles(idKey: String) {
-        val committed = recordsByKey[idKey]?.fileName
-        if (committed == null) File(directory, "${digest(idKey)}.lyrics.json").delete()
-        for (extension in listOf("mp3", "m4a", "ogg", "audio")) {
-            val file = File(directory, "${digest(idKey)}.$extension")
-            if (file.name != committed) file.delete()
+    private fun discardUncommittedOutput(file: File, key: String) {
+        // No directory sweep. Only the actual output of this operation can be discarded.
+        if (runCatching { ProviderDownloadIndexCodec.unclaimed(readRawIndex(), key, file.name) }.getOrDefault(false)) {
+            file.delete()
         }
     }
 
@@ -449,6 +449,9 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     (playable.nativeMediaCurrent == null || downloadAccountScope(track.id) == accountScope)
             }
             val destination = File(directory, "${digest(key(track.id))}.${extensionFor(playable.format)}")
+            check(!destination.exists() && ProviderDownloadIndexCodec.unclaimed(readRawIndex(),key(track.id),destination.name)) {
+                "PERSISTENCE_FAILED"
+            }
             val job = kotlinx.coroutines.currentCoroutineContext()[Job]!!
             val idKey = key(track.id)
             val startedAt = SystemClock.elapsedRealtime()
@@ -629,9 +632,9 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         }
     }.getOrDefault(emptyList())
 
-    private fun writeIndex() = synchronized(indexLock) {
+    private fun writeIndex(record: MeloXProviderDownloadedSong) = synchronized(indexLock) {
         val array = JSONArray()
-        recordsByKey.values.filterNot { key(it.track.id) in removedIndexKeys }.forEach { record ->
+        run {
             val track = record.track
             array.put(JSONObject().apply {
                 put("source", track.id.sourceId.value)
@@ -652,6 +655,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             })
         }
         metadata.update(ProviderDownloadFiles.Part.Index) { previous ->
+            check(ProviderDownloadIndexCodec.unclaimed(previous,key(record.track.id),record.fileName)) { "PERSISTENCE_FAILED" }
             ProviderDownloadIndexCodec.merge(previous, array, emptySet())
         }
     }

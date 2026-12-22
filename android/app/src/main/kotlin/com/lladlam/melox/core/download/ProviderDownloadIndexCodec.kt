@@ -45,6 +45,13 @@ internal object ProviderDownloadIndexCodec {
         return entries.filter { aliases[it.second] == 1 && files[it.third] == 1 }.associate { it.first to it.second }
     }
 
+    fun unclaimed(rows: JSONArray, key: String, fileName: String): Boolean = (0 until rows.length()).all {
+        val row = rows.optJSONObject(it) ?: return@all false
+        val owner = identity(row) ?: return@all false
+        val path = row.opt("fileName") as? String ?: return@all false
+        owner != key && path != fileName
+    }
+
     fun merge(previous: JSONArray, updates: JSONArray, removed: Set<String>): JSONArray {
         val replacements = linkedMapOf<String, JSONObject>()
         for (i in 0 until updates.length()) {

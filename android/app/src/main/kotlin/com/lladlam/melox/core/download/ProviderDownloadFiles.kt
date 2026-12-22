@@ -16,7 +16,9 @@ internal class ProviderDownloadFiles(private val directory: File) {
     private fun raw(part: Part): String {
         val base = File(directory, part.nameOnDisk)
         return try {
-            AtomicFile(base).openRead().use { input ->
+            // AtomicFile.openRead() performs recovery renames/deletes. Observation must not.
+            val backup = File(base.path + ".bak")
+            (if (backup.isFile) backup else base).inputStream().use { input ->
                 val bytes = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
