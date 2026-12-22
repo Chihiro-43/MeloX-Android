@@ -39,7 +39,11 @@ class NeteaseProvider(
     private val cookieProvider: () -> String = { "" },
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
     private val context: Context? = null,
-) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability, FavoriteTracksCapability, FavoriteMembershipReadCapability {
+) : MusicProvider, com.lladlam.melox.core.music.provider.PlaylistTransferCapability, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability, FavoriteTracksCapability, FavoriteMembershipReadCapability {
+    override fun transferSignedIn() = NeteaseSessionStore.containsMusicU(cookieProvider())
+    override fun bindTransfer(): com.lladlam.melox.core.music.provider.PlaylistTransfer =
+        NeteasePlaylistTransfer(cookieProvider, httpClient, context)
+
     override val source: MusicSource = MusicSource.Netease
     override val displayName: String = source.displayName
     override val capabilities: Set<MusicCapability> = setOf(

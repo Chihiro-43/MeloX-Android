@@ -1,18 +1,11 @@
 package com.lladlam.melox.core.music.provider
 
 import android.content.Context
-import com.lladlam.melox.core.account.NeteaseSessionStore
-import com.lladlam.melox.core.library.NeteaseLibraryClient
-import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
-import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
-import com.lladlam.melox.core.music.model.MusicArtistRef
 import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.model.TrackAvailability
-import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
-import com.lladlam.melox.core.network.NeteaseSearchClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -23,10 +16,6 @@ import kotlin.math.abs
 internal class PlaylistMigration(context: Context, private val registry: MusicProviderRegistry) {
     private val app = context.applicationContext
     private val accounts = ProviderAccountManager(app)
-    private val cookie = { NeteaseSessionStore.readCookie(app) }
-    private val neteaseLibrary = NeteaseLibraryClient(cookie, context = app)
-    private val neteaseOperations = NeteaseMusicOperationsClient(cookieProvider = cookie, context = app)
-
     data class Source(val id: SourceId, val name: String, val signedIn: Boolean)
     data class Result(
         val playlist: String,
@@ -37,16 +26,16 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
     )
 
     fun sources(): List<Source> = providers().filter { provider ->
-        provider.sourceId.builtIn == MusicSource.Netease ||
+        provider is PlaylistTransferCapability ||
             (provider is PlaylistCapability && provider.supports(MusicCapability.Playlists) &&
                 (provider is UserLibraryCapability && provider.supports(MusicCapability.Library) ||
-                    provider.sourceId.builtIn == MusicSource.Local))
+                    provider.supports(MusicCapability.IndexedLocalLibrary) && provider is PlaylistWriteCapability))
     }.map(::source)
 
     fun targets(sourceId: SourceId?): List<Source> = providers().filter { provider ->
         provider.sourceId != sourceId && provider is SearchCapability &&
             provider.supports(MusicCapability.Search) &&
-            (provider.sourceId.builtIn == MusicSource.Netease ||
+            (provider is PlaylistTransferCapability ||
                 (provider is PlaylistCreateCapability && provider is PlaylistWriteCapability &&
                     (provider.sourceId.builtIn != null ||
                         provider.supports(MusicCapability.PlaylistCreate) && provider.supports(MusicCapability.PlaylistWrite))))
@@ -56,24 +45,22 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
 
     private fun source(provider: MusicProvider) = Source(
         provider.sourceId, provider.displayName,
-        when (val builtIn = provider.sourceId.builtIn) {
-            MusicSource.Netease -> NeteaseSessionStore.containsMusicU(cookie())
-            null -> true
-            else -> accounts.state(builtIn).loggedIn
-        },
+        if (provider is PlaylistTransferCapability) provider.transferSignedIn()
+        else provider.sourceId.builtIn?.let { accounts.state(it).loggedIn } ?: true,
     )
 
     suspend fun playlists(source: SourceId): List<MusicPlaylistSummary> = withContext(Dispatchers.IO) {
-        if (source.builtIn == MusicSource.Netease) {
-            val profile = NeteaseSearchClient(cookieProvider = cookie).accountProfile()
-            return@withContext neteaseLibrary.userPlaylistsBlocking(profile.userId).map { it.toSummary() }
-        }
+        val lifetimes = registry.providerLifetimes()
         val provider = registry.require(source)
+        fun current() = lifetimes.unchanged(source, registry.providerLifetimes()) && registry[source] === provider
+        if (provider is PlaylistTransferCapability) return@withContext provider.bindTransfer().playlists()
+            .also { rows -> check(current() && rows.all { it.id.sourceId == source }) }
         val playlists = linkedMapOf<MusicResourceId, MusicPlaylistSummary>()
         var page = 1
         do {
             val result = if (provider is UserLibraryCapability) provider.userPlaylists(page++, PageSize)
                 else (provider as PlaylistWriteCapability).writablePlaylists(page++, PageSize)
+            check(current() && result.items.all { it.id.sourceId == source })
             val before = playlists.size
             result.items.forEach { playlists[it.id] = it }
             check(!result.hasMore || playlists.size > before) { "Playlist pagination did not advance" }
@@ -88,47 +75,57 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
         onResult: suspend (Result) -> Unit,
     ) = withContext(Dispatchers.IO) {
         require(targets.all { it.id != source })
+        val lifetimes = registry.providerLifetimes()
+        fun unchanged(id: SourceId) = lifetimes.unchanged(id, registry.providerLifetimes())
         val sourceProvider = registry[source]
-        val matched = mutableMapOf<Pair<SourceId, MusicResourceId>, MusicTrack?>()
+        val sourceTransfer = (sourceProvider as? PlaylistTransferCapability)?.bindTransfer()
+        val destinations = targets.associate { target -> target.id to registry[target.id]?.let { provider ->
+            provider to (provider as? PlaylistTransferCapability)?.bindTransfer()
+        } }
         for (playlist in playlists.distinctBy { it.id }) {
             currentCoroutineContext().ensureActive()
-            val tracks = sourceProvider?.let { attempt { tracks(it, playlist) } }
+            fun sourceCurrent() = sourceProvider != null && unchanged(source) && registry[source] === sourceProvider &&
+                sourceTransfer?.current() != false && playlist.id.sourceId == source
+            val tracks = sourceProvider?.let { provider -> attempt {
+                check(sourceCurrent())
+                (sourceTransfer?.tracks(playlist) ?: tracks(provider, playlist)).also { check(sourceCurrent()) }
+            } }
             for (target in targets.distinctBy { it.id }) {
                 currentCoroutineContext().ensureActive()
                 var copied = 0
                 var unmatched = 0
                 val completed = tracks != null && attempt {
-                    val provider = registry.require(target.id)
+                    val (provider, transfer) = checkNotNull(destinations[target.id])
+                    fun current() = sourceCurrent() && unchanged(target.id) && registry[target.id] === provider && transfer?.current() != false
+                    check(current())
                     val search = provider as SearchCapability
-                    val destination = if (target.id.builtIn == MusicSource.Netease) {
-                        neteaseOperations.createPlaylist(playlist.title, privatePlaylist = true).toSummary()
-                    } else {
+                    val matched = mutableMapOf<MusicResourceId, MusicTrack?>()
+                    val destination = transfer?.createDestination(playlist.title) ?:
                         (provider as PlaylistCreateCapability).createPlaylist(playlist.title)
-                    }
+                    check(current())
                     require(destination.id.sourceId == target.id)
                     for (track in tracks) {
                         currentCoroutineContext().ensureActive()
-                        check(registry[target.id] === provider)
-                        val key = target.id to track.id
+                        check(current())
+                        val key = track.id
                         if (key !in matched) {
-                            val query = if (target.id.builtIn == MusicSource.Local) track.title
+                            val query = if (provider.supports(MusicCapability.IndexedLocalLibrary)) track.title
                                 else "${track.title} ${track.artists.firstOrNull()?.name.orEmpty()}".trim()
                             matched[key] = migrationMatch(
                                 track, search.searchSongs(query, pageSize = 20).items.filter { it.id.sourceId == target.id },
                             )
                         }
+                        check(current())
                         val match = matched[key]
                         if (match == null) {
                             unmatched++
                             continue
                         }
                         currentCoroutineContext().ensureActive()
-                        check(registry[target.id] === provider)
-                        if (target.id.builtIn == MusicSource.Netease) {
-                            neteaseOperations.addSongToPlaylist(match.id.value.toLong(), destination.id.value.toLong())
-                        } else {
-                            (provider as PlaylistWriteCapability).addTrackToPlaylist(match, destination)
-                        }
+                        check(current())
+                        if (transfer != null) transfer.append(match, destination)
+                        else (provider as PlaylistWriteCapability).addTrackToPlaylist(match, destination)
+                        check(current())
                         copied++
                     }
                     true
@@ -139,15 +136,6 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
     }
 
     private suspend fun tracks(provider: MusicProvider, playlist: MusicPlaylistSummary): List<MusicTrack> {
-        if (provider.sourceId.builtIn == MusicSource.Netease) {
-            return neteaseLibrary.playlistDetail(playlist.id.value.toLong()).songs.map { song ->
-                MusicTrack(
-                    MusicResourceId(MusicSource.Netease, song.id.toString()), song.name,
-                    song.artists.split(" / ").filter(String::isNotBlank).map { MusicArtistRef(name = it) },
-                    durationMs = song.durationMs.takeIf { it > 0 },
-                )
-            }
-        }
         val reader = provider as PlaylistCapability
         val tracks = mutableListOf<MusicTrack>()
         val seenPages = hashSetOf<List<MusicResourceId>>()
@@ -165,10 +153,6 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
         } while (more)
         return tracks
     }
-
-    private fun NeteasePlaylistSummary.toSummary() = MusicPlaylistSummary(
-        MusicResourceId(MusicSource.Netease, id.toString()), name, coverUrl, creatorName, trackCount = trackCount,
-    )
 
     private suspend fun <T> attempt(block: suspend () -> T): T? = try {
         block()

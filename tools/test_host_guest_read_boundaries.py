@@ -49,3 +49,15 @@ class GuestReadBoundaryTest(unittest.TestCase):
                        if " = LegacyProviderRegistration(" in p.read_text()]
         self.assertEqual(names, {p.stem.removesuffix("Compatibility") for p in descriptors})
         self.assertEqual(len(names), len(descriptors))
+
+    def test_transfer_uses_selected_provider_instead_of_constructing_native_clients(self):
+        core = (ROOT / "core/music/provider/PlaylistMigration.kt").read_text()
+        self.assertNotIn("Netease", core)
+        self.assertNotIn("MusicSource.", core)
+        self.assertIn("transfer?.createDestination(playlist.title)", core)
+        self.assertIn("if (transfer != null) transfer.append(match, destination)", core)
+        self.assertIn("unchanged(target.id)", core)
+        adapter = (ROOT / "core/provider/netease/NeteasePlaylistTransfer.kt").read_text()
+        self.assertIn("operations.createPlaylist(title, privatePlaylist = true)", adapter)
+        self.assertIn("readCookie() == initial", adapter)
+        self.assertEqual(adapter.count("operations.addSongToPlaylist("), 1)
