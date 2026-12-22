@@ -81,8 +81,11 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     ): String {
         require(capability in manifest.capabilities && method in capability.methods) { "UNSUPPORTED_OPERATION" }
         val arguments = JSONArray(args.toList())
-        val result = if (stillCurrent == null) runtime.invoke(method, arguments)
-        else (runtime as PluginRuntime).invokeGuarded(method, arguments, stillCurrent)
+        val result = if (runtime is PluginRuntime) runtime.invokeGuarded(method, arguments, stillCurrent, capability = capability)
+        else {
+            check(stillCurrent == null) { "guarded call requires a published runtime" }
+            runtime.invoke(method, arguments)
+        }
         PluginWireContract.check(method, result)
         require(result.toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) { "plugin result too large" }
         return result
@@ -346,7 +349,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         val value = if (scope != null) {
             require(runtime is PluginRuntime && playlist.id.sourceId == sourceId && PluginCapability.Playlists in manifest.capabilities)
             check(playlist.privateCollectionId == playlist.id.value) { "NOT_FOUND" }
-            val raw = runtime.invokeGuarded("playlistDetail", JSONArray().put(playlist.id.value).put(page).put(pageSize), stillCurrent, scope)
+            val raw = runtime.invokeGuarded("playlistDetail", JSONArray().put(playlist.id.value).put(page).put(pageSize), stillCurrent, scope, PluginCapability.Playlists)
             PluginWireContract.check("playlistDetail", raw)
             JSONObject(raw)
         } else detail(PluginCapability.Playlists, "playlistDetail", playlist.id, page, pageSize, stillCurrent)

@@ -231,11 +231,10 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
 
     // The gate also serializes plugin UI actions that can change the LAN profile.
     internal suspend fun invokeGuarded(method: String, args: JSONArray, stillCurrent: (() -> Boolean)? = null,
-        kugouScope: String? = null): String {
-        require(PluginIpcPolicy.methodAllowed(plugin.manifest, method)) { "UNSUPPORTED_OPERATION" }
+        kugouScope: String? = null, capability: PluginCapability? = null): String {
         val validation = method == "__validate"
         fun current() = (if (validation) !closed.get() else published()) && stillCurrent?.invoke() != false
-        check(current()) { "CANCELLED" }
+        val dispatch = PluginDispatch.capture(plugin, method, args, capability, ::current)
         if (!validation && stillCurrent == null && kugouScope == null && accounts != null) {
             kotlinx.coroutines.withContext(Dispatchers.IO) {
                 accounts.prepareLinkedAccount(plugin.archiveSha256, plugin.manifest.authentication) { current() }
@@ -248,7 +247,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
             try {
                 check(!closed.get()) { "plugin runtime is closed" }
                 check(current()) { "CANCELLED" }
-                invokeBlocking(method, args, stillCurrent, kugouScope, ::current).also { check(current()) { "CANCELLED" } }
+                invokeBlocking(dispatch, stillCurrent, kugouScope).also { check(current()) { "CANCELLED" } }
             } catch (failure: Throwable) {
                 outcome = PluginErrors.code(failure)
                 throw failure
@@ -282,11 +281,12 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun invokeBlocking(method: String, args: JSONArray, stillCurrent: (() -> Boolean)?, kugouScope: String?, operationCurrent: () -> Boolean): String {
-        require(PluginIpcPolicy.methodAllowed(plugin.manifest, method)) { "UNSUPPORTED_OPERATION" }
+    private fun invokeBlocking(dispatch: PluginDispatch, stillCurrent: (() -> Boolean)?, kugouScope: String?): String {
+        val method = dispatch.method
+        val args = dispatch.arguments()
+        val operationCurrent = dispatch::isCurrent
         require(plugin.script.toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) { "script too large" }
-        require(args.toString().toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) { "arguments too large" }
-        val validating = method == "__validate"
+        val validating = dispatch.validating
         val invocationAccounts = if (validating) null else accounts
         val offline = method in PluginCapability.SessionAdapter.methods || method in PluginCapability.LibraryMutation.methods ||
             method in PluginCapability.MediaSelection.methods || method in PluginCapability.LyricLookup.methods ||
