@@ -1803,7 +1803,7 @@ private fun MeloXHomeLayout(
     ) {
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         if (blocks == null) {
-            EmptyOrLoading(refreshing, error)
+            EmptyOrLoading(refreshing, error, onRefresh)
         } else {
             LazyColumn(
                 state = exploreListState,
@@ -2701,7 +2701,7 @@ private fun MeloXExploreLayout(
                     },
                 ) {
                     if (collections.isEmpty()) {
-                        EmptyOrLoading(refreshing, error)
+                        EmptyOrLoading(refreshing, error, onRefresh)
                     } else {
                         CollectionGrid(
                             values = collections,
@@ -3799,7 +3799,7 @@ private fun playDiscoveryQueue(
 }
 
 @Composable
-private fun EmptyOrLoading(loading: Boolean, error: String?) {
+private fun EmptyOrLoading(loading: Boolean, error: String?, onRetry: () -> Unit) {
     // ⚠必须用「可滚动的」LazyColumn，不能是纯 Box：PullToRefreshBox 只能从子滚动容器的
     // overscroll 里拿到下拉手势，纯 Box 完全不可滚动 ⇒ 空态/失败态下拉彻底失效，用户
     // 连「拉一下重试」都做不到（看起来就是「下拉没反应」）。内容不足一屏时 LazyColumn
@@ -3811,7 +3811,21 @@ private fun EmptyOrLoading(loading: Boolean, error: String?) {
     ) {
         item {
             if (loading) CircularProgressIndicator(color = Accent)
-            else Text(error ?: stringResource(R.string.melox_state_empty), color = MaterialTheme.colorScheme.onBackground.copy(alpha = .5f))
+            else Column(
+                modifier = Modifier.padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    stringResource(if (error == null) R.string.melox_state_empty else R.string.message_load_failed),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                if (error != null) {
+                    androidx.compose.material3.TextButton(onClick = onRetry) {
+                        Text(stringResource(R.string.account_retry))
+                    }
+                }
+            }
         }
     }
 }

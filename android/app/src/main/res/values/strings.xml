@@ -1918,4 +1918,13 @@
     <string name="settings_ui_hot">Live updates</string>
     <string name="settings_ui_summary">Strings %1$d · Colors %2$d · Scripts %3$d · Suffixes %4$d · NetEase %5$s</string>
     <string name="settings_ui_defaults">No overrides</string>
+    <string name="onboarding_ui_cloud">Cloud control</string>
+    <string name="onboarding_ui_enable">Agree and enable</string>
+    <string name="onboarding_ui_skip">Not now</string>
+    <string name="onboarding_ui_body">Cloud control manages only music sources and related compatibility features. MeloX checks signed settings each time you open or return to the app and every two hours while it stays open. Enabling it means you accept the cloud control privacy policy. Other features work without it. You can change this choice in Settings.</string>
+    <string name="onboarding_ui_look">Choose a style</string>
+    <string name="onboarding_ui_later">Change this anytime in Settings › Appearance.</string>
+    <string name="onboarding_ui_start_hint">Choose a preview to get started</string>
+    <string name="onboarding_ui_source">From NetEase</string>
+    <string name="player_idle_title">Not playing</string>
 </resources>

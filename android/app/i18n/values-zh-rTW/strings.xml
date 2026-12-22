@@ -1747,4 +1747,13 @@
     <string name="settings_ui_defaults">未覆寫</string>
     <string name="settings_lyrics_recognition_fallback">使用聽歌識曲尋找歌詞</string>
     <string name="settings_lyrics_recognition_fallback_note">所有歌詞來源都失敗時，會從目前曲目隨機擷取兩段 3 秒音訊傳送至聽歌識曲服務，再用識別結果尋找歌詞。</string>
+    <string name="onboarding_ui_cloud">雲端控制</string>
+    <string name="onboarding_ui_enable">同意並啟用</string>
+    <string name="onboarding_ui_skip">暫不啟用</string>
+    <string name="onboarding_ui_body">雲端控制僅用於音樂來源和相關相容功能。啟用後，MeloX 會在每次進入前景時及持續在前景期間每兩小時檢查一次簽署設定。啟用即表示同意雲端控制隱私權政策。暫不啟用仍可使用其他功能。你可以隨時在設定中變更選擇。</string>
+    <string name="onboarding_ui_look">選擇外觀</string>
+    <string name="onboarding_ui_later">之後可在「設定 › 外觀」中修改</string>
+    <string name="onboarding_ui_start_hint">點選預覽即可開始使用</string>
+    <string name="onboarding_ui_source">來自網易雲音樂</string>
+    <string name="player_idle_title">未在播放</string>
 </resources>

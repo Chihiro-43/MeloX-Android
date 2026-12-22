@@ -5459,18 +5459,19 @@ private fun SettingsInfoCard(value: String) {
 @Composable
 private fun SettingsActionButton(title: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     if (com.lladlam.melox.ui.glass.LocalDialogGlass.current != null) {
-        MeloXGlassButton(onClick = onClick, modifier = modifier.fillMaxWidth().height(50.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
+        MeloXGlassButton(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         }
         return
     }
     Box(
-        modifier.fillMaxWidth().height(50.dp).meloXLiquidButton(
+        modifier.fillMaxWidth().heightIn(min = 50.dp).meloXLiquidButton(
             shape = RoundedCornerShape(25.dp),
             surfaceColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .06f),
-        ).clickable(onClick = onClick),
+        ).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(title, fontWeight = FontWeight.SemiBold) }
+    ) { Text(title, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 }
 
 @Composable
