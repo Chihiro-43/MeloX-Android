@@ -123,7 +123,9 @@ class PluginCatalogReviewTest {
         assertTrue(review.readyForExplicitReview);assertEquals(0,count)
         val consent=review.confirm(pkg.archiveSha256,expectedPublisher,review.requested)
         var live=true
-        val session=consent.open(pkg,PluginDispatch.capture(pkg,"albumDetail",JSONArray().put("18"),PluginCapability.Albums) { live })
+        val candidate=review.candidate
+        consent.claimTrial(candidate)
+        val session=consent.open(candidate,PluginDispatch.capture(candidate,"albumDetail",JSONArray().put("18"),PluginCapability.Albums) { live })
         val msg=JSONObject().put("operation","catalogRead").put("id","album.info")
         assertTrue(runCatching { session.read(msg.put("args",JSONObject().put("id","19"))) }.isFailure)
         assertEquals(0,count)
