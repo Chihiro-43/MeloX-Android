@@ -54,13 +54,18 @@ internal object MeloXTrackJson {
                     put("bestQuality", original.get("bestQuality"))
                 val oldArtists = original.optJSONArray("artists")
                 val newArtists = getJSONArray("artists")
+                fun artistKey(item: JSONObject) = Triple(
+                    item.optString("name"), item.optString("artistSource"), item.optString("artistId"),
+                )
+                // Match repeated credits by occurrence, never reuse another credit's opaque fields.
+                val priorCredits = mutableMapOf<Triple<String, String, String>, ArrayDeque<JSONObject>>()
+                for (i in 0 until (oldArtists?.length() ?: 0)) {
+                    val item = oldArtists?.optJSONObject(i) ?: continue
+                    priorCredits.getOrPut(artistKey(item)) { ArrayDeque() }.addLast(item)
+                }
                 for (i in 0 until newArtists.length()) {
                     val fresh = newArtists.getJSONObject(i)
-                    val old = (0 until (oldArtists?.length() ?: 0)).mapNotNull { oldArtists?.optJSONObject(it) }.firstOrNull {
-                        it.optString("name") == fresh.optString("name") && it.optString("artistSource") == fresh.optString("artistSource") &&
-                            it.optString("artistId") == fresh.optString("artistId")
-                    }
-                    if (old != null) copyUnknown(old, fresh, artistKeys)
+                    priorCredits[artistKey(fresh)]?.removeFirstOrNull()?.let { copyUnknown(it, fresh, artistKeys) }
                 }
                 val oldAlbum = original.optJSONObject("album")
                 val freshAlbum = optJSONObject("album")
