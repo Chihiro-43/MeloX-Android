@@ -119,7 +119,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             val restored = withContext(Dispatchers.IO) { readIndex() }
             restored.forEach { record ->
                 val idKey = key(record.track.id)
-                if (idKey !in removedIndexKeys && recordsByKey.putIfAbsent(idKey, record) == null) downloads += record
+                if (recordsByKey.putIfAbsent(idKey, record) == null) downloads += record
             }
             try {
                 val savedTasks = withContext(Dispatchers.IO) { taskStore.load() }
@@ -160,37 +160,44 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
 
     fun remove(id: MusicResourceId) {
         val idKey = key(id)
-        removedIndexKeys.add(idKey)
-        // Keep the slot until cancellation cleanup finishes: a retry must not race the old
-        // download's temporary file or have its Job removed by the old coroutine's finally.
-        jobs[idKey]?.cancel()
-        if (!jobs.containsKey(idKey)) dismissError(id)
-        if (!jobs.containsKey(idKey)) {
-            val cleanup = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                try { clearPartialFiles(idKey) }
-                catch (_: Exception) { withContext(Dispatchers.Main.immediate) {
-                    taskRecoveryError = "下载临时文件清理失败，请检查存储空间后重试。"
-                } }
-                finally { jobs.remove(idKey) }
-            }
-            jobs[idKey] = cleanup
-            cleanup.start()
-        }
-        val removed = recordsByKey.remove(idKey)
-        removed?.let { record ->
-            if (record.storageUri == null) File(directory, record.fileName).delete()
-            lyricsFile(id).delete()
-            downloads.removeAll { key(it.track.id) == idKey }
-        }
-        scope.launch(Dispatchers.IO) {
+        if (!removedIndexKeys.add(idKey)) return
+        scope.launch {
             try {
                 restoreReady.await()
-                removed?.storageUri?.let { DownloadFolderStorage.delete(app, Uri.parse(it)) }
-                writeIndex()
-            }
-            catch (_: Exception) { withContext(Dispatchers.Main.immediate) {
-                taskRecoveryError = "下载索引更新失败，删除状态尚未保存；请检查存储空间后重试。"
-            } }
+                jobs[idKey]?.cancel()
+                jobs[idKey]?.join()
+                val record = recordsByKey[idKey]
+                val attempt = attempts[idKey]
+                withContext(Dispatchers.IO) {
+                    val generation = metadata.generation()
+                    val rows = JSONArray(generation.index)
+                    // Never drop an opaque/torn row, or unlink an aliased legacy path or URI.
+                    if (record == null) {
+                        check((0 until rows.length()).none { rows.optJSONObject(it)?.let(ProviderDownloadIndexCodec::identity) == idKey })
+                    } else {
+                        check(ProviderDownloadIndexCodec.uniqueOwner(rows, idKey, record.fileName, record.storageUri))
+                    }
+                    check(metadata.ifCurrent(generation) {
+                        if (record != null) metadata.update(ProviderDownloadFiles.Part.Index) { old ->
+                            ProviderDownloadIndexCodec.merge(old, JSONArray(), setOf(idKey))
+                        }
+                    })
+                    if (record != null) {
+                        if (record.storageUri == null) File(directory, record.fileName).delete()
+                        else Uri.parse(record.storageUri).takeIf { it.scheme == "content" }?.let { DownloadFolderStorage.delete(app, it) }
+                        // Only the new scoped lyric name is mutable; legacy sidecars stay on disk.
+                        lyricsFile(id).delete()
+                    }
+                    if (attempt != null) taskStore.remove(id, attempt.revision)
+                    clearPartialFiles(idKey)
+                }
+                recordsByKey.remove(idKey)
+                downloads.removeAll { key(it.track.id) == idKey }
+                if (attempt != null && attempts[idKey]?.revision == attempt.revision) attempts.remove(idKey)
+                downloadErrors.remove(idKey)
+            } catch (_: Exception) {
+                taskRecoveryError = "无法确认下载文件的唯一归属或完成清理，请检查存储后重试。"
+            } finally { removedIndexKeys.remove(idKey) }
         }
     }
 
@@ -203,7 +210,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
 
     private fun start(track: MusicTrack, quality: AudioQualityTier, expectedAccountScope: String?) {
         val idKey = key(track.id)
-        if (isDownloaded(track.id) || jobs.containsKey(idKey)) return
+        if (idKey in removedIndexKeys || isDownloaded(track.id) || jobs.containsKey(idKey)) return
         if (completedDownloadsBytes() >= MAX_COMPLETED_DOWNLOAD_BYTES) {
             downloadErrors[idKey] = "下载存储已满，请先删除部分下载"
             return
@@ -285,7 +292,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     withContext(Dispatchers.Main.immediate) {
                         owner.ensureActive()
                         publishedRecord = record
-                        removedIndexKeys.remove(idKey)
+                        check(idKey !in removedIndexKeys) { "DOWNLOAD_INTERRUPTED" }
                         recordsByKey[idKey] = record
                         downloads.removeAll { key(it.track.id) == idKey }
                         downloads += record
@@ -598,7 +605,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
 
     private fun writeIndex() = synchronized(indexLock) {
         val array = JSONArray()
-        recordsByKey.values.forEach { record ->
+        recordsByKey.values.filterNot { key(it.track.id) in removedIndexKeys }.forEach { record ->
             val track = record.track
             array.put(JSONObject().apply {
                 put("source", track.id.sourceId.value)
@@ -619,7 +626,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             })
         }
         metadata.update(ProviderDownloadFiles.Part.Index) { previous ->
-            ProviderDownloadIndexCodec.merge(previous, array, removedIndexKeys.toSet())
+            ProviderDownloadIndexCodec.merge(previous, array, emptySet())
         }
     }
 
