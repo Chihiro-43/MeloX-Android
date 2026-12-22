@@ -21,12 +21,9 @@ internal object ReviewedKugouMedia {
         }
     }
     internal fun checkReference(original: MusicTrack, reference: org.json.JSONObject, method: String) {
-        val returnedId = reference.opt("id") as? String
-        require(reference.length() == 2 && reference.opt("type") == "nativeAccountMedia" &&
-            method in setOf("resolvePlayback", "resolveDownload") && returnedId != null && original.id.value == returnedId &&
-            (hash.matches(returnedId) || returnedId.matches(Regex("[1-9][0-9]{0,31}")))) {
-            "PERMISSION_DENIED"
-        }
+        BoundMediaReference.requireLegacy(reference, original.id.value, method)
+        val returnedId = original.id.value
+        require(hash.matches(returnedId) || returnedId.matches(Regex("[1-9][0-9]{0,31}"))) { "PERMISSION_DENIED" }
     }
     private fun matches(lease: PluginAccountVault.Lease, session: KugouSession): Boolean = session.isLoggedIn &&
         lease.fields["userid"] == session.userId.toString() && lease.fields["token"] == session.token &&

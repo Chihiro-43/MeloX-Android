@@ -22,9 +22,8 @@ internal object ReviewedSpotifyMedia {
     } == true
 
     fun checkReference(track: MusicTrack, reference: JSONObject, method: String) {
-        require(method in setOf("resolvePlayback", "resolveDownload") && track.id.sourceId == binding.source &&
-            binding.accepts(track.id.value) && reference.length() == 2 && reference.opt("type") == "nativeAccountMedia" &&
-            reference.opt("id") == track.id.value) { "PERMISSION_DENIED" }
+        BoundMediaReference.requireLegacy(reference, track.id.value, method)
+        require(track.id.sourceId == binding.source && binding.accepts(track.id.value)) { "PERMISSION_DENIED" }
     }
 
     data class Pin(val session: SpotifySession, val clientId: String, val current: () -> Boolean)
