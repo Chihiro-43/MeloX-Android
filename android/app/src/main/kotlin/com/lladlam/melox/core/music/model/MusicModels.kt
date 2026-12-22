@@ -1,17 +1,25 @@
 package com.lladlam.melox.core.music.model
 
+/** Host-owned catalog policy; neither a permission nor a preference a plugin can advertise.
+ * Search aggregation and existing-record matching have deliberately distinct historical weights. */
+internal data class CatalogSourcePolicy(val aggregationBonus: Int = 0, val recordingMatchBonus: Int = 0,
+    val visibleInPicker: Boolean = true)
+internal val SourceId.catalogPolicy: CatalogSourcePolicy get() = builtIn?.catalogPolicy ?: neutralCatalogPolicy
+private val neutralCatalogPolicy = CatalogSourcePolicy()
+
 /** Music service that owns a resource. IDs are only unique together with [MusicSource]. */
 enum class MusicSource(
     val storageValue: String,
     val displayName: String,
+    internal val catalogPolicy: CatalogSourcePolicy = CatalogSourcePolicy(),
 ) {
-    Netease("netease", "网易云音乐"),
-    QQMusic("qq_music", "QQ音乐"),
-    Kugou("kugou", "酷狗音乐"),
-    KugouLite("kugou_lite", "酷狗概念版"),
-    Kuwo("kuwo", "酷我音乐"),
-    AppleMusic("apple_music", "Apple Music"),
-    Bilibili("bilibili", "Bilibili"),
+    Netease("netease", "网易云音乐", CatalogSourcePolicy(1, 3)),
+    QQMusic("qq_music", "QQ音乐", CatalogSourcePolicy(2, 5)),
+    Kugou("kugou", "酷狗音乐", CatalogSourcePolicy(1, 2)),
+    KugouLite("kugou_lite", "酷狗概念版", CatalogSourcePolicy(1, 2)),
+    Kuwo("kuwo", "酷我音乐", CatalogSourcePolicy(1, 2)),
+    AppleMusic("apple_music", "Apple Music", CatalogSourcePolicy(3, 4, visibleInPicker = false)),
+    Bilibili("bilibili", "Bilibili", CatalogSourcePolicy(0, 1)),
     Spotify("spotify", "Spotify"),
     YouTubeMusic("youtube_music", "YouTube Music"),
     Jellyfin("jellyfin", "Jellyfin"),

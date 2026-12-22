@@ -46,7 +46,7 @@ object MusicProviderSelectionStore {
 
     /** Keep optional providers visible so their setup/login screen is reachable. */
     fun visibleSources(): List<MusicSource> =
-        MusicSource.entries.filterNot { it == MusicSource.AppleMusic }
+        MusicSource.entries.filter { it.catalogPolicy.visibleInPicker }
 
     fun selectedSource(context: Context): MusicSource {
         val preferences = context.applicationContext

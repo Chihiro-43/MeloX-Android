@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.music.provider
 
+import com.lladlam.melox.core.music.model.catalogPolicy
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
@@ -62,22 +63,7 @@ internal object PlaybackTrackMatcher {
             source.durationMs == null && sourceArtists == candidateArtists -> 30
             else -> 0
         }
-        return PlaybackMatchScore(candidate, 40 + artistScore + durationScore + availability + sourcePriority(candidate.id.sourceId.builtIn))
+        return PlaybackMatchScore(candidate, 40 + artistScore + durationScore + availability + candidate.id.sourceId.catalogPolicy.recordingMatchBonus)
     }
 
-    private fun sourcePriority(source: MusicSource?): Int = when (source) {
-        MusicSource.QQMusic -> 5
-        MusicSource.AppleMusic -> 4
-        MusicSource.Netease -> 3
-        MusicSource.Kugou -> 2
-        MusicSource.KugouLite -> 2
-        MusicSource.Kuwo -> 2
-        MusicSource.Bilibili -> 1
-        MusicSource.Spotify -> 0
-        MusicSource.YouTubeMusic -> 0
-        MusicSource.Jellyfin -> 0
-        MusicSource.Local -> 0
-        MusicSource.Qishui -> 0
-        null -> 0
-    }
 }
