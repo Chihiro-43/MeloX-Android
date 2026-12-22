@@ -16,10 +16,12 @@ internal class PluginCatalogReview private constructor(
     fun confirm(confirmedArchive: String, confirmedPublisher: String, confirmed: CatalogApproval): PluginCatalogAdmission {
         require(candidate.archiveSha256 == confirmedArchive && confirmedPublisher == expectedPublisher && readyForExplicitReview &&
             requested.grants == confirmed.grants) { "PLUGIN_PERMISSION_APPROVAL_REQUIRED" }
-        return PluginCatalogAdmission(candidate.archiveSha256, confirmedPublisher, confirmed, requested, requested.grants.map(adapters::getValue))
+        return PluginCatalogAdmission(candidate, confirmedPublisher, confirmed, requested, requested.grants.map(adapters::getValue))
     }
     companion object {
-        fun open(candidate: PluginArchiveReader.Package, registry: Collection<CatalogReadAdapter>, expectedPublisher: String? = null): PluginCatalogReview {
+        fun open(archive: ByteArray, registry: Collection<CatalogReadAdapter>, expectedPublisher: String? = null): PluginCatalogReview {
+            require(archive.size in 1..4*1024*1024)
+            val candidate = PluginArchiveReader.inspect(archive.copyOf())
             require(candidate.integrityChecked && candidate.manifest.apiVersion == 2 && candidate.archiveSha256.matches(Regex("[0-9a-f]{64}")))
             val policies = registry.associateBy { it.scope }
             require(policies.size == registry.size)

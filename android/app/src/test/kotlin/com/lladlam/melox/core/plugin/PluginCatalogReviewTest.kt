@@ -37,7 +37,7 @@ class PluginCatalogReviewTest {
         assertTrue(runCatching { PluginArchiveReader.read(bytes) }.isFailure)
         val pkg = PluginArchiveReader.inspect(bytes)
         assertEquals(PluginPackageTrust.sha256(bytes), pkg.archiveSha256)
-        val review = PluginCatalogReview.open(pkg, emptyList())
+        val review = PluginCatalogReview.open(bytes, emptyList())
         assertFalse(review.readyForExplicitReview)
         assertTrue(runCatching { review.confirm(pkg.archiveSha256,expectedPublisher,review.requested) }.isFailure)
         assertTrue(PluginPermissions.describe(pkg.manifest).contains("album.info"))
@@ -58,8 +58,9 @@ class PluginCatalogReviewTest {
         assertTrue(runCatching { PluginArchiveReader.inspect(archive(manifest.put("apiVersion",1))) }.isFailure)
     }
     @Test fun confirmationBindsExactArchiveAndOriginalInvocationBeforeAdapterRuns() {
-        val pkg = PluginArchiveReader.inspect(archive(manifest,signed=true))
-        val scope = pkg.manifest.catalogReads.single().bind(pkg.manifest.sourceId.value,pkg.archiveSha256)
+        val bytes = archive(manifest,signed=true)
+        val inspected = PluginArchiveReader.inspect(bytes)
+        val scope = inspected.manifest.catalogReads.single().bind(inspected.manifest.sourceId.value,inspected.archiveSha256)
         var calls = 0
         val adapter = object:CatalogReadAdapter {
             override val scope = scope
@@ -71,15 +72,17 @@ class PluginCatalogReviewTest {
                 override fun read(current:()->Boolean):JSONObject { check(current());calls++;return JSONObject().put("title","fixture") }
             }
         }
-        assertFalse(PluginCatalogReview.open(pkg,listOf(adapter)).readyForExplicitReview)
-        assertFalse(PluginCatalogReview.open(pkg,listOf(adapter),"b".repeat(64)).readyForExplicitReview)
-        val reviewed = PluginCatalogReview.open(pkg,listOf(adapter),expectedPublisher)
+        assertFalse(PluginCatalogReview.open(bytes,listOf(adapter)).readyForExplicitReview)
+        assertFalse(PluginCatalogReview.open(bytes,listOf(adapter),"b".repeat(64)).readyForExplicitReview)
+        val reviewed = PluginCatalogReview.open(bytes,listOf(adapter),expectedPublisher)
+        val pkg = reviewed.candidate
         assertTrue(reviewed.readyForExplicitReview)
         assertTrue(runCatching { reviewed.confirm("b".repeat(64),expectedPublisher,reviewed.requested) }.isFailure)
         assertTrue(runCatching { reviewed.confirm(pkg.archiveSha256,expectedPublisher,CatalogApproval(emptyList())) }.isFailure)
         var live = true
         val dispatch = PluginDispatch.capture(pkg,"albumDetail",JSONArray().put("18"),PluginCapability.Albums) { live }
         val consent = reviewed.confirm(pkg.archiveSha256,expectedPublisher,reviewed.requested)
+        assertFalse(consent.matches(pkg.copy(script="different")))
         val session = consent.open(pkg,dispatch)
         val message = JSONObject().put("operation","catalogRead").put("id","album.info").put("args",JSONObject().put("id","18"))
         assertEquals("fixture",session.read(message).getJSONObject("data").getString("title"))
