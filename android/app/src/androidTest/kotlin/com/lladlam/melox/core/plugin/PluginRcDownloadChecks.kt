@@ -56,6 +56,7 @@ internal object PluginRcDownloadChecks {
             check(!File(destination.path + ".part").exists())
             evidence += "PASS scope change restarts full request; weak validators cannot retain resumable bytes"
 
+            com.lladlam.melox.core.download.DownloadPairScenario.checkIn(File(root,"pair-fixture").apply { mkdirs() })
             val track = MusicTrack(MusicResourceId(source, "opaque"), "Retry fixture", listOf(MusicArtistRef(name = "Synthetic")))
             val first = ProviderDownloadTaskStore.Task(track, AudioQualityTier.Lossless, UUID.randomUUID().toString(), accountScope = "a".repeat(64))
             ProviderDownloadTaskStore(root).save(first)
