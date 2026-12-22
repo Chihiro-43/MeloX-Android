@@ -83,6 +83,8 @@ class PluginCatalogReviewTest {
         val dispatch = PluginDispatch.capture(pkg,"albumDetail",JSONArray().put("18"),PluginCapability.Albums) { live }
         val consent = reviewed.confirm(pkg.archiveSha256,expectedPublisher,reviewed.requested)
         assertFalse(consent.matches(pkg.copy(script="different")))
+        consent.claimTrial(pkg)
+        assertTrue(runCatching { consent.claimTrial(pkg) }.isFailure)
         val session = consent.open(pkg,dispatch)
         val message = JSONObject().put("operation","catalogRead").put("id","album.info").put("args",JSONObject().put("id","18"))
         assertEquals("fixture",session.read(message).getJSONObject("data").getString("title"))

@@ -26,6 +26,45 @@ class PluginManager(
         val publisher: PluginPackageTrust.Publisher? = null, val archiveSha256: String = "", val integrityChecked: Boolean = false, internal val revision: Long = 0)
 
     private val lock = Any()
+    private val trialEpoch = java.util.concurrent.atomic.AtomicLong()
+    private val trials = mutableSetOf<PluginRuntime>()
+    private fun revokeTrials() {
+        trialEpoch.incrementAndGet()
+        trials.forEach { runCatching { it.close() } }
+        trials.clear()
+    }
+
+    /** Nonpersistent acceptance entry. No provider registration, package-store mutation, default selection
+     * or account action. A verified, separately pinned publisher and one-use explicit scope consent are
+     * required; the release importer does not call this. Lifecycle changes invalidate pending trials. */
+    internal suspend fun evaluateCatalogRead(review: PluginCatalogReview, consent: PluginCatalogAdmission,
+        capability: PluginCapability, method: String, args: org.json.JSONArray): String {
+        val pkg = review.candidate
+        val epoch = synchronized(lock) {
+            checkOpen()
+            require(pkg.manifest.catalogReads.any { it.capability == capability && it.entry == method })
+            consent.claimTrial(pkg)
+            trialEpoch.get()
+        }
+        fun current() = trialEpoch.get() == epoch
+        val frozen = args.toString().also { PluginJson.check(it) }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val prepared = factory.prepare(pkg)
+            prepared.resources.use { resource ->
+                require(prepared.provider.sourceId == pkg.manifest.sourceId && resource is PluginRuntime)
+                synchronized(lock) {
+                    checkOpen(); check(current()) { "CANCELLED" }
+                    resource.publishInstallation(pkg.archiveSha256, consent, ::current)
+                    trials.add(resource)
+                }
+                try {
+                    resource.invokeGuarded(method, org.json.JSONArray(frozen), ::current, capability = capability).also {
+                        PluginWireContract.check(method, it); check(current()) { "CANCELLED" }
+                    }
+                } finally { synchronized(lock) { trials.remove(resource) } }
+            }
+        }
+    }
     private var revision = 0L
     private val loaded = mutableMapOf<SourceId, LoadedProvider>()
     private val state = MutableStateFlow<Map<SourceId, State>>(emptyMap())
@@ -36,6 +75,7 @@ class PluginManager(
     val recoveryError = recoveryIssue.asStateFlow()
     fun resetEnabledState() = synchronized(lock) {
         checkOpen()
+        revokeTrials()
         store.setEnabledSources(emptySet())
         loaded.forEach { (source, item) -> registry.unregisterDynamic(source); runCatching { item.resources.close() } }
         loaded.clear()
@@ -86,6 +126,7 @@ class PluginManager(
 
     fun install(archive: ByteArray, approvedPublisherArchive: String? = null): PluginManifest = synchronized(lock) {
         checkOpen()
+        revokeTrials()
         val candidate = PluginArchiveReader.read(archive)
         require(store.read(candidate.manifest.sourceId) == null) { "plugin already installed" }
         val remembered = store.publisherFingerprint(candidate.manifest.sourceId)
@@ -100,6 +141,7 @@ class PluginManager(
 
     fun restore(): List<PluginPackageStore.Installed> = synchronized(lock) {
         checkOpen()
+        revokeTrials()
         val installed = store.installed()
         damaged.value = installed.filter { it.manifest == null }
         val desired = try { store.enabledSources() } catch (error: Exception) {
@@ -121,6 +163,7 @@ class PluginManager(
 
     fun enable(source: SourceId) = synchronized(lock) {
         checkOpen()
+        revokeTrials()
         if (source in loaded) return@synchronized
         val plugin = store.read(source) ?: error("plugin is not installed")
         val pinned = store.publisherFingerprint(source)
@@ -151,6 +194,7 @@ class PluginManager(
 
     fun disable(source: SourceId) = synchronized(lock) {
         checkOpen()
+        revokeTrials()
         PluginOAuth.cancel(source)
         // A failed durable state write leaves the running provider unchanged.
         store.setEnabledSources(store.enabledSources() - source)
@@ -161,6 +205,7 @@ class PluginManager(
 
     fun update(source: SourceId, archive: ByteArray, approvedManifest: PluginManifest? = null, approvedPublisherArchive: String? = null): PluginManifest = synchronized(lock) {
         checkOpen()
+        revokeTrials()
         PluginOAuth.cancel(source)
         val previous = loaded[source]
         var candidate: LoadedProvider? = null
@@ -203,6 +248,7 @@ class PluginManager(
     /** Revoke in-flight requests and playback generation after an account change. */
     fun accountChanged(source: SourceId) = synchronized(lock) {
         checkOpen()
+        revokeTrials()
         PluginOAuth.cancel(source)
         val old = loaded.remove(source) ?: return@synchronized
         registry.unregisterDynamic(source)
@@ -255,6 +301,7 @@ class PluginManager(
     }
 
     private fun replaceAccountContext(source: SourceId, action: () -> Unit) {
+        revokeTrials()
         val previous = loaded.remove(source)
         if (previous != null) {
             registry.unregisterDynamic(source)
@@ -275,6 +322,7 @@ class PluginManager(
     override fun close() = synchronized(lock) {
         if (closed) return@synchronized
         closed = true
+        revokeTrials()
         loaded.forEach { (source, item) ->
             registry.unregisterDynamic(source)
             runCatching { item.resources.close() }
