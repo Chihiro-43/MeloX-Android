@@ -21,9 +21,10 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
         private const val ARCHIVE_LIMIT=4*1024*1024
         private val lock=Any()
         private val generations=mutableMapOf<String,AtomicLong>()
-        fun forApp(context:Context)=PluginRetainedCatalog(File(context.applicationContext.noBackupFilesDir,"reviewed-read-v2"),
+        fun forApp(context:Context)=PluginRetainedCatalog(File(context.applicationContext.noBackupFilesDir.canonicalFile,"reviewed-read-v2"),
             System::currentTimeMillis) { dir ->
-            val fd=Os.open(dir.path,OsConstants.O_RDONLY or OsConstants.O_DIRECTORY,0)
+            require(dir.isDirectory)
+            val fd=Os.open(dir.path,OsConstants.O_RDONLY,0)
             try { Os.fsync(fd) } finally { Os.close(fd) }
         }
     }
@@ -50,6 +51,8 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
         val source=review.candidate.manifest.sourceId.value
         val f=file(owner,source);val issued=clock();val expires=Math.addExact(issued,retentionMillis)
         if(!directory.isDirectory){require(directory.mkdir() || directory.isDirectory);syncDir(directory.parentFile!!)}
+        // Process-local store under this lock; a death before rename can leave only our private temp.
+        directory.listFiles { _,name -> name.startsWith("review-") && name.endsWith(".pending") }?.forEach { it.delete() }
         val tmp=File.createTempFile("review-", ".pending",directory)
         try {
             FileOutputStream(tmp).use { stream ->
@@ -73,7 +76,14 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
         DataInputStream(BufferedInputStream(FileInputStream(f))).use { d ->
             require(d.readInt()==MAGIC && d.readInt()==1 && d.readUTF()==owner.fingerprint && d.readUTF()==source)
             val digest=d.readUTF();val publisher=d.readUTF();val issued=d.readLong();val expires=d.readLong()
-            require(issued>0 && expires>issued && expires-issued in 1L..MAX_AGE && clock() in issued until expires)
+            require(issued>0 && expires>issued && expires-issued in 1L..MAX_AGE)
+            val wall=clock()
+            if(wall>=expires) {
+                generation(f).incrementAndGet()
+                require(f.delete());syncDir(directory)
+                error("reviewed catalog retention expired")
+            }
+            require(wall>=issued)
             val rows=List(d.readInt().also{require(it in 1..64)}){d.readUTF()}
             val bytes=ByteArray(d.readInt().also{require(it in 1..ARCHIVE_LIMIT)});d.readFully(bytes);require(d.read()==-1)
             require(PluginPackageTrust.sha256(bytes)==digest)

@@ -183,7 +183,8 @@ class PluginCatalogReviewTest {
             assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure)
             f.writeBytes(original);time+=1000;assertFalse(again.current())
             assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure)
-            time-=1000;assertFalse(again.current())
+            time-=1000;assertFalse(again.current());assertFalse(f.exists())
+            assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure);save()
             val fresh=store().reopen(owner,source,::review);store().forget(owner,source)
             assertFalse(fresh.current());assertFalse(f.exists());assertEquals(0,constructed)
         } finally { root.deleteRecursively() }
