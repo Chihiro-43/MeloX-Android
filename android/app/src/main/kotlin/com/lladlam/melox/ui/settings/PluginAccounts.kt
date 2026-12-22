@@ -44,12 +44,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun PluginAccounts(manifest: PluginManifest, manager: PluginManager) {
-    key(manifest.sourceId, manifest.authentication) { PluginAccountContent(manifest, manager) }
+internal fun PluginAccounts(expected: PluginManager.State, manager: PluginManager) {
+    key(expected.manifest.sourceId, expected.revision) { PluginAccountContent(expected, manager) }
 }
 
 @Composable
-private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManager) {
+private fun PluginAccountContent(expected: PluginManager.State, manager: PluginManager) {
+    val manifest = expected.manifest
     if (manifest.authentication?.type !in setOf("apiToken", "oauth2Pkce", "session")) return
     val authentication = requireNotNull(manifest.authentication)
     val context = LocalContext.current
@@ -101,9 +102,9 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
             try {
                 if (replace) {
                     val previous = withContext(Dispatchers.IO) { vault.lease() ?: error("LOGIN_REQUIRED") }
-                    PluginOAuth.beginReplacement(context, manifest, previous)
+                    PluginOAuth.beginReplacement(context, expected, previous)
                 } else {
-                    PluginOAuth.begin(context, manifest, label)
+                    PluginOAuth.begin(context, expected, label)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

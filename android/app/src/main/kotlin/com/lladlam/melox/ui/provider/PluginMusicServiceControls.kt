@@ -69,7 +69,7 @@ internal fun PluginMusicServiceControls(
             if (manifest.usesLan) PluginLanSettings(manifest, manager, busy)
             PluginUiEntries(PluginUiSlot.PluginDetails, owner = entry.id, groupedRows = true)
             PluginUiEntries(PluginUiSlot.Services, owner = entry.id, groupedRows = true)
-            PluginAccounts(manifest, manager)
+            PluginAccounts(entry.plugin, manager)
         }
     }
 }

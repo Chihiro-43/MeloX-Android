@@ -688,7 +688,7 @@ private fun PluginDetailDialog(
                     style = MeloXGlassButtonStyle.Destructive,
                 ) { Text("卸载插件") }
             }
-            PluginAccounts(manifest, manager)
+            PluginAccounts(plugin, manager)
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 12.dp),

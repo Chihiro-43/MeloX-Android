@@ -210,6 +210,20 @@ class PluginManager(
         enable(source)
     }
 
+    /** The browser launch and final account write must belong to the exact published installation. */
+    internal fun withEnabledInstallation(expected: State, action: () -> Unit) = synchronized(lock) {
+        val source = expected.manifest.sourceId
+        checkOpen()
+        check(expected.status == Status.Enabled && state.value[source] === expected && source in loaded) {
+            "plugin installation changed"
+        }
+        action()
+    }
+
+    internal fun commitAccount(expected: State, action: () -> Unit) = withEnabledInstallation(expected) {
+        replaceAccountContext(expected.manifest.sourceId, action)
+    }
+
     internal fun commitAccount(source: SourceId, expected: PluginManifest, action: () -> Unit) = synchronized(lock) {
         checkOpen()
         check(state.value[source]?.manifest == expected && source in loaded) { "plugin changed during login" }
