@@ -83,6 +83,34 @@ internal object PluginRcCatalogTrial {
             manager.revokeReviewedCatalog(replacement)
             check(absent())
         } finally { manager.revokeReviewedCatalog(receipt) }
+        // Use the same command layer as the Compose settings page, with a temporary, separately
+        // supplied test policy and owner. The shipping directory must continue to reject this key.
+        val shipping=PluginCatalogDirectory.shipping.inspect(bytes)
+        check(!shipping.ready && shipping.explain().contains(pin) && absent())
+        val registration=CatalogAdapterRegistration(adapter.scope){_,_->adapter}
+        var policyCurrent=true
+        val directory=PluginCatalogDirectory(listOf(CatalogDirectoryPin(id.value,inspected.archiveSha256,pin,
+            listOf(CatalogDirectoryRule(registration,"offline fixture","anonymous; no credentials"))){policyCurrent}))
+        val scratch=java.io.File(test.targetContext.cacheDir,"rc-catalog-settings-"+java.util.UUID.randomUUID()).apply{mkdirs()}
+        val ctx=object:android.content.ContextWrapper(test.targetContext){
+            override fun getApplicationContext():android.content.Context=this
+            override fun getNoBackupFilesDir():java.io.File=scratch
+        }
+        val ui=PluginCatalogSettingsController(manager,PluginRetainedCatalog.forApp(ctx),CatalogOwner("a".repeat(64)){true},directory)
+        var selection:PluginCatalogSettingsController.Selection?=null
+        try {
+            val preview=ui.inspect(bytes);check(preview.inspection.ready && !preview.staged && absent())
+            val staged=ui.stage(preview);selection=staged;check(registry[id]==null && reads==2)
+            ui.retain(staged);selection=null;check(absent() && ui.saved()==listOf(id.value))
+            val reopened=ui.reopen(id);selection=reopened;check(registry[id]==null && !reopened.enabled)
+            val active=ui.enable(reopened);selection=active
+            check(active.enabled && registry[id]!=null)
+            val old=registry.require(id) as com.lladlam.melox.core.music.provider.AuthenticationCapability
+            check(old.authenticationStatus() is com.lladlam.melox.core.music.model.MusicAuthenticationState.SignedOut && reads==3)
+            policyCurrent=false;check(runCatching{old.authenticationStatus()}.isFailure && reads==3)
+            ui.forget(id);selection=null;check(absent() && ui.saved().isEmpty())
+        } finally {selection?.let{runCatching{ui.revoke(it)}};scratch.deleteRecursively()}
+        evidence += "PASS settings controller: shipping preview only, signed staged disabled, explicit save/reopen/enable, policy withdrawal and forget"
         evidence += "PASS session-only reviewed registration, disabled staging, separate enable, owner revocation and same-byte reinstall"
         evidence += "PASS signed offline scoped trial: inspected ZIP, exact consent, isolated QuickJS, one projected read; no installation or consent replay"
     }
