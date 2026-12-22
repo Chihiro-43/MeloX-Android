@@ -61,6 +61,8 @@ internal class PluginCatalogSettingsController(private val manager:PluginManager
         return Selection(inspection,null,handle,state(handle))
     }
     companion object {
+        /** Even if the OS profile or its shelf cannot be opened, allow inert inspection only. */
+        fun previewOnly(bytes:ByteArray)=Selection(PluginCatalogDirectory.shipping.inspect(bytes),null,null)
         fun forApp(context:Context,manager:PluginManager):PluginCatalogSettingsController {
             val app=context.applicationContext;val uid=Process.myUid()
             val serial=requireNotNull(app.getSystemService(UserManager::class.java)).getSerialNumberForUser(Process.myUserHandle())

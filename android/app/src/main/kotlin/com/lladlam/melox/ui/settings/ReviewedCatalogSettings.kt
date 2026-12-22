@@ -28,12 +28,15 @@ internal fun ReviewedCatalogSettings(manager:PluginManager,picked:ByteArray?,onC
     var note by remember(manager,picked){mutableStateOf<String?>(null)}
     LaunchedEffect(manager,picked) {
         try {
-            val (c,list,s)=withContext(Dispatchers.IO) {
-                val c=PluginCatalogSettingsController.forApp(context,manager)
-                Triple(c,c.saved(),picked?.let(c::inspect))
+            val c=withContext(Dispatchers.IO){runCatching{PluginCatalogSettingsController.forApp(context,manager)}.getOrNull()}
+            controller=c
+            if(picked!=null)current=withContext(Dispatchers.IO){c?.inspect(picked)?:PluginCatalogSettingsController.previewOnly(picked)}
+            if(c==null)note="无法确认当前 Android 用户。只能查看，不能暂存或启用。"
+            else {
+                val list=withContext(Dispatchers.IO){runCatching{c.saved()}}
+                list.onSuccess{saved=it}.onFailure{note="无法读取保存列表；未授予权限。"}
             }
-            controller=c; saved=list; current=s
-        } catch(e:CancellationException){ throw e } catch(_:Exception) { note="无法读取只读音源或审核信息。没有启用任何权限。" }
+        } catch(e:CancellationException){ throw e } catch(_:Exception) { note="无法验证所选文件的格式、完整性或签名。没有启用任何权限。" }
         finally {busy=false}
     }
     fun act(message:String?=null,op:(PluginCatalogSettingsController)->PluginCatalogSettingsController.Selection?) {
@@ -44,7 +47,9 @@ internal fun ReviewedCatalogSettings(manager:PluginManager,picked:ByteArray?,onC
             try {
                 val s=withContext(Dispatchers.IO){op(c)}
                 current=s;note=message
-                saved=withContext(Dispatchers.IO){c.saved()}
+                // Do not misreport a completed grant/revocation if only the later inventory refresh failed.
+                val list=withContext(Dispatchers.IO){runCatching{c.saved()}}
+                list.onSuccess{saved=it}.onFailure{note=listOfNotNull(message,"保存列表刷新失败，请重新打开管理页。").joinToString("\n")}
             } catch(e:CancellationException){throw e} catch(_:Exception){
                 current=null;note="操作未能确认。请检查会话、保留记录和独立审核是否仍然有效，再重新查看。"
             } finally {busy=false}
@@ -75,7 +80,7 @@ internal fun ReviewedCatalogSettings(manager:PluginManager,picked:ByteArray?,onC
                         }
                         if(s.canSave)TextButton(enabled=!busy && s.inspection.ready,onClick={act("已保存为禁用包；重新打开仍须确认启用。"){it.retain(s);null}}){Text("仅保存为禁用包（最多 7 天）")}
                         TextButton(enabled=!busy,onClick={act("已撤销该会话。"){it.revoke(s);null}}){ Text("撤销并移除本次会话") }
-                    } else if(s.inspection.ready) {
+                    } else if(s.inspection.ready && controller!=null) {
                         Text("暂存不执行音源、不授予读取权限。")
                         TextButton(enabled=!busy,onClick={act{it.stage(s)}}){Text("仅暂存，不启用")}
                     }
