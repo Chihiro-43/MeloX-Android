@@ -74,6 +74,19 @@ class PluginManager(
         val epoch=synchronized(lock){checkOpen();trialEpoch.get()}
         return {trialEpoch.get()==epoch}
     }
+    /** Explicit nonpersistent rehearsal, never selected by installed V1 providers or restored on boot. */
+    internal fun prepareLocalMutationPrompt(context:android.content.Context, archive:ByteArray, publisher:String,
+        reviewed:CatalogScope, installationRevision:String, ownerRevision:String, original:org.json.JSONArray,
+        ownerActionCurrent:()->Boolean):LocalMutationConsent {
+        check(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())
+        val lifetime=mutationTrialLifetime()
+        val signed=SignedLocalMutation.inspect(archive,publisher,reviewed)
+        val action=SignedLocalMutation.Action.capture(reviewed,installationRevision,ownerRevision,original) {
+            lifetime() && ownerActionCurrent()
+        }
+        return LocalMutationConsent.prepare(context,signed,action) { work->PluginRuntime.withWorkerGate(work) }
+    }
+
     private var revision = 0L
     private val loaded = mutableMapOf<SourceId, LoadedProvider>()
     private val state = MutableStateFlow<Map<SourceId, State>>(emptyMap())

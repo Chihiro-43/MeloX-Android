@@ -13,7 +13,7 @@ import org.json.JSONObject
 /** Explicit rehearsal/owner-supplied entry. No auto-discovery, installer or saved approval.
  * prepare off-main; show on a resumed activity. All repository/OS-grant/IPC work stays off-main. */
 internal class LocalMutationConsent private constructor(private val prompt:SignedLocalMutation.Prompt,
-    private val alive:AtomicBoolean) {
+    private val alive:AtomicBoolean, private val serial: (()->JSONObject)->JSONObject) {
     private val shown=AtomicBoolean()
     fun show(activity:Activity,onResult:(Result<JSONObject>)->Unit) {
         check(Looper.myLooper()==Looper.getMainLooper() && !activity.isDestroyed && !activity.isFinishing &&
@@ -54,12 +54,16 @@ internal class LocalMutationConsent private constructor(private val prompt:Signe
             override fun onActivitySaveInstanceState(a:Activity,b:Bundle){}
         }
         activity.application.registerActivityLifecycleCallbacks(watcher)
-        val dialog=AlertDialog.Builder(activity).setTitle("允许本次歌单修改？").setMessage(text)
+        lateinit var dialog:AlertDialog
+        dialog=AlertDialog.Builder(activity).setTitle("允许本次歌单修改？").setMessage(text)
             .setNegativeButton("取消",null).setPositiveButton("仅允许这一次"){_,_->
+                if(dialog.window?.decorView?.let {it.isShown && it.hasWindowFocus()} != true ||
+                    activity.isFinishing || activity.isDestroyed) alive.set(false)
                 if(submitted.compareAndSet(false,true)) Thread({
                     val result=runCatching {
                         check(alive.get())
-                        LocalMutationWorker.run(activity.applicationContext,prompt.confirmFromNativeGesture(d),alive::get)
+                        val trial=prompt.confirmFromNativeGesture(d)
+                        serial { LocalMutationWorker.run(activity.applicationContext,trial,alive::get) }
                     }
                     alive.set(false)
                     main.post{close();if(!activity.isDestroyed&&!activity.isFinishing)onResult(result)}
@@ -75,10 +79,10 @@ internal class LocalMutationConsent private constructor(private val prompt:Signe
         } catch(e:Exception){alive.set(false);close();throw e}
     }
     companion object {
-        fun prepare(context:android.content.Context,review:SignedLocalMutation,action:SignedLocalMutation.Action):LocalMutationConsent {
+        fun prepare(context:android.content.Context,review:SignedLocalMutation,action:SignedLocalMutation.Action, serial:(()->JSONObject)->JSONObject):LocalMutationConsent {
             check(Looper.myLooper()!=Looper.getMainLooper())
             val alive=AtomicBoolean(true)
-            return LocalMutationConsent(review.prompt(context,action,alive::get),alive)
+            return LocalMutationConsent(review.prompt(context,action,alive::get),alive,serial)
         }
     }
 }

@@ -77,7 +77,7 @@ internal class SignedLocalMutation private constructor(
             if(closed) error(if(sent) "WRITE_OUTCOME_UNKNOWN" else "PERMISSION_DENIED")
             closed=true
             if(!sent) error("PERMISSION_DENIED")
-            check(workerCompleted && current() && evidence!=null) { "WRITE_OUTCOME_UNKNOWN" }
+            check(workerCompleted && runCatching { current() }.getOrDefault(false) && evidence!=null) { "WRITE_OUTCOME_UNKNOWN" }
             return JSONObject(checkNotNull(evidence))
         }
     }
