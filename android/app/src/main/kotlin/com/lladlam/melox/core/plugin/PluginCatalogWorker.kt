@@ -25,6 +25,10 @@ internal object PluginCatalogWorker {
         val accepting = AtomicBoolean(true)
         fun current() = accepting.get() && dispatch.isCurrent() && catalog?.isCurrent() != false
         check(current()) { "CANCELLED" }
+        // This function enters on the IO dispatcher. Native index/identity checks must not block the
+        // platform main thread that reports the Binder connection. This boolean exposes no data;
+        // the privileged handler checks the live session again before and after each real read.
+        val showRead = catalog?.available == true
         val token = UUID.randomUUID().toString()
         val thread = HandlerThread("melox-scoped-catalog").apply { start() }
         val done = CountDownLatch(1)
@@ -72,7 +76,7 @@ internal object PluginCatalogWorker {
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 try {
-                    check(current()) { "CANCELLED" }
+                    check(accepting.get() && dispatch.isCurrent()) { "CANCELLED" }
                     val worker = Messenger(binder)
                     remote.set(worker)
                     worker.send(Message.obtain(null, PluginIsolatedService.INVOKE).apply {
@@ -80,7 +84,7 @@ internal object PluginCatalogWorker {
                         data = Bundle().apply {
                             putString("script", script); putString("method", dispatch.method)
                             putString("args", dispatch.arguments().toString()); putString("invocation", token)
-                            putBoolean("catalogOnly", true); putBoolean("catalogRead", catalog?.available == true)
+                            putBoolean("catalogOnly", true); putBoolean("catalogRead", showRead)
                         }
                     })
                 } catch (e: Exception) { fail(e) }
