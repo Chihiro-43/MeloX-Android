@@ -80,6 +80,10 @@ internal fun ReviewedCatalogSettings(manager:PluginManager,picked:ByteArray?,onC
                         }
                         if(s.canSave)TextButton(enabled=!busy && s.inspection.ready,onClick={act("已保存为禁用包；重新打开仍须确认启用。"){it.retain(s);null}}){Text("仅保存为禁用包（最多 7 天）")}
                         TextButton(enabled=!busy,onClick={act("已撤销该会话。"){it.revoke(s);null}}){ Text("撤销并移除本次会话") }
+                    } else if(!s.inspection.ready && picked!=null && controller!=null && s.inspection.review.candidate.publisher!=null) {
+                        key(s) { PublicReceiptImport(picked) { receipt ->
+                            act("仅确认了本次独立审核；尚未暂存或启用。"){it.confirmPublicReceipt(s,receipt)}
+                        } }
                     } else if(s.inspection.ready && controller!=null) {
                         Text("暂存不执行音源、不授予读取权限。")
                         TextButton(enabled=!busy,onClick={act{it.stage(s)}}){Text("仅暂存，不启用")}

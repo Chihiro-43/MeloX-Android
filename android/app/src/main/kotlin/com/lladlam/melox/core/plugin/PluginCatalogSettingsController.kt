@@ -18,6 +18,12 @@ internal class PluginCatalogSettingsController(private val manager:PluginManager
     fun inspect(bytes:ByteArray):Selection {
         val frozen=bytes.copyOf();return Selection(directory.inspect(frozen),frozen,null)
     }
+    fun confirmPublicReceipt(original:Selection, receipt:OwnerCatalogReceipt):Selection {
+        require(owner.current() && original.handle==null && original.bytes!=null && receipt.inspection.ready)
+        require(original.inspection.review.candidate.archiveSha256==receipt.inspection.review.candidate.archiveSha256)
+        // No persistent trust anchor: never retain this manual approval or offer shelf recovery for it.
+        return Selection(receipt.inspection,null,null)
+    }
     private fun state(h:PluginCatalogSessionInstall):PluginManager.State {
         val st=requireNotNull(manager.plugins.value[h.review.candidate.manifest.sourceId])
         require(manager.reviewedSession(st,owner)===h);return st
