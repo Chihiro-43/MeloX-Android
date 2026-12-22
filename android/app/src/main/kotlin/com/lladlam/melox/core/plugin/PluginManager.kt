@@ -100,6 +100,13 @@ class PluginManager(
             slot.resource=null; withdrawReviewed(source);runCatching { prepared.resources.close() };throw failure
         }
     }
+    /** Exposes only the current OS owner's exact session to its settings screen. */
+    internal fun reviewedSession(expected:State,owner:CatalogOwner):PluginCatalogSessionInstall? = synchronized(lock) {
+        val id=expected.manifest.sourceId
+        if(state.value[id]!==expected || !owner.current())null else reviewedSessions[id]?.install?.takeIf {
+            it.ownerFingerprint==owner.fingerprint && it.current()
+        }
+    }
     internal fun revokeReviewedCatalog(install: PluginCatalogSessionInstall) = synchronized(lock) {
         val id=install.review.candidate.manifest.sourceId
         if(reviewedSessions[id]?.install===install) withdrawReviewed(id)

@@ -115,6 +115,20 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
             check(valid());Restored(r,::valid)
         }
     }
+    /** Catalog management inventory only. Header data is untrusted: do not read scripts, adapters or
+     * treat a listed ID as approved. Ignore any record not also keyed to this owner and source. */
+    fun sources(owner:CatalogOwner):List<String> = synchronized(lock) {
+        if (!live(owner) || !directory.isDirectory || directory.canonicalFile!=directory.absoluteFile) return@synchronized emptyList()
+        directory.listFiles { _,name -> name.matches(Regex("[a-f0-9]{64}\\.bin")) }.orEmpty().mapNotNull { f ->
+            runCatching {
+                require(f.isFile && f.absoluteFile==f.canonicalFile && f.length() in 1L..(ARCHIVE_LIMIT+131072L))
+                DataInputStream(BufferedInputStream(FileInputStream(f))).use { d ->
+                    require(d.readInt()==MAGIC && d.readInt()==1 && d.readUTF()==owner.fingerprint)
+                    d.readUTF().also{require(file(owner,it)==f)}
+                }
+            }.getOrNull()
+        }.distinct().sorted()
+    }
     /** Explicit removal invalidates all existing restored handles before returning. */
     fun forget(owner:CatalogOwner,source:String):Unit=synchronized(lock) {
         check(live(owner));val f=file(owner,source)
