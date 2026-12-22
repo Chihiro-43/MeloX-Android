@@ -79,12 +79,20 @@ internal object PluginMutationRecipe {
     }
     /** One direct bounded JSON exchange. Connection retries, redirects and proxy are all disabled.
      * No alternate destination/identity, no cookie jar/cache, no raw response to the plugin. */
+    internal class ExchangeGuard(private val original:Request) {
+        private val sent=AtomicBoolean()
+        fun checkWire(actual:Request,current:()->Boolean){
+            check(sent.compareAndSet(false,true) && current() && actual.url==original.url &&
+                actual.method=="POST" && actual.body===original.body &&
+                actual.header("Authorization")==original.header("Authorization")) { "PERMISSION_DENIED" }
+        }
+    }
     private fun exchange(request:Request,current:()->Boolean):JSONObject {
-        val single=AtomicBoolean()
+        val guard=ExchangeGuard(request)
         val client=OkHttpClient.Builder().proxy(Proxy.NO_PROXY).dns(PluginPublicDns(setOf(request.url.host)))
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).callTimeout(5,TimeUnit.SECONDS)
             .addNetworkInterceptor {chain ->
-                check(single.compareAndSet(false,true) && current() && chain.request().url==request.url && chain.request().method=="POST")
+                guard.checkWire(chain.request(),current)
                 chain.proceed(chain.request())
             }.build()
         try{

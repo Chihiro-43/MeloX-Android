@@ -41,4 +41,23 @@ class PluginMutationRecipeTest {
     assertTrue(runCatching{port(altered){_,_->error("unused")}}.isFailure)
   }
  }
+
+ @Test fun interceptorGateAcceptsOneExactExchangeAndTimeoutIsNotADenial(){
+  var sent=0
+  val p=port{req,_->
+   val guard=PluginMutationRecipe.ExchangeGuard(req)
+   guard.checkWire(req){true}
+   assertTrue(runCatching{guard.checkWire(req){true}}.isFailure)
+   for(other in listOf(req.newBuilder().url("https://else.example.test/v2/favorite").build(),req.newBuilder().get().build(),
+       req.newBuilder().header("Authorization","changed").build())){
+    assertTrue(runCatching{PluginMutationRecipe.ExchangeGuard(req).checkWire(other){true}}.isFailure)
+   }
+   assertTrue(runCatching{PluginMutationRecipe.ExchangeGuard(req).checkWire(req){false}}.isFailure)
+   sent++;throw java.net.SocketTimeoutException("fixture only")
+  }
+  val gate=PluginScopedMutation.open(2,action,PluginScopedMutation.Ticket.fromExplicitConsent(action,p.arguments),p){true}
+  val msg=JSONObject().put("operation","catalogMutate").put("id",scope.operation).put("args",JSONObject(p.arguments))
+  repeat(2){assertEquals("WRITE_OUTCOME_UNKNOWN",runCatching{gate.mutate(msg)}.exceptionOrNull()?.message)}
+  assertEquals(1,sent)
+ }
 }
