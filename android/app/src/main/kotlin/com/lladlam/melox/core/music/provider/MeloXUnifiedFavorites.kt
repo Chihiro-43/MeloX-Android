@@ -111,6 +111,7 @@ object MeloXUnifiedFavorites {
             current.filterNot { sameSong(it, track) }
         }
         writeTracks(context, updated, removed = current.map { it.id }.toSet() - updated.map { it.id }.toSet())
+        Unit
     }
 
     fun remove(context: Context, track: MusicTrack) = set(context, track, false)
@@ -123,6 +124,7 @@ object MeloXUnifiedFavorites {
         val item = updated.removeAt(index)
         updated.add(newIndex.coerceIn(0, updated.size), item)
         writeTracks(context, updated)
+        Unit
     }
 
     /**
@@ -144,14 +146,21 @@ object MeloXUnifiedFavorites {
                     }
             }
             synchronized(writeLock) {
-                val migrated = snapshots.flatMap { (source, snapshot) ->
-                    if (snapshot.current()) snapshot.tracks else {
-                        failures += Failure(source, "收藏来源或账号已切换")
-                        emptyList()
-                    }
+                // If a lease expires while metadata is merged/encoded, discard that source
+                // and rebuild. Each retry removes at least one result, including empty snapshots.
+                val pending = snapshots.toMutableList()
+                var merged: List<MusicTrack>
+                while (true) {
+                    val stale = mutableSetOf<MusicSource>()
+                    merged = mergeImportedFavorites(existing, readTracks(app), pending.flatMap { it.second.tracks })
+                    val written = writeTracks(app, merged, notify = false, beforePersist = {
+                        pending.filterNot { it.second.current() }.mapTo(stale) { it.first }
+                        stale.isEmpty()
+                    })
+                    if (written) break
+                    pending.removeAll { it.first in stale }
+                    stale.forEach { failures += Failure(it, "收藏来源或账号已切换") }
                 }
-                val merged = mergeImportedFavorites(existing, readTracks(app), migrated)
-                writeTracks(app, merged, notify = false)
                 prefs(app).edit()
                     .putBoolean(KeyInitialized, true)
                     .putBoolean(KeyEnabled, true)
@@ -200,7 +209,8 @@ object MeloXUnifiedFavorites {
         FavoriteSnapshot(raw, tracks, FavoriteTrackIndex(tracks)).also { snapshotCache[appContext] = it }
     }
 
-    private fun writeTracks(context: Context, tracks: List<MusicTrack>, notify: Boolean = true, removed: Set<MusicResourceId> = emptySet()) {
+    private fun writeTracks(context: Context, tracks: List<MusicTrack>, notify: Boolean = true, removed: Set<MusicResourceId> = emptySet(),
+                            beforePersist: () -> Boolean = { true }): Boolean {
         synchronized(writeLock) {
             val raw = prefs(context).getString(KeyTracks, null).orEmpty()
             // A corrupt payload must never crash a favorite toggle, and must not be
@@ -214,10 +224,13 @@ object MeloXUnifiedFavorites {
                 }
             }
             val array = mergeFavoriteRecords(previous, tracks, removed)
-            prefs(context).edit().putString(KeyTracks, array.toString()).apply()
+            val editor = prefs(context).edit().putString(KeyTracks, array.toString())
+            if (!beforePersist()) return false
+            editor.apply()
             snapshotCache.remove(context.applicationContext)
         }
         if (notify) bumpRevision()
+        return true
     }
 
     private fun prefs(context: Context) = context.applicationContext
