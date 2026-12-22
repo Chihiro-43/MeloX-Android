@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.qishui
 
+import com.lladlam.melox.core.music.provider.orCompatibility
 import android.content.Context
 import com.lladlam.melox.core.lyrics.LrcLyricsParser
 import com.lladlam.melox.core.lyrics.LyricsDocument
@@ -159,7 +160,10 @@ class QishuiProvider(
     }
 
     override suspend fun accountSummary(): MusicAccountSummary? {
-        LegacyQishuiLibrary.account(context, sessionProvider)?.let { return it }
+        return LegacyQishuiLibrary.account(context, sessionProvider).orCompatibility { compatibilityAccountSummary() }
+    }
+
+    private suspend fun compatibilityAccountSummary(): MusicAccountSummary? {
         val s = sessionProvider()
         if (s.ticket.isNotBlank()) {
             // 旧版本 session 没有 avatar_url：头像为空时在线刷新一次，尽量取回头像/昵称。
@@ -202,7 +206,7 @@ class QishuiProvider(
             pc = {
                 val currentSession = { sessionProvider().also { check(it == before) { "CANCELLED" } } }
                 LegacyQishuiLibrary.playlists(context, currentSession, page, size)
-                    ?: api.userPlaylists(page, size, before)
+                    .orCompatibility { api.userPlaylists(page, size, before) }
             },
         )
     }
