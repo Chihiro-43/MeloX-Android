@@ -23,6 +23,10 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
 
     internal fun <T> transaction(action: () -> T): T = synchronized(lock, action)
 
+    /** Monotonic within a live install; never expose it to plugins. Writers hold the shared lock. */
+    internal fun indexRevision(): Long = transaction { preferences.getLong("catalog_revision", 0L) }
+    private fun indexEdit() = preferences.edit().putLong("catalog_revision", indexRevision() + 1L)
+
     fun tracks(): List<LocalTrackRecord> = transaction {
         readArray("tracks").mapNotNull(::decodeTrack).filterNot { it.contentUri.isBlank() }
     }
@@ -77,7 +81,7 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
     private fun writeTracks(value: List<LocalTrackRecord>) {
         val array = JSONArray()
         value.distinctBy(LocalTrackRecord::fileKey).forEach { array.put(encodeTrack(it)) }
-        preferences.edit().putString("tracks", array.toString()).apply()
+        indexEdit().putString("tracks", array.toString()).apply()
     }
 
     fun track(fileKey: String): LocalTrackRecord? = tracks().firstOrNull { it.fileKey == fileKey }
@@ -144,7 +148,7 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
                     .put("trackKeys", JSONArray(value.trackKeys)),
             )
         }
-        preferences.edit().putString("playlists", array.toString()).apply()
+        indexEdit().putString("playlists", array.toString()).apply()
     }
 
     fun removePlaylist(id: String) = transaction {
@@ -157,7 +161,7 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
                     .put("trackKeys", JSONArray(value.trackKeys)),
             )
         }
-        preferences.edit().putString("playlists", array.toString()).apply()
+        indexEdit().putString("playlists", array.toString()).apply()
     }
 
     fun scanRoots(): List<LocalScanRoot> = readArray("roots").mapNotNull { value ->
@@ -170,7 +174,7 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
         val roots = scanRoots().filterNot { it.uri == root.uri } + root
         val array = JSONArray()
         roots.forEach { array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags)) }
-        preferences.edit().putString("roots", array.toString())
+        indexEdit().putString("roots", array.toString())
             .putLong("roots_revision", preferences.getLong("roots_revision", 0L) + 1L).apply()
     }
 
@@ -179,7 +183,7 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
         scanRoots().filterNot { it.uri == uri }.forEach {
             array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags))
         }
-        preferences.edit().putString("roots", array.toString())
+        indexEdit().putString("roots", array.toString())
             .putLong("roots_revision", preferences.getLong("roots_revision", 0L) + 1L).apply()
     }
 

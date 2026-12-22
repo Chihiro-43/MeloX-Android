@@ -24,7 +24,7 @@ import org.json.JSONArray
  * its full [MusicTrack] metadata so playback still works after a restart.
  */
 object MeloXUnifiedFavorites {
-    const val PlaylistId = "melox_unified_favorites"
+    const val PlaylistId = UnifiedFavoritesPlaylistId
     /** Stable negative id used by the legacy Library UI, which keys rows by Long. */
     const val LegacyPlaylistId: Long = -0x4D454C4F58L
 

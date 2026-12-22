@@ -4,7 +4,7 @@ import com.lladlam.melox.core.plugin.PluginPackageTrust
 
 /** Member IDs refer to positions in one exact playlist snapshot, not to file identities. */
 internal class LocalPlaylistMembers(private val playlist: LocalPlaylist) {
-    private val stamp = PluginPackageTrust.sha256(buildString {
+    internal val stamp = PluginPackageTrust.sha256(buildString {
         append(playlist.id.length).append(':').append(playlist.id)
         playlist.trackKeys.forEach { append(it.length).append(':').append(it) }
     }.toByteArray(Charsets.UTF_8))
