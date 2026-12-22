@@ -145,6 +145,6 @@ class PluginCatalogReviewTest {
         assertTrue(runCatching{h.approve(inspected.archiveSha256,expectedPublisher,r.requested)}.isFailure)
         now+=30*60_000L;assertFalse(h.current())
         val another=PluginCatalogSessionInstall(r,{owner},{now});assertTrue(another.current())
-        owner=false;assertFalse(another.current());another.revoke();owner=true;assertFalse(another.current())
+        owner=false;assertFalse(another.current());owner=true;assertFalse(another.current())
     }
 }

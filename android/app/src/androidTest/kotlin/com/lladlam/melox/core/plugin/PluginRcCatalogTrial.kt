@@ -11,7 +11,7 @@ import java.security.Signature
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** Opt-in, one ephemeral fixture publisher and adapter. No hosted service, real account or installation. */
+/** Opt-in, one ephemeral fixture publisher and adapter. No hosted service, real account or durable installation. */
 internal object PluginRcCatalogTrial {
     fun run(test: Instrumentation, evidence: MutableList<String>) = runBlocking {
         val keys = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
@@ -64,15 +64,20 @@ internal object PluginRcCatalogTrial {
         check(runCatching { manager.evaluateCatalogRead(trial,consent,PluginCapability.Authentication,"authenticationStatus",JSONArray()) }.isFailure)
         check(reads == 1 && absent())
         var currentOwner=true
+        val registry=com.lladlam.melox.core.music.provider.MeloXMusicProviders.create(test.targetContext)
+        val id=inspected.manifest.sourceId
         val receipt=manager.stageReviewedCatalog(trial) { currentOwner }
         check(manager.plugins.value[inspected.manifest.sourceId]?.status==PluginManager.Status.Disabled && reads==1)
         try {
             val enabled=manager.enableReviewedCatalog(receipt,inspected.archiveSha256,pin,trial.requested)
             check(enabled.status==PluginManager.Status.Enabled && reads==1)
             check(runCatching { manager.enableReviewedCatalog(receipt,inspected.archiveSha256,pin,trial.requested) }.isFailure)
+            val published=registry.require(id) as com.lladlam.melox.core.music.provider.AuthenticationCapability
+            check(published.authenticationStatus() is com.lladlam.melox.core.music.model.MusicAuthenticationState.SignedOut && reads==2)
             currentOwner=false;check(!receipt.current())
+            check(runCatching { published.authenticationStatus() }.isFailure && reads==2)
             val replacement=manager.stageReviewedCatalog(trial) { true }
-            check(!receipt.current() && replacement.current() && manager.plugins.value[inspected.manifest.sourceId]?.status==PluginManager.Status.Disabled)
+            check(registry[id]==null && !receipt.current() && replacement.current() && manager.plugins.value[inspected.manifest.sourceId]?.status==PluginManager.Status.Disabled)
             manager.revokeReviewedCatalog(receipt)
             check(manager.plugins.value[inspected.manifest.sourceId]?.status==PluginManager.Status.Disabled)
             manager.revokeReviewedCatalog(replacement)

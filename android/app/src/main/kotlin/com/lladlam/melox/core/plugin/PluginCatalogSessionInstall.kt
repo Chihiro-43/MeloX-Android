@@ -10,10 +10,12 @@ internal class PluginCatalogSessionInstall(
 ) {
     private val revoked = java.util.concurrent.atomic.AtomicBoolean(false)
     private val enabled = java.util.concurrent.atomic.AtomicBoolean(false)
-    fun current(): Boolean = !revoked.get() && runCatching {
-        val elapsed = now() - started
-        elapsed in 0L until 30 * 60_000L && ownerCurrent()
-    }.getOrDefault(false)
+    fun current(): Boolean {
+        if (revoked.get()) return false
+        val valid=runCatching { val elapsed=now()-started; elapsed in 0L until 30*60_000L && ownerCurrent() }.getOrDefault(false)
+        if (!valid) revoke()
+        return valid && !revoked.get()
+    }
     fun revoke() { revoked.set(true) }
     fun approve(archive: String, publisher: String, selected: CatalogApproval): PluginCatalogAdmission {
         check(current())
