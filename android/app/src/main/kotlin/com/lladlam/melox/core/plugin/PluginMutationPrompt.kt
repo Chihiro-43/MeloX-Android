@@ -48,16 +48,16 @@ internal class PluginMutationPrompt private constructor(
         dialog=AlertDialog.Builder(activity).setTitle("仅允许本次更改？").setMessage(summary)
             .setNegativeButton("取消",null).setPositiveButton("仅允许这一次"){_,_->
                 if(submitted.compareAndSet(false,true)) {
-                    val approved=runCatching {
+                    val gesture=runCatching {
                         check(current() && !activity.isFinishing && !activity.isDestroyed && dialog.window?.decorView?.let { it.isShown && it.hasWindowFocus() } == true)
-                        val gesture=PluginScopedMutation.Ticket.fromExplicitConsent(displayed,review.arguments)
-                        review.confirm(review.publisher,displayed,review.arguments,gesture,port)
+                        PluginScopedMutation.Ticket.fromExplicitConsent(displayed,review.arguments)
                     }
-                    if(approved.isFailure){alive.set(false);close();onResult(Result.failure(IllegalStateException("PERMISSION_DENIED")))}
+                    if(gesture.isFailure){alive.set(false);close();onResult(Result.failure(IllegalStateException("PERMISSION_DENIED")))}
                     else Thread({
                         val result=runCatching {
                             serialize {
-                                PluginMutationWorker.run(activity.applicationContext,approved.getOrThrow(),
+                                val approved=review.confirm(review.publisher,displayed,review.arguments,gesture.getOrThrow(),port)
+                                PluginMutationWorker.run(activity.applicationContext,approved,
                                     JSONArray().put(JSONObject().put("id",id)).put(favorite),alias,current)
                             }
                         }
@@ -81,7 +81,9 @@ internal class PluginMutationPrompt private constructor(
                 accountLabel.length in 1..80 && accountLabel.none {it.isISOControl() || Character.getType(it)==Character.FORMAT.toInt()} &&
                 id.matches(Regex("[A-Za-z0-9_.:-]{1,128}")))
             val alive=AtomicBoolean(true)
-            val current={alive.get() && epoch() && port.isCurrent()}
+            // Dialog and ServiceConnection run on main: check only in-memory lifecycle state there.
+            val current={alive.get() && epoch()}
+            check(port.isCurrent())
             val bound=port.binding
             val review=PluginMutationReview.open(archive,expectedPublisher,policy,bound,id,favorite,current)
             require(port.arguments==review.arguments)
