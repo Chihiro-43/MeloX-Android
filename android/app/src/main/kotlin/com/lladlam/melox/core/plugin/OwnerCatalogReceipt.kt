@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Manual trust anchor is the receipt hash obtained from the owner's independent reviewer,
  * not a value read from the archive, receipt, URL, or persisted picker state. Single public GET. */
 internal class OwnerCatalogReceipt private constructor(internal val inspection:PluginCatalogDirectory.Inspection,
-    val details:String,internal val archive:ByteArray) {
+    val details:String) {
     companion object {
         fun inspect(archive:ByteArray, receipt:ByteArray, externalHash:String, now:()->Long=System::currentTimeMillis):OwnerCatalogReceipt {
             require(receipt.size in 1..49152 && externalHash.matches(Regex("[0-9a-f]{64}")))
@@ -37,7 +37,7 @@ internal class OwnerCatalogReceipt private constructor(internal val inspection:P
             val inspection=PluginCatalogDirectory(listOf(pin)).inspect(frozen)
             require(inspection.ready)
             val details="审核收据 SHA-256：$externalHash\n到期时间（UTC 毫秒）：$exp\n请求、输入与输出投影（完整描述）：\n$recipe"
-            return OwnerCatalogReceipt(inspection,details,frozen)
+            return OwnerCatalogReceipt(inspection,details)
         }
     }
 }

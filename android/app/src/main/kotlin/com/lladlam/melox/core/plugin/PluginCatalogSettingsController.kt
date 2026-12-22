@@ -22,6 +22,7 @@ internal class PluginCatalogSettingsController(private val manager:PluginManager
         require(owner.current() && original.handle==null && original.bytes!=null && receipt.inspection.ready)
         require(original.inspection.review.candidate.archiveSha256==receipt.inspection.review.candidate.archiveSha256)
         // No persistent trust anchor: never retain this manual approval or offer shelf recovery for it.
+        synchronized(manualReviews){manualReviews[receipt.inspection.review]=java.lang.ref.WeakReference(receipt.inspection)}
         return Selection(receipt.inspection,null,null)
     }
     private fun state(h:PluginCatalogSessionInstall):PluginManager.State {
@@ -36,7 +37,8 @@ internal class PluginCatalogSettingsController(private val manager:PluginManager
     }
     fun current(expected:PluginManager.State):Selection? {
         val h=manager.reviewedSession(expected,owner)?:return null
-        return Selection(directory.existing(h.review),null,h,expected)
+        val inspection=synchronized(manualReviews){manualReviews[h.review]?.get()}?:directory.existing(h.review)
+        return Selection(inspection,null,h,expected)
     }
     fun enable(s:Selection):Selection {
         val h=requireNotNull(s.handle);val ins=s.inspection;val r=ins.review
@@ -67,6 +69,9 @@ internal class PluginCatalogSettingsController(private val manager:PluginManager
         return Selection(inspection,null,handle,state(handle))
     }
     companion object {
+        // Process only; the staged lease holds its own live pin. Never promote an archive match
+        // to trust or reuse another review object, profile or manager session.
+        private val manualReviews=java.util.WeakHashMap<PluginCatalogReview,java.lang.ref.WeakReference<PluginCatalogDirectory.Inspection>>()
         /** Even if the OS profile or its shelf cannot be opened, allow inert inspection only. */
         fun previewOnly(bytes:ByteArray)=Selection(PluginCatalogDirectory.shipping.inspect(bytes),null,null)
         fun forApp(context:Context,manager:PluginManager):PluginCatalogSettingsController {

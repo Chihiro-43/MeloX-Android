@@ -32,6 +32,27 @@ class PluginCatalogReviewTest {
         ZipOutputStream(output).use { zip -> files.forEach { (name,bytes) -> zip.putNextEntry(ZipEntry(name));zip.write(bytes);zip.closeEntry() } }
         return output.toByteArray()
     }
+    @Test fun ownerReceiptBindsExternalAnchorSignedPackageExpiryAndProjection() {
+        val url="https://music.example.org/catalog"
+        val recipe="""{"version":1,"operation":"album.info","revision":1,"identityPolicy":"anonymous","endpoint":"https://music.example.org/catalog","method":"GET","inputs":{},"query":{},"body":null,"headers":{},"response":{"kind":"object","path":[],"fields":{"title":{"kind":"text","path":["title"],"max":96}}},"maxBytes":4096}"""
+        val m=manifest.apply{getJSONArray("catalogReads").getJSONObject(0).put("descriptorSha256",PluginPackageTrust.sha256(recipe.toByteArray()))}
+        val bytes=archive(m,signed=true)
+        var now=1800000000000L
+        val r=JSONObject().put("format","melox-owner-public-get/1").put("archive",PluginPackageTrust.sha256(bytes))
+            .put("publisher",expectedPublisher).put("source","plugin:$source").put("entry","albumDetail").put("capability","albums")
+            .put("operation","album.info").put("revision",1).put("expires",now+10000).put("endpoint",url).put("recipe",recipe)
+        fun inspect(doc:JSONObject, pkg:ByteArray=bytes):OwnerCatalogReceipt{
+            val b=doc.toString().toByteArray();return OwnerCatalogReceipt.inspect(pkg,b,PluginPackageTrust.sha256(b)){now}
+        }
+        val accepted=inspect(r)
+        assertTrue(accepted.inspection.ready);assertTrue(accepted.details.contains(recipe))
+        assertThrows(Exception::class.java){OwnerCatalogReceipt.inspect(bytes,r.toString().toByteArray(),"0".repeat(64)){now}}
+        assertThrows(Exception::class.java){inspect(JSONObject(r.toString()).put("publisher","0".repeat(64)))}
+        assertThrows(Exception::class.java){inspect(JSONObject(r.toString()).put("endpoint","https://else.example.org/test"))}
+        assertThrows(Exception::class.java){inspect(JSONObject(r.toString()).put("recipe",recipe.replace("GET","POST")))}
+        assertThrows(Exception::class.java){inspect(r,archive(m))}
+        now+=10000;assertFalse(accepted.inspection.ready);now-=1000;assertFalse(accepted.inspection.ready)
+    }
     @Test fun actualArchiveIsInspectableButNotInstallableAndCannotInheritLegacyOrMissingRules() {
         val bytes = archive(manifest)
         assertTrue(runCatching { PluginArchiveReader.read(bytes) }.isFailure)
