@@ -371,9 +371,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                         withContext(Dispatchers.IO) {
                             // The new revision may never have reached disk. The resource slot
                             // stays occupied during cleanup, so no later retry can be removed.
-                            taskStore.load().filter { it.track.id == track.id }.forEach {
-                                taskStore.remove(it.track.id, it.revision)
-                            }
+                            taskStore.remove(track.id, attempt.revision)
                             clearPartialFiles(idKey)
                         }
                         if (attempts[idKey]?.revision == attempt.revision) attempts.remove(idKey)
@@ -586,8 +584,10 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     private fun lyricsFile(id: MusicResourceId) = File(directory, "${digest(key(id))}.lyrics.json")
 
     private fun readIndex(): List<MeloXProviderDownloadedSong> = runCatching {
-        val array = synchronized(indexLock) { readRawIndex() }
-        val legacyOwners = ProviderDownloadIndexCodec.legacyLyricOwners(array)
+        val pair = synchronized(indexLock) { metadata.generation() }
+        val array = JSONArray(pair.index)
+        val legacyOwners = runCatching { ProviderDownloadIndexCodec.legacyLyricOwners(array, JSONArray(pair.tasks)) }
+            .getOrDefault(emptyMap())
         buildList {
             for (index in 0 until array.length()) {
                 try {

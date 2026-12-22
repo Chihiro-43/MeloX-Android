@@ -32,7 +32,7 @@ internal object ProviderDownloadIndexCodec {
     }
 
     /** Read-only legacy lyric lookup: refuse duplicate stems/aliases, opaque rows or uncertain names. */
-    fun legacyLyricOwners(rows: JSONArray): Map<String, String> {
+    fun legacyLyricOwners(rows: JSONArray, tasks: JSONArray = JSONArray()): Map<String, String> {
         val entries = (0 until rows.length()).map { i ->
             val row = rows.optJSONObject(i) ?: return emptyMap()
             val owner = identity(row) ?: return emptyMap()
@@ -42,7 +42,15 @@ internal object ProviderDownloadIndexCodec {
         }
         val aliases = entries.groupingBy { it.second }.eachCount()
         val files = entries.groupingBy { it.third }.eachCount()
-        return entries.filter { aliases[it.second] == 1 && files[it.third] == 1 }.associate { it.first to it.second }
+        val taskOwners = (0 until tasks.length()).map { i ->
+            val row = tasks.optJSONObject(i) ?: return emptyMap()
+            val owner = identity(row) ?: return emptyMap()
+            if (row.optJSONObject("track")?.let(::identity) != owner) return emptyMap()
+            row.getString("source") + ":" + row.getString("id") to owner
+        }.groupBy({ it.first }, { it.second })
+        return entries.filter {
+            aliases[it.second] == 1 && files[it.third] == 1 && taskOwners[it.second].orEmpty().all { owner -> owner == it.first }
+        }.associate { it.first to it.second }
     }
 
     fun unclaimed(rows: JSONArray, key: String, fileName: String): Boolean = (0 until rows.length()).all {
