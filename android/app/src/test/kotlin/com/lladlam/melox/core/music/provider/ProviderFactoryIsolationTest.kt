@@ -42,7 +42,7 @@ class ProviderFactoryIsolationTest {
     }
 
     @Test fun duplicateRegistrationFailsWithoutConstructingAnyPlatformClient() {
-        val one = LegacyProviderRegistration(MusicSource.Local, { error("eager construction") }, { error("eager account read") })
+        val one = LegacyProviderRegistration(MusicSource.Local, { error("eager construction") }, { error("eager playback scope") }, { error("eager account read") })
         assertThrows(IllegalArgumentException::class.java) { LegacyProviderCatalog(listOf(one, one)) }
     }
 

@@ -13,11 +13,15 @@ internal class LegacyProviderRegistration(
     val source: MusicSource,
     val construct: LegacyProviderEnvironment.() -> MusicProvider,
     val playbackScope: (Context) -> String,
+    val account: (Context) -> SourceAccountLifecycle,
 )
 
 internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistration>) {
     private val entries = registrations.associateBy { it.source }
     init { require(entries.size == registrations.size) { "duplicate compatibility source" } }
+
+    fun account(context: Context, source: MusicSource): SourceAccountLifecycle =
+        entries.getValue(source).account(context)
 
     fun factories(env: LegacyProviderEnvironment): Map<MusicSource, () -> MusicProvider> =
         entries.mapValues { (_, registration) -> { registration.construct(env) } }

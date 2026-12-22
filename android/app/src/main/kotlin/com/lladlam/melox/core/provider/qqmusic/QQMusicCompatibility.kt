@@ -1,6 +1,8 @@
 package com.lladlam.melox.core.provider.qqmusic
 
 import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.provider.AccountSummary
+import com.lladlam.melox.core.music.provider.SourceAccountLifecycle
 import com.lladlam.melox.core.music.provider.LegacyProviderRegistration
 import com.lladlam.melox.core.music.provider.PlaybackAccountStore
 
@@ -20,4 +22,7 @@ internal val qqMusicCompatibility = LegacyProviderRegistration(
     playbackScope = { context ->
         PlaybackAccountStore.qqSession(context).cookie
     },
+    account = { context -> SourceAccountLifecycle(MusicSource.QQMusic,
+        read = { QQMusicSessionStore.read(context).let { AccountSummary(it.isLoggedIn, it.uin.takeIf(String::isNotBlank)) } },
+        clear = { QQMusicSessionStore.clear(context, clearWebCookies = true) }) },
 )

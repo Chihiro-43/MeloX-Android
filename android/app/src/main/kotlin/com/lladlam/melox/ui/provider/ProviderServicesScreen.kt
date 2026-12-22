@@ -59,6 +59,7 @@ import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.ui.settings.MeloXSettingsDetailActivity
 import com.lladlam.melox.ui.settings.SettingsRoute
 import com.lladlam.melox.core.music.provider.MusicProviderSelectionStore
+import com.lladlam.melox.core.provider.netease.neteaseManagementAccount
 import com.lladlam.melox.core.music.provider.ProviderAccountManager
 import com.lladlam.melox.core.music.provider.ThirdPartyMusicSourceConsentStore
 import com.lladlam.melox.core.provider.lxuser.LxUserSourceStore
@@ -122,7 +123,7 @@ fun ProviderServicesScreen(
         ?: pluginSources.firstOrNull { it.id == selectedId }
     val showNativeAccount = selectedId.builtIn != null && pluginPanel == null
     val accountManager = remember(neteaseSession) {
-        ProviderAccountManager(context, neteaseSessionStore = neteaseSession)
+        ProviderAccountManager(context, neteaseManagementAccount(context, neteaseSession))
     }
     var showQQLogin by remember(currentSource) { mutableStateOf(false) }
     var showQishuiLogin by remember(currentSource) { mutableStateOf(false) }
