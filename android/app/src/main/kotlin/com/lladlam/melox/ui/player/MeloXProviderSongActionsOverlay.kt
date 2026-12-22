@@ -71,7 +71,6 @@ import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.lyrics.MeloXSharedLyrics
 import com.lladlam.melox.core.music.model.MusicTrack
-import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.provider.FavoriteCapability
 import com.lladlam.melox.core.music.provider.DownloadCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
@@ -175,11 +174,7 @@ internal fun MeloXProviderSongActionsOverlay(
             album = state?.album?.takeIf(String::isNotBlank)?.let { com.lladlam.melox.core.music.model.MusicAlbumRef(name = it) },
             artworkUrl = state?.artworkUrl,
             durationMs = state?.durationMs?.takeIf { it > 0L },
-            providerMetadata = when (identity.sourceId.builtIn) {
-                MusicSource.Kugou -> ProviderTrackMetadata.Kugou(hash = identity.value)
-                MusicSource.Kuwo -> ProviderTrackMetadata.Kuwo(mid = identity.value.toLongOrNull() ?: 0L)
-                else -> ProviderTrackMetadata.Empty
-            },
+            providerMetadata = songActionFallbackMetadata(identity),
         )
     }
 
@@ -1134,29 +1129,7 @@ private fun shareProviderSong(
     track: MusicTrack,
     identity: MusicResourceId,
 ) {
-    val providerUrl = when (identity.sourceId.builtIn) {
-        MusicSource.QQMusic -> "https://y.qq.com/n/ryqq/songDetail/${identity.value}"
-        MusicSource.Kugou,
-        MusicSource.KugouLite,
-        MusicSource.Kuwo,
-        MusicSource.Netease -> null
-        MusicSource.AppleMusic -> "https://music.apple.com/song/${identity.value}"
-        MusicSource.Bilibili -> identity.value.substringBefore(':').takeIf(String::isNotBlank)?.let {
-            "https://www.bilibili.com/video/$it"
-        }
-        MusicSource.Spotify -> "https://open.spotify.com/track/${identity.value}"
-        MusicSource.YouTubeMusic -> "https://music.youtube.com/watch?v=${identity.value}"
-        MusicSource.Qishui -> "https://music.douyin.com/qishui/song/${identity.value}"
-        MusicSource.Jellyfin -> null
-        MusicSource.Local -> null
-        null -> null
-    }
-    val text = buildString {
-        append(track.title.ifBlank { context.getString(R.string.player_now_playing) })
-        if (track.artists.isNotEmpty()) append(" · ").append(track.artistText)
-        providerUrl?.let { append('\n').append(it) }
-        if (identity.sourceId.builtIn == null) append('\n').append(com.lladlam.melox.core.plugin.PluginTrackLink.create(identity, track.title))
-    }
+    val text = songActionShareText(track, identity, context.getString(R.string.player_now_playing))
     val intent = Intent.createChooser(
         Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
