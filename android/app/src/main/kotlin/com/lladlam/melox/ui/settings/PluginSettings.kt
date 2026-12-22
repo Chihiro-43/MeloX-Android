@@ -534,7 +534,7 @@ private fun PluginDetailDialog(
                             checked = aggregate,
                             onCheckedChange = { enabled ->
                                 MusicProviderSelectionStore.setUnifiedPluginEnabled(context, manifest.sourceId, enabled)
-                                aggregate = enabled
+                                aggregate = manifest.sourceId in MusicProviderSelectionStore.unifiedSourceIds(context)
                             },
                             enabled = !busy,
                         )

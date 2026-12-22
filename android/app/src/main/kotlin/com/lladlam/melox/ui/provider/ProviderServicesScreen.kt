@@ -136,8 +136,7 @@ fun ProviderServicesScreen(
     var loginRevision by remember(currentSource) { mutableStateOf(0) }
     var pendingAction by remember { mutableStateOf<Pair<MusicSource, ServicesAccountAction>?>(null) }
     var unifiedEnabled by remember { mutableStateOf(MusicProviderSelectionStore.unifiedEnabled(context)) }
-    var unifiedSources by remember { mutableStateOf(MusicProviderSelectionStore.unifiedSources(context)) }
-    var unifiedPluginSources by remember { mutableStateOf(MusicProviderSelectionStore.unifiedSourceIds(context).filterTo(mutableSetOf()) { it.builtIn == null }) }
+    var unifiedIds by remember(selectedId) { mutableStateOf(MusicProviderSelectionStore.unifiedSourceIds(context)) }
     var thirdPartySourcesEnabled by remember { mutableStateOf(ThirdPartyMusicSourceConsentStore.enabled(context)) }
     var membershipFallbackOnly by remember { mutableStateOf(ThirdPartyMusicSourceConsentStore.membershipFallbackOnly(context)) }
     var showThirdPartySourceConsent by remember { mutableStateOf(false) }
@@ -594,7 +593,7 @@ fun ProviderServicesScreen(
                         onCheckedChange = {
                             unifiedEnabled = it
                             MusicProviderSelectionStore.setUnifiedEnabled(context, it)
-                            unifiedSources = MusicProviderSelectionStore.unifiedSources(context)
+                            unifiedIds = MusicProviderSelectionStore.unifiedSourceIds(context)
                         },
                     )
                 },
@@ -606,17 +605,18 @@ fun ProviderServicesScreen(
                     MeloXIosListRow(
                         title = source.displayName,
                         subtitle = if (account.loggedIn) stringResource(R.string.provider_unified_participates) else stringResource(R.string.provider_unified_skipped),
-                        detail = if (source in unifiedSources) stringResource(R.string.provider_enabled) else "",
+                        detail = if (SourceId.fromBuiltIn(source) in unifiedIds) stringResource(R.string.provider_enabled) else "",
                         leading = { Spacer(Modifier.width(25.dp)) },
                         onClick = {
-                            unifiedSources = MusicProviderSelectionStore.setUnifiedSourceEnabled(
-                                context, source, source !in unifiedSources,
+                            MusicProviderSelectionStore.setUnifiedSourceEnabled(
+                                context, source, SourceId.fromBuiltIn(source) !in unifiedIds,
                             )
+                            unifiedIds = MusicProviderSelectionStore.unifiedSourceIds(context)
                         },
                     )
                 }
                 pluginSources.filter { it.canSearch }.forEach { source ->
-                    val isEnabled = source.id in unifiedPluginSources
+                    val isEnabled = source.id in unifiedIds
                     MeloXIosListRow(
                         title = source.plugin.manifest.name,
                         subtitle = stringResource(R.string.provider_plugin_source),
@@ -625,8 +625,7 @@ fun ProviderServicesScreen(
                         onClick = {
                             try {
                                 MusicProviderSelectionStore.setUnifiedPluginEnabled(context, source.id, !isEnabled)
-                                unifiedPluginSources = MusicProviderSelectionStore.unifiedSourceIds(context)
-                                    .filterTo(mutableSetOf()) { it.builtIn == null }
+                                unifiedIds = MusicProviderSelectionStore.unifiedSourceIds(context)
                                 pluginError = null
                             } catch (failure: Exception) {
                                 pluginError = source.id to PluginErrors.describe(failure)
