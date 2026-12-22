@@ -475,11 +475,10 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = MeloXBottomContentClearance)
                 .verticalScroll(rootScrollState)
                 .padding(horizontal = 20.dp)
                 // 横屏关分屏：大标题不画，页面整体上移到顶部 tab 胶囊栏下沿。
-                .padding(top = com.lladlam.melox.ui.glass.meloXRootPageTopInset(statusBarTop)),
+                .padding(top = com.lladlam.melox.ui.glass.meloXRootPageTopInset(statusBarTop), bottom = MeloXBottomContentClearance),
         ) {
             MeloXIosTopBar(
                 title = stringResource(R.string.tab_settings),

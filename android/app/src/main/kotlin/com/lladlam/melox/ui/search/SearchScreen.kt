@@ -1777,7 +1777,8 @@ private fun SearchDiscovery(
     LazyColumn(
         state = state,
         // 触顶/触底橡胶回弹触感。
-        modifier = Modifier.fillMaxSize().padding(bottom = MeloXBottomContentClearance).meloXEdgeOverscrollHaptic(state),
+        modifier = Modifier.fillMaxSize().meloXEdgeOverscrollHaptic(state),
+        contentPadding = PaddingValues(bottom = MeloXBottomContentClearance),
     ) {
         header?.let { h -> item(key = "search_header") { h() } }
         if (recommendations.isNotEmpty()) {

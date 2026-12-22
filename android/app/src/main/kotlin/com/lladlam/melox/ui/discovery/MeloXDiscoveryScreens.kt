@@ -1831,7 +1831,6 @@ private fun MeloXHomeLayout(
                 // 触顶/触底橡胶回弹触感。
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = MeloXBottomContentClearance)
                     .meloXEdgeOverscrollHaptic(exploreListState),
                 contentPadding = PaddingValues(
                     // 🔴 2026-12-13（用户：「横屏模式…是上移页面，跳到中间的小标题」）：
@@ -1839,7 +1838,7 @@ private fun MeloXHomeLayout(
                     //   （`meloXRootPageTopInset` 内部判横屏；竖屏仍 18dp / sonify 10dp 不变）。
                     top = com.lladlam.melox.ui.glass.meloXRootPageTopInset(statusBarTop) -
                         if (sonifyAppearance) 8.dp else 0.dp,
-                    bottom = 12.dp,
+                    bottom = 146.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(if (sonifyAppearance) 26.dp else 22.dp),
             ) {
@@ -3265,8 +3264,7 @@ private fun CollectionGrid(
     LazyVerticalGrid(
         state = state,
         columns = GridCells.Fixed(window.gridColumns),
-        modifier = Modifier.padding(bottom = MeloXBottomContentClearance),
-        contentPadding = PaddingValues(start = window.gutter, end = window.gutter, top = contentTopPadding, bottom = 12.dp),
+        contentPadding = PaddingValues(start = window.gutter, end = window.gutter, top = contentTopPadding, bottom = 146.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {

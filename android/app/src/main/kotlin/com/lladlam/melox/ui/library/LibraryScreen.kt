@@ -3708,7 +3708,6 @@ private fun MeloXPlaylistDetailScreen(
                 columns = GridCells.Fixed(if (detailWindow.supportsTwoPane) 2 else 1),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = MeloXBottomContentClearance)
                     .zIndex(0f)
                     .let {
                         if (MeloXSettingsRuntime.playlistSearchBarHidden) {
@@ -3754,7 +3753,7 @@ private fun MeloXPlaylistDetailScreen(
                     start = if (detailWindow.supportsTwoPane) detailWindow.gutter else 0.dp,
                     end = if (detailWindow.supportsTwoPane) detailWindow.gutter else 0.dp,
                     top = statusBarHeight + chromeHeight,
-                    bottom = if (MeloXSettingsRuntime.playlistSearchBarHidden) 64.dp else 12.dp,
+                    bottom = MeloXBottomContentClearance + if (MeloXSettingsRuntime.playlistSearchBarHidden) 64.dp else 0.dp,
                 ),
             ) {
                 // 🔴 2026-12-13（用户：「搜索框应该跟背后的页一样跟着上滑，而不是固定」）：
