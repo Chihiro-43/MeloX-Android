@@ -122,4 +122,17 @@ class PlaybackTrackMatcherTest {
         assertTrue(score(source, match) != null)
         assertNull(score(source, wrong))
     }
+
+    @Test fun genericIsrcCannotIntroduceOrOverrideHistoricalVeto() {
+        val source = track(MusicSource.Spotify).copy(isrc = "generic-a",
+            providerMetadata = ProviderTrackMetadata.Spotify("native", "ab123"))
+        val plain = track(MusicSource.Netease).copy(isrc = "generic-b")
+        assertTrue(score(source, plain) != null)
+        assertTrue(score(source.copy(providerMetadata = ProviderTrackMetadata.Empty), plain) != null)
+        val imported = plain.copy(isrc = "generic-a", providerMetadata = ProviderTrackMetadata.Spotify("old", "zz123"))
+        assertNull(score(source, imported))
+        // Historical blank evidence was distinct from absent evidence; do not normalize it away.
+        assertNull(score(source, plain.copy(providerMetadata = ProviderTrackMetadata.Spotify("old", ""))))
+        assertTrue(score(source, plain.copy(providerMetadata = ProviderTrackMetadata.Spotify("old", null))) != null)
+    }
 }

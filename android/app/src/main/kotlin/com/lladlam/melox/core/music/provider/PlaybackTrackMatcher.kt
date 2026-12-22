@@ -3,7 +3,6 @@ package com.lladlam.melox.core.music.provider
 import com.lladlam.melox.core.music.model.catalogPolicy
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
-import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
 import kotlin.math.abs
 
@@ -41,11 +40,9 @@ internal object PlaybackTrackMatcher {
         val sourcePrimaryArtist = source.artists.firstOrNull()?.name?.let(TrackAggregation::normalizeArtist)
         val candidatePrimaryArtist = candidate.artists.firstOrNull()?.name?.let(TrackAggregation::normalizeArtist)
         if (sourcePrimaryArtist.isNullOrBlank() || sourcePrimaryArtist != candidatePrimaryArtist) return null
-        val sourceIsrc = (source.providerMetadata as? ProviderTrackMetadata.Spotify)
-            ?.isrc?.uppercase()
-        val candidateIsrc = (candidate.providerMetadata as? ProviderTrackMetadata.Spotify)
-            ?.isrc?.uppercase()
-        if (sourceIsrc != null && candidateIsrc != null && sourceIsrc != candidateIsrc) return null
+        val sourceKey = source.providerMetadata.legacyRecordingMatchKey
+        val candidateKey = candidate.providerMetadata.legacyRecordingMatchKey
+        if (sourceKey != null && candidateKey != null && sourceKey != candidateKey) return null
         val durationDelta = if (source.durationMs != null && candidate.durationMs != null) {
             abs(source.durationMs - candidate.durationMs)
         } else null

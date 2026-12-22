@@ -105,6 +105,10 @@ enum class TrackAvailability {
  * They intentionally never leak into Compose or Media3 APIs.
  */
 sealed interface ProviderTrackMetadata {
+    /** Existing native recording evidence only. Some imported records retain this metadata
+     * under another source ID. A generic catalog ISRC is not equivalent legacy evidence. */
+    val legacyRecordingMatchKey: String? get() = null
+
     data object Empty : ProviderTrackMetadata
 
     data class Netease(
@@ -151,7 +155,9 @@ sealed interface ProviderTrackMetadata {
     data class Spotify(
         val trackId: String,
         val isrc: String? = null,
-    ) : ProviderTrackMetadata
+    ) : ProviderTrackMetadata {
+        override val legacyRecordingMatchKey: String? get() = isrc?.uppercase()
+    }
 
     /**
      * [setVideoId] is the playlist membership token YouTube requires to remove or
