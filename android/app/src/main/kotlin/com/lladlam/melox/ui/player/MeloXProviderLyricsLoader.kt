@@ -34,6 +34,7 @@ import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.provider.LegacyLyricCatalogs
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
@@ -1358,13 +1359,7 @@ internal object MeloXProviderLyricsLoader {
         source: LyricAutoSource,
     ): ResolvedLyrics {
         val startedAt = SystemClock.elapsedRealtime()
-        val timeoutMs = when (source) {
-            LyricAutoSource.AmlL -> 6_000L
-            LyricAutoSource.QQMusic -> 12_000L
-            LyricAutoSource.Netease,
-            LyricAutoSource.Kugou,
-            LyricAutoSource.Current -> 8_000L
-        }
+        val timeoutMs = source.timeoutMs
         val resolved = runCatching {
             withTimeoutOrNull(timeoutMs) { loadMatchedSource(appContext, snapshot, source) }
         }.getOrNull()?.let { it.copy(document = it.document.withoutPlaceholderLyrics()) }
@@ -1423,12 +1418,7 @@ internal object MeloXProviderLyricsLoader {
                     providerSourceId = snapshot.resourceId.sourceId)
             })
         }
-        val musicSource = when (source) {
-            LyricAutoSource.QQMusic -> MusicSource.QQMusic
-            LyricAutoSource.Netease -> MusicSource.Netease
-            LyricAutoSource.Kugou -> MusicSource.Kugou
-            LyricAutoSource.Current -> return ResolvedLyrics.Empty // Handled above, including dynamic sources.
-        }
+        val musicSource = source.catalog?.primary ?: return ResolvedLyrics.Empty
         val registry = MeloXMusicProviders.create(appContext)
         val provider = resolveCatalogProvider(registry, musicSource) ?: return ResolvedLyrics.Empty
         if (provider.sourceId == snapshot.resourceId.sourceId || musicSource == snapshot.resourceId.sourceId.builtIn) {
@@ -1697,30 +1687,6 @@ internal fun requestedLyricPreference(): MeloXLyricPreference =
 internal fun applyLyricTranslationPreference(document: LyricsDocument, preference: MeloXLyricPreference): LyricsDocument =
     MeloXLyricScriptConverter.convert(LyricTranslationPolicy.filterTranslations(document, preference), preference.script)
 
-internal enum class LyricAutoSource { AmlL, QQMusic, Netease, Kugou, Current }
-
-internal fun automaticLyricSourcesFor(sourceId: com.lladlam.melox.core.music.model.SourceId): List<LyricAutoSource> = when {
-    sourceId.builtIn != null -> automaticLyricSourcesFor(sourceId.builtIn!!)
-    sourceId.value == "plugin:org.melox.qqmusic" -> automaticLyricSourcesFor(MusicSource.QQMusic)
-    sourceId.value == "plugin:org.melox.netease" -> automaticLyricSourcesFor(MusicSource.Netease)
-    sourceId.value == "plugin:org.melox.kugou" || sourceId.value == "plugin:org.melox.kugou-lite" -> automaticLyricSourcesFor(MusicSource.Kugou)
-    else -> listOf(LyricAutoSource.Current, LyricAutoSource.AmlL, LyricAutoSource.QQMusic, LyricAutoSource.Netease, LyricAutoSource.Kugou)
-}
-
-internal fun automaticLyricSourcesFor(source: MusicSource): List<LyricAutoSource> = buildList {
-    // The current provider's own lyrics are always preferred; the other
-    // platforms are only consulted when it has none.
-    add(LyricAutoSource.Current)
-    add(LyricAutoSource.AmlL)
-    if (source == MusicSource.QQMusic) {
-        add(LyricAutoSource.Netease)
-    } else {
-        add(LyricAutoSource.QQMusic)
-        if (source != MusicSource.Netease) add(LyricAutoSource.Netease)
-    }
-    if (source != MusicSource.Kugou && source != MusicSource.KugouLite) add(LyricAutoSource.Kugou)
-}.distinct()
-
 internal fun selectAutomaticLyrics(candidates: List<AutoLyricCandidate>): LyricsDocument? =
     selectAutomaticLyricCandidate(candidates)?.document
 
@@ -1872,19 +1838,8 @@ private fun isBilibiliSource(sourceId: com.lladlam.melox.core.music.model.Source
 private fun resolveCatalogProvider(
     registry: com.lladlam.melox.core.music.provider.MusicProviderRegistry,
     source: MusicSource,
-): com.lladlam.melox.core.music.provider.MusicProvider? {
-    val pluginCandidates = when (source) {
-        MusicSource.Netease -> listOf("plugin:org.melox.netease")
-        MusicSource.QQMusic -> listOf("plugin:org.melox.qqmusic")
-        MusicSource.Kugou, MusicSource.KugouLite -> listOf("plugin:org.melox.kugou-lite", "plugin:org.melox.kugou")
-        MusicSource.Bilibili -> listOf("plugin:org.melox.bilibili")
-        else -> emptyList()
-    }
-    return registry[com.lladlam.melox.core.music.model.SourceId.fromBuiltIn(source)]
-        ?: pluginCandidates.asSequence().mapNotNull { id ->
-            com.lladlam.melox.core.music.model.SourceId.parse(id)?.let { registry[it] }
-        }.firstOrNull()
-}
+): com.lladlam.melox.core.music.provider.MusicProvider? =
+    LegacyLyricCatalogs.resolve(source) { registry[it] }
 
 internal data class BilibiliLyricLoadPolicy(
     val loadMatchedLyrics: Boolean,
