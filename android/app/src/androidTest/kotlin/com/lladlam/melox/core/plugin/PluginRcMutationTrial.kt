@@ -43,7 +43,7 @@ internal object PluginRcMutationTrial {
             override fun isCurrent()=true;override fun dispatchOnce()=count.incrementAndGet()==1}
         val blank=java.lang.reflect.Proxy.newProxyInstance(PluginRepository::class.java.classLoader,arrayOf(PluginRepository::class.java)){_,_,_->error("no package store") } as PluginRepository
         PluginManager(blank,MusicProviderRegistry(emptyList()),PluginManager.ProviderFactory{error("no production factory")}).use{manager->
-            val prompt=PluginMutationPrompt.prepare(manager,archive,signer,scope,port,"fixture","本机模拟账号（不会联系音乐服务）","fixture-song",true)
+            val prompt=manager.prepareMutationPrompt(archive,signer,scope,port,"fixture","本机模拟账号（不会联系音乐服务）","fixture-song",true)
             val context=test.targetContext
             val activity=test.startActivitySync(Intent().setClassName(context.packageName,"com.lladlam.melox.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val done=CountDownLatch(1);val result=AtomicReference<Result<JSONObject>?>()

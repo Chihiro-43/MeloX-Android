@@ -19,7 +19,7 @@ internal class PluginMutationPrompt private constructor(
     private val port: PluginScopedMutation.Port,
     private val alias:String, private val accountLabel:String,
     private val current:()->Boolean,
-    private val alive:AtomicBoolean,
+    private val alive:AtomicBoolean, private val serialize: (()->JSONObject)->JSONObject,
 ) {
     private val shown=AtomicBoolean()
     fun show(activity:Activity,onResult:(Result<JSONObject>)->Unit) {
@@ -55,7 +55,7 @@ internal class PluginMutationPrompt private constructor(
                     if(approved.isFailure){alive.set(false);close();onResult(Result.failure(IllegalStateException("PERMISSION_DENIED")))}
                     else Thread({
                         val result=runCatching {
-                            PluginRuntime.withWorkerGate {
+                            serialize {
                                 PluginMutationWorker.run(activity.applicationContext,approved.getOrThrow(),
                                     JSONArray().put(JSONObject().put("id",id)).put(favorite),alias,current)
                             }
@@ -73,19 +73,18 @@ internal class PluginMutationPrompt private constructor(
         } catch(e:Exception){alive.set(false);close();throw e}
     }
     companion object {
-        fun prepare(manager:PluginManager, archive:ByteArray, expectedPublisher:String, policy:CatalogScope,
+        fun prepare(epoch:()->Boolean, serialize:(()->JSONObject)->JSONObject, archive:ByteArray, expectedPublisher:String, policy:CatalogScope,
             port:PluginScopedMutation.Port, publicAccountAlias:String, accountLabel:String, id:String, favorite:Boolean):PluginMutationPrompt {
             check(Looper.myLooper()!=Looper.getMainLooper())
             require(publicAccountAlias.matches(Regex("[A-Za-z][A-Za-z0-9.-]{0,63}")) &&
                 accountLabel.length in 1..80 && accountLabel.none {it.isISOControl() || Character.getType(it)==Character.FORMAT.toInt()} &&
                 id.matches(Regex("[A-Za-z0-9_.:-]{1,128}")))
-            val epoch=manager.mutationTrialLifetime()
             val alive=AtomicBoolean(true)
             val current={alive.get() && epoch() && port.isCurrent()}
             val bound=port.binding
             val review=PluginMutationReview.open(archive,expectedPublisher,policy,bound,id,favorite,current)
             require(port.arguments==review.arguments)
-            return PluginMutationPrompt(review,bound,port,publicAccountAlias,accountLabel,current,alive)
+            return PluginMutationPrompt(review,bound,port,publicAccountAlias,accountLabel,current,alive,serialize)
         }
     }
 }

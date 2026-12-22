@@ -66,7 +66,11 @@ class PluginManager(
         }
     }
     /** Captured before a signed trial is presented; late confirmation cannot survive lifecycle changes. */
-    internal fun mutationTrialLifetime(): ()->Boolean {
+    internal fun prepareMutationPrompt(archive:ByteArray, expectedPublisher:String, policy:CatalogScope,
+        port:PluginScopedMutation.Port, publicAccountAlias:String, accountLabel:String, id:String, favorite:Boolean):PluginMutationPrompt =
+        PluginMutationPrompt.prepare(mutationTrialLifetime(), { action -> PluginRuntime.withWorkerGate(action) },
+            archive,expectedPublisher,policy,port,publicAccountAlias,accountLabel,id,favorite)
+    private fun mutationTrialLifetime(): ()->Boolean {
         val epoch=synchronized(lock){checkOpen();trialEpoch.get()}
         return {trialEpoch.get()==epoch}
     }
