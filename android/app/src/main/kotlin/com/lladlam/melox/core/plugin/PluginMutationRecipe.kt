@@ -51,27 +51,29 @@ internal object PluginMutationRecipe {
         val req=fields("request","target","desired","nonce")
         val ack=fields("receipt","target","desired","nonce","committed")
         val sent=AtomicBoolean()
-        return object:PluginScopedMutation.Port {
+        return object:PluginScopedMutation.GatedPort {
             override val binding=action
             override val arguments=mapOf("id" to id,"favorite" to favorite)
             override fun isCurrent()=identity.binding==binding && identity.current()
-            override fun dispatchOnce():Boolean {
-                check(sent.compareAndSet(false,true) && isCurrent()){"PERMISSION_DENIED"}
+            override fun dispatchApproved(proof:PluginScopedMutation.Proof):Boolean {
+                val live=PluginScopedMutation.acceptProof(this,proof)
+                fun active()=isCurrent() && live()
+                check(sent.compareAndSet(false,true) && active()){"PERMISSION_DENIED"}
                 val nonce=UUID.randomUUID().toString()
                 val body=JSONObject().put(req[0],id).put(req[1],favorite).put(req[2],nonce).toString().toByteArray()
                 val request=Request.Builder().url(url).post(object:RequestBody(){
                     override fun isOneShot()=true
                     override fun contentType()="application/json; charset=utf-8".toMediaType()
                     override fun contentLength()=body.size.toLong()
-                    override fun writeTo(sink:BufferedSink){check(isCurrent());sink.write(body)}
+                    override fun writeTo(sink:BufferedSink){check(active());sink.write(body)}
                 })
                 if(receipt.authorization){
                     val header=requireNotNull(identity.authorizationValue());require(header.length in 1..4096 && header.none(Char::isISOControl))
                     request.header("Authorization",header)
                 }
-                check(isCurrent())
-                val r=send(request.build(),::isCurrent)
-                return isCurrent() && r.opt(ack[0])==id && r.opt(ack[1])==favorite && r.opt(ack[2])==nonce && r.opt(ack[3])==true
+                check(active())
+                val r=send(request.build(),::active)
+                return active() && r.opt(ack[0])==id && r.opt(ack[1])==favorite && r.opt(ack[2])==nonce && r.opt(ack[3])==true
             }
         }
     }

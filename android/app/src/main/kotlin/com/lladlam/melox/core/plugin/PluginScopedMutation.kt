@@ -22,6 +22,15 @@ internal class PluginScopedMutation private constructor(
         fun isCurrent(): Boolean
         fun dispatchOnce(): Boolean
     }
+    /** Effectful transport ports cannot be entered by calling dispatchOnce() outside the gesture gate. */
+    internal interface GatedPort:Port {
+        override fun dispatchOnce():Boolean = error("PERMISSION_DENIED")
+        fun dispatchApproved(proof:Proof):Boolean
+    }
+    internal sealed interface Proof
+    private class GateProof(val owner:GatedPort,val live:()->Boolean):Proof {
+        val used=AtomicBoolean()
+    }
     internal class Ticket private constructor(val binding: Binding, arguments: Map<String, Any>) {
         val arguments: Map<String,Any> = java.util.Collections.unmodifiableMap(arguments.toMap())
         private val opened=AtomicBoolean(false)
@@ -70,7 +79,11 @@ internal class PluginScopedMutation private constructor(
             phase=Phase.Sending
         }
         try {
-            if(!port.dispatchOnce() || !current()) error("WRITE_OUTCOME_UNKNOWN")
+            val confirmed=if(port is GatedPort) {
+                val proof=GateProof(port) { synchronized(this) {phase==Phase.Sending} && current() }
+                port.dispatchApproved(proof)
+            } else port.dispatchOnce()
+            if(!confirmed || !current()) error("WRITE_OUTCOME_UNKNOWN")
             val data=JSONObject()
             ticket.arguments.forEach { (key,value)->data.put(key,value) }
             val receipt=JSONObject().put("status",200).put("data",data.put("committed",true))
@@ -82,6 +95,10 @@ internal class PluginScopedMutation private constructor(
         } catch (_: Exception) { synchronized(this) {phase=Phase.Unknown};error("WRITE_OUTCOME_UNKNOWN") }
     }
     companion object {
+        fun acceptProof(port:GatedPort,proof:Proof):()->Boolean {
+            require(proof is GateProof && proof.owner===port && proof.used.compareAndSet(false,true) && proof.live()){"PERMISSION_DENIED"}
+            return proof.live
+        }
         fun open(version: Int, expected: Binding, ticket: Ticket, port: Port, currentInvocation: ()->Boolean): PluginScopedMutation {
             require(version==2 && ticket.binding==expected && port.binding==expected && port.arguments==ticket.arguments) { "PERMISSION_DENIED" }
             return PluginScopedMutation(ticket,port,currentInvocation).also {

@@ -21,7 +21,11 @@ class PluginMutationRecipeTest {
    assertEquals(3,v.length());assertEquals("song",v.getString("t"));assertEquals(false,v.getBoolean("v"))
    JSONObject().put("target","song").put("desired",false).put("nonce",v.getString("n")).put("done",true)
   }
-  assertTrue(p.dispatchOnce());assertTrue(runCatching{p.dispatchOnce()}.isFailure);assertEquals(1,calls)
+  assertTrue(runCatching{p.dispatchOnce()}.isFailure);assertEquals(0,calls)
+  val gate=PluginScopedMutation.open(2,action,PluginScopedMutation.Ticket.fromExplicitConsent(action,p.arguments),p){true}
+  val msg=JSONObject().put("operation","catalogMutate").put("id",scope.operation).put("args",JSONObject(p.arguments))
+  assertTrue(gate.mutate(msg).getJSONObject("data").getBoolean("committed"))
+  assertTrue(runCatching{gate.mutate(msg)}.isFailure);assertEquals(1,calls)
  }
  @Test fun neverAcceptsStaleAmbiguousOrSubstitutedReceiptOrDestination(){
   var calls=0
