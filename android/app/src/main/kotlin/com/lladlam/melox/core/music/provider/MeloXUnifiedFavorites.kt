@@ -231,8 +231,7 @@ internal fun mergeFavoriteRecords(previous: JSONArray, tracks: List<MusicTrack>,
         val encoded = MeloXTrackJson.encode(track)
         oldRecords[track.id]?.let { old ->
             // Preserve opaque top-level extension data, but don't resurrect removed standard fields.
-            val known = setOf("source", "id", "title", "artists", "album", "artwork", "durationMs", "availability", "bestQuality", "bestBitrate", "metadata")
-            old.keys().forEach { key -> if (key !in known) encoded.put(key, old.get(key)) }
+            MeloXTrackJson.copyUnknownTrackFields(old, encoded)
             val metadata = old.optJSONObject("metadata")
             if (track.providerMetadata == ProviderTrackMetadata.Empty && metadata?.optString("type") !in setOf(null, "empty")) {
                 encoded.put("metadata", metadata)

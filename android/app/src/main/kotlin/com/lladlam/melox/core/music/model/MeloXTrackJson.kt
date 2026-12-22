@@ -133,6 +133,8 @@ internal object MeloXTrackJson {
         )
     }
 
+    fun copyUnknownTrackFields(old: JSONObject, fresh: JSONObject) = copyUnknown(old, fresh, trackKeys)
+
     private val trackKeys = setOf("source", "id", "title", "artists", "album", "artwork", "durationMs", "availability", "bestQuality", "bestBitrate", "metadata", "albumTrackId", "isrc")
     private val artistKeys = setOf("name", "artistSource", "artistId")
     private val albumKeys = setOf("name", "albumSource", "albumId", "artworkUrl")
