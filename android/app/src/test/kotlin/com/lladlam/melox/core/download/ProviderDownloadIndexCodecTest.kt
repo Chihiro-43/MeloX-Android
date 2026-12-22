@@ -24,8 +24,17 @@ class ProviderDownloadIndexCodecTest {
         val old = JSONArray("""[{"source":"plugin:org.example.one","id":"a","fileName":"missing.audio"},
             {"source":"plugin:org.example.two","id":"a","future":true}]""")
         assertEquals(2, ProviderDownloadIndexCodec.merge(old, JSONArray(), emptySet()).length())
-        val merged = ProviderDownloadIndexCodec.merge(old, JSONArray(), setOf("plugin:org.example.one:a"))
+        val merged = ProviderDownloadIndexCodec.merge(old, JSONArray(), setOf(ProviderDownloadIndexCodec.key("plugin:org.example.one","a")))
         assertEquals(1, merged.length())
         assertEquals("plugin:org.example.two", merged.getJSONObject(0).getString("source"))
+    }
+
+    @Test fun legacyColonAliasesCannotOverwriteOrRemoveOneAnother() {
+        val rows = JSONArray("""[{"source":"plugin","id":"org.example.one:a"},{"source":"plugin:org.example.one","id":"a"}]""")
+        val key = ProviderDownloadIndexCodec.key("plugin","org.example.one:a")
+        val result = ProviderDownloadIndexCodec.merge(rows, JSONArray(), setOf(key))
+        assertEquals("plugin:org.example.one", result.getJSONObject(0).getString("source"))
+        rows.put(rows.getJSONObject(0))
+        assertTrue(runCatching { ProviderDownloadIndexCodec.merge(rows, JSONArray(), setOf(key)) }.isFailure)
     }
 }

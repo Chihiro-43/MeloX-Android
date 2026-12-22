@@ -63,7 +63,7 @@ internal class ProviderDownloadTaskStore(directory: File) {
         }
     }
 
-    private fun key(id: MusicResourceId) = "${id.sourceId.value}:${id.value}"
+    private fun key(id: MusicResourceId) = ProviderDownloadIndexCodec.key(id.sourceId.value, id.value)
     private companion object {
         val REVISION = Regex("[a-f0-9-]{36}")
         const val MAX_TASKS = 100

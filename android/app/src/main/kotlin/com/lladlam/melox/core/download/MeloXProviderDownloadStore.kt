@@ -630,7 +630,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         .digest(value.toByteArray())
         .joinToString("") { "%02x".format(it) }
 
-    private fun key(id: MusicResourceId): String = "${id.sourceId.value}:${id.value}"
+    private fun key(id: MusicResourceId): String = ProviderDownloadIndexCodec.key(id.sourceId.value, id.value)
 
     companion object {
         /** Host-level cap for completed downloads; plugins cannot raise it. */
