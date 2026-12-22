@@ -116,7 +116,7 @@ internal class LocalPlaylistMutation(
         private fun equal(a: Any?, b: Any?): Boolean = if (a is JSONObject && b is JSONObject)
             fields(a) == fields(b) && fields(a).all { equal(a.opt(it),b.opt(it)) }
             else a == b
-        private fun trustedIntent(method: String, args: JSONArray): JSONObject {
+        internal fun trustedIntent(method: String, args: JSONArray): JSONObject {
             val counts = mapOf("createPlaylist" to 1,"renamePlaylist" to 2,"deletePlaylist" to 1,
                 "addTrackToPlaylist" to 2,"removePlaylistMember" to 2,"movePlaylistMember" to 4)
             require(counts[method] == args.length()) { "UNSUPPORTED_OPERATION" }
