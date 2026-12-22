@@ -93,7 +93,9 @@ class PluginIsolatedService : Service() {
                 null
             })
             val catalogOnly = data.getBoolean("catalogOnly")
-            js.evaluate(if (catalogOnly) CATALOG_BOOTSTRAP else BOOTSTRAP, if (catalogOnly) "melox-catalog-v2.js" else "melox-host-v1.js")
+            val mutationOnly=data.getBoolean("mutationOnly")
+            require(!(mutationOnly && catalogOnly))
+            js.evaluate(when { mutationOnly -> MUTATION_BOOTSTRAP; catalogOnly -> CATALOG_BOOTSTRAP; else -> BOOTSTRAP }, "melox-host.js")
             js.evaluate(script, "plugin.js")
             val account = data.getString("account") ?: "null"
             require(account.toByteArray(Charsets.UTF_8).size <= 4096)
@@ -106,7 +108,12 @@ class PluginIsolatedService : Service() {
             val qishuiSearch = data.getBoolean("qishuiSearch")
             val kugouPlaylist = data.getBoolean("kugouPlaylist")
             val qqOwnedMembers = data.getBoolean("qqOwnedMembers")
-            if (catalogOnly) {
+            if (mutationOnly) {
+                require(method=="setFavorite" && !data.getBoolean("catalogRead"))
+                val alias=requireNotNull(data.getString("publicAccountAlias"))
+                require(alias.matches(Regex("[A-Za-z][A-Za-z0-9.-]{0,63}")))
+                js.evaluate("__invoke($argumentsJson, ${JSONObject.quote(alias)})","melox-mutation-call.js")
+            } else if (catalogOnly) {
                 val enabled = data.getBoolean("catalogRead")
                 js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson, $enabled)", "melox-catalog-call.js")
             } else js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson, $accountJson, $localBackgroundScan, $qishuiLyrics, $qishuiSearch, $kugouPlaylist, $qqOwnedMembers)", "melox-call.js")
@@ -155,6 +162,25 @@ class PluginIsolatedService : Service() {
         const val LOG = 5
         const val CANCEL = 6
         const val MAX_BYTES = 128 * 1024
+        private val MUTATION_BOOTSTRAP = """
+            (() => {
+              let pending, used=false;
+              globalThis.__settle=(id,reply)=>{if(id!==1||!pending)return;const p=pending;pending=null;
+                reply.ok?p.resolve(reply.value):p.reject({code:'WRITE_OUTCOME_UNKNOWN'});};
+              globalThis.__invoke=(args,alias)=>{
+                const host=Object.freeze({apiVersion:2,platform:'android',account:Object.freeze({id:alias}),
+                  catalogMutate:(id,args)=>new Promise((resolve,reject)=>{
+                    if(used){reject({code:'WRITE_OUTCOME_UNKNOWN'});return;}used=true;pending={resolve,reject};
+                    __http(1,JSON.stringify({operation:'catalogMutate',id,args}));
+                  })});
+                Promise.resolve().then(()=>{
+                  const entry=Object.getOwnPropertyDescriptor(globalThis.meloxPlugin,'setFavorite')?.value;
+                  if(typeof entry!=='function')throw {code:'UNSUPPORTED_OPERATION'};
+                  return entry(...args,host);
+                }).then(()=>__finish(false,'null'),()=>__finish(true,'{}'));
+              };
+            })();
+        """.trimIndent()
         private val CATALOG_BOOTSTRAP = """
             (() => {
               let next = 0;

@@ -65,6 +65,11 @@ class PluginManager(
             }
         }
     }
+    /** Captured before a signed trial is presented; late confirmation cannot survive lifecycle changes. */
+    internal fun mutationTrialLifetime(): ()->Boolean {
+        val epoch=synchronized(lock){checkOpen();trialEpoch.get()}
+        return {trialEpoch.get()==epoch}
+    }
     private var revision = 0L
     private val loaded = mutableMapOf<SourceId, LoadedProvider>()
     private val state = MutableStateFlow<Map<SourceId, State>>(emptyMap())
