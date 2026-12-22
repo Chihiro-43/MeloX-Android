@@ -13,7 +13,7 @@ internal object PluginRcMediaRevocationChecks {
         val origin = originText.toHttpUrl()
         val base = origin.toString().removeSuffix("/")
         val manifest = PluginManifestParser.parse("""{"id":"org.melox.rc.revocation","name":"Revocation","version":"1.0.0","apiVersion":1,"entry":"index.js","capabilities":[],"networkDomains":["${origin.host}"]}""")
-        val runtime = PluginRuntime(test.targetContext, PluginArchiveReader.Package(manifest, "globalThis.meloxPlugin={};"))
+        val runtime = fixtureRuntime(test.targetContext, PluginArchiveReader.Package(manifest, "globalThis.meloxPlugin={};"))
         val executor = Executors.newSingleThreadExecutor()
         try {
             runtime.mediaBroker().use { broker ->

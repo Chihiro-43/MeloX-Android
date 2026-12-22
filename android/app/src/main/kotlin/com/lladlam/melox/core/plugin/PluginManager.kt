@@ -280,8 +280,15 @@ class PluginManager(
 
     private fun publish(value: State) {
         val installed = store.read(value.manifest.sourceId)
-        state.value = state.value + (value.manifest.sourceId to value.copy(publisher = installed?.publisher,
-            archiveSha256 = installed?.archiveSha256.orEmpty(), integrityChecked = installed?.integrityChecked == true, revision = ++revision))
+        val source = value.manifest.sourceId
+        val next = value.copy(publisher = installed?.publisher,
+            archiveSha256 = installed?.archiveSha256.orEmpty(), integrityChecked = installed?.integrityChecked == true, revision = ++revision)
+        if (next.status == Status.Enabled) {
+            (loaded[source]?.resources as? PluginRuntime)?.publishInstallation(next.archiveSha256) {
+                state.value[source] === next
+            }
+        }
+        state.value = state.value + (source to next)
     }
     private fun checkOpen() { check(!closed) { "plugin manager is closed" } }
 }

@@ -147,7 +147,7 @@ class PluginRcDeviceRunner : Instrumentation() {
         }
         fun stored(query: String): String = runBlocking {
             val args = JSONArray().put(query).put(1).put(10)
-            PluginRuntime(sandbox, requireNotNull(store.read(source))).use { runtime ->
+            fixtureRuntime(sandbox, requireNotNull(store.read(source))).use { runtime ->
                 org.json.JSONObject(runtime.invoke("search", args)).getString("stored")
             }
         }
@@ -232,7 +232,7 @@ class PluginRcDeviceRunner : Instrumentation() {
             directNetwork: typeof fetch, javaBridge: typeof Java};
         }};"""
         try {
-            PluginRuntime(targetContext, PluginArchiveReader.Package(manifest, script)).use { runtime ->
+            fixtureRuntime(targetContext, PluginArchiveReader.Package(manifest, script)).use { runtime ->
                 val result = org.json.JSONObject(runtime.invoke("search", JSONArray().put("ok").put(1).put(10)))
                 check(result.getString("stored") == "isolated" && result.getString("directNetwork") == "undefined" && result.getString("javaBridge") == "undefined")
                 check(runCatching { runtime.invoke("search", JSONArray().put("hang").put(1).put(10)) }.isFailure)
