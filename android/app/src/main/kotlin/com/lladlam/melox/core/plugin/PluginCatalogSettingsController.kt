@@ -1,0 +1,72 @@
+package com.lladlam.melox.core.plugin
+
+import android.content.Context
+import android.os.Process
+import android.os.UserManager
+import com.lladlam.melox.core.music.model.SourceId
+
+/** Native settings commands. All disk/package-manager work runs on its caller's IO dispatcher.
+ * Entries from a picker, shelf or restored Compose state cannot supply the trust pins. */
+internal class PluginCatalogSettingsController(private val manager:PluginManager,private val shelf:PluginRetainedCatalog,
+    private val owner:CatalogOwner,private val directory:PluginCatalogDirectory) {
+    class Selection internal constructor(val inspection:PluginCatalogDirectory.Inspection,internal val bytes:ByteArray?,
+        internal val handle:PluginCatalogSessionInstall?,val enabled:Boolean=false) {
+        val canSave get()=bytes!=null && handle!=null && !enabled
+        val staged get()=handle!=null
+    }
+    fun inspect(bytes:ByteArray):Selection {
+        val frozen=bytes.copyOf();return Selection(directory.inspect(frozen),frozen,null)
+    }
+    private fun bound(ins:PluginCatalogDirectory.Inspection) = CatalogOwner(owner.fingerprint) { owner.current() && ins.ready }
+    fun stage(s:Selection):Selection {
+        require(s.handle==null && s.inspection.ready)
+        val handle=manager.stageReviewedCatalog(s.inspection.review,bound(s.inspection))
+        return Selection(s.inspection,s.bytes,handle)
+    }
+    fun current(expected:PluginManager.State):Selection? {
+        val h=manager.reviewedSession(expected,owner)?:return null
+        return Selection(directory.existing(h.review),null,h,expected.status==PluginManager.Status.Enabled)
+    }
+    fun enable(s:Selection):Selection {
+        val h=requireNotNull(s.handle);val ins=s.inspection;val r=ins.review
+        require(!s.enabled && h.review===r && ins.ready && owner.current())
+        manager.enableReviewedCatalog(h,r.candidate.archiveSha256,requireNotNull(r.expectedPublisher),r.requested)
+        return Selection(ins,null,h,true)
+    }
+    fun revoke(s:Selection) {
+        require(owner.current());s.handle?.let { require(it.ownerFingerprint==owner.fingerprint);manager.revokeReviewedCatalog(it) }
+    }
+    fun retain(s:Selection) {
+        val h=requireNotNull(s.handle);val ins=s.inspection;val r=ins.review
+        require(s.canSave && h.review===r && ins.ready)
+        manager.retainReviewedCatalog(shelf,bound(ins),h,requireNotNull(s.bytes),r.candidate.archiveSha256,
+            requireNotNull(r.expectedPublisher),r.requested,PluginRetainedCatalog.MAX_AGE)
+    }
+    fun saved()=shelf.sources(owner)
+    fun forget(source:SourceId)=manager.forgetReviewedCatalog(shelf,owner,source)
+    fun reopen(source:SourceId):Selection {
+        // Keep the independently evaluated live pin inside the restored lease as well as the
+        // shelf's owner/time/generation checks. A withdrawn policy cannot authorize a later call.
+        val accepted=java.util.concurrent.atomic.AtomicReference<PluginCatalogDirectory.Inspection?>()
+        val boundOwner=CatalogOwner(owner.fingerprint){ owner.current() && accepted.get()?.ready!=false }
+        val handle=manager.reopenReviewedCatalog(shelf,boundOwner,source) { bytes ->
+            directory.inspect(bytes).also { require(it.ready);accepted.set(it) }.review
+        }
+        val inspection=requireNotNull(accepted.get());require(handle.review===inspection.review)
+        return Selection(inspection,null,handle)
+    }
+    companion object {
+        fun forApp(context:Context,manager:PluginManager):PluginCatalogSettingsController {
+            val app=context.applicationContext;val uid=Process.myUid()
+            val serial=requireNotNull(app.getSystemService(UserManager::class.java)).getSerialNumberForUser(Process.myUserHandle())
+            require(serial>=0)
+            @Suppress("DEPRECATION")
+            val installed=app.packageManager.getPackageInfo(app.packageName,0).firstInstallTime
+            require(installed>0)
+            // App installation within this Android user/profile, not a music-service account or device identifier.
+            val key=PluginPackageTrust.sha256("melox-catalog-owner:1|${app.packageName}|$uid|$serial|$installed".toByteArray(Charsets.UTF_8))
+            return PluginCatalogSettingsController(manager,PluginRetainedCatalog.forApp(app),CatalogOwner(key){Process.myUid()==uid},
+                PluginCatalogDirectory.shipping)
+        }
+    }
+}
