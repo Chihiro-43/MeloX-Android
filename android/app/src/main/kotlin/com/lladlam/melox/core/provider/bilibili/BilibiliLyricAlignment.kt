@@ -210,5 +210,5 @@ object BilibiliLyricAlignment {
             }
         }
     }
-    internal fun normalize(value: String): String = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+    internal fun normalize(value: String): String = com.lladlam.melox.core.lyrics.lyricCatalogTextKey(value)
 }

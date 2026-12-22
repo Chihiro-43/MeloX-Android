@@ -40,6 +40,8 @@ import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.music.provider.searchFirstTrackPage
+import com.lladlam.melox.core.lyrics.lyricCatalogTextKey
+import com.lladlam.melox.core.provider.bilibili.LegacyBilibiliLyricLookup
 import com.lladlam.melox.core.provider.bilibili.BilibiliLyricAlignment
 import com.lladlam.melox.core.provider.bilibili.BilibiliLyricSourceResult
 import com.lladlam.melox.core.provider.bilibili.BilibiliTitleCandidate
@@ -697,19 +699,19 @@ internal object MeloXProviderLyricsLoader {
             val query = listOf(song.name, song.artists)
                 .filter(String::isNotBlank)
                 .joinToString(" ")
-            val requestedTitle = BilibiliLyricAlignment.normalize(song.name)
-            val requestedArtist = BilibiliLyricAlignment.normalize(song.artists)
+            val requestedTitle = lyricCatalogTextKey(song.name)
+            val requestedArtist = lyricCatalogTextKey(song.artists)
             val matches = search.searchSongs(query, 1, 12).items
             val track = matches.firstOrNull { candidate ->
-                val title = BilibiliLyricAlignment.normalize(candidate.title)
-                val artist = BilibiliLyricAlignment.normalize(candidate.artistText)
+                val title = lyricCatalogTextKey(candidate.title)
+                val artist = lyricCatalogTextKey(candidate.artistText)
                 requestedTitle.isNotBlank() &&
                     (title.contains(requestedTitle) || requestedTitle.contains(title)) &&
                     (requestedArtist.isBlank() ||
                         artist.contains(requestedArtist) ||
                         requestedArtist.contains(artist))
             } ?: matches.firstOrNull { candidate ->
-                BilibiliLyricAlignment.normalize(candidate.title).contains(requestedTitle)
+                lyricCatalogTextKey(candidate.title).contains(requestedTitle)
             }
             Log.i(
                 "MeloXLyricsRecognition",
@@ -992,7 +994,7 @@ internal object MeloXProviderLyricsLoader {
         snapshot: LyricTrackSnapshot,
     ): LyricsDocument = coroutineScope {
         if (snapshot.durationMs <= 0L) return@coroutineScope LyricsDocument(emptyList())
-        val titleCandidates = com.lladlam.melox.core.provider.bilibili.LegacyBilibiliLyricLookup
+        val titleCandidates = LegacyBilibiliLyricLookup
             .terms(appContext, snapshot.resourceId, snapshot.title, snapshot.artist)
         Log.i(
             "MeloXBilibiliLyrics",
@@ -1016,7 +1018,7 @@ internal object MeloXProviderLyricsLoader {
 
         val qqResult = async {
             if (qqSearch == null || qqLyrics == null) return@async null
-            val track = findBilibiliLyricCatalogTrack(qqSearch, focusedCandidates) ?: return@async null
+            val track = LegacyBilibiliLyricLookup.catalogMatch(qqSearch, focusedCandidates) ?: return@async null
             runCatching { qqLyrics.lyrics(track) }
                 .onFailure { Log.w("MeloXBilibiliLyrics", "QQ primary lyric request failed: ${it.message}") }
                 .getOrNull()?.takeIf { it.lines.isNotEmpty() }
@@ -1024,7 +1026,7 @@ internal object MeloXProviderLyricsLoader {
         }
         val neteaseTrackResult = async {
             if (neteaseSearch == null) return@async null
-            findBilibiliLyricCatalogTrack(neteaseSearch, focusedCandidates)
+            LegacyBilibiliLyricLookup.catalogMatch(neteaseSearch, focusedCandidates)
         }
         val neteasePrimaryResult = async {
             if (neteaseLyrics == null) return@async null
@@ -1080,7 +1082,7 @@ internal object MeloXProviderLyricsLoader {
         val initiallyMatchedNetease = neteaseTrackResult.await()
         val neteaseTrack = initiallyMatchedNetease
             ?.takeIf { BilibiliLyricAlignment.isSafeCatalogMatch(it, canonicalCandidate) }
-            ?: neteaseSearch?.let { findBilibiliLyricCatalogTrack(it, listOf(canonicalCandidate)) }
+            ?: neteaseSearch?.let { LegacyBilibiliLyricLookup.catalogMatch(it, listOf(canonicalCandidate)) }
         val neteaseResult = async {
             if (neteaseLyrics == null) return@async null
             val track = neteaseTrack ?: return@async null
@@ -1165,33 +1167,6 @@ internal object MeloXProviderLyricsLoader {
             }
         }
         selectedLyrics
-    }
-
-    private suspend fun findBilibiliLyricCatalogTrack(
-        search: SearchCapability,
-        candidates: List<com.lladlam.melox.core.provider.bilibili.BilibiliTitleCandidate>,
-    ): MusicTrack? {
-        for (candidate in candidates) {
-            val query = listOf(candidate.title, candidate.artist).filterNotNull().filter(String::isNotBlank).joinToString(" ")
-            val rawMatches = runCatching { search.searchSongs(query, 1, 12).items }
-                .onFailure {
-                    Log.w("MeloXBilibiliLyrics", "catalog search failed query=$query error=${it.message}")
-                }
-                .getOrDefault(emptyList())
-            val matches = rawMatches
-                .filter { BilibiliLyricAlignment.isSafeCatalogMatch(it, candidate) }
-            Log.i(
-                "MeloXBilibiliLyrics",
-                "catalog query=$query raw=${rawMatches.size} safe=${matches.size} " +
-                    "top=${rawMatches.take(3).joinToString(" | ") { it.title }}",
-            )
-            val best = matches.maxByOrNull { track ->
-                val exact = BilibiliLyricAlignment.normalize(track.title) == BilibiliLyricAlignment.normalize(candidate.title)
-                (if (exact) 100 else 50) + if (track.artists.isNotEmpty()) 10 else 0
-            }
-            if (best != null) return best
-        }
-        return null
     }
 
     private suspend fun loadAutomatic(
