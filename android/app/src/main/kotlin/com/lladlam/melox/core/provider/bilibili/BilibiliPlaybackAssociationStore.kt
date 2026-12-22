@@ -40,6 +40,12 @@ object BilibiliPlaybackAssociationStore {
     }
 
     @Synchronized
+    internal fun writeIfCurrent(context: Context, association: BilibiliPlaybackAssociation, guard: () -> Boolean): Boolean {
+        if (!guard()) return false
+        return writeIfChanged(context, association)
+    }
+
+    @Synchronized
     fun writeIfChanged(context: Context, association: BilibiliPlaybackAssociation): Boolean {
         val current = read(context, association.originalBvid, association.originalCid)
         if (current?.replacementBvid == association.replacementBvid &&

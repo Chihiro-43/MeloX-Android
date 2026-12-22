@@ -39,16 +39,12 @@ import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
-import com.lladlam.melox.core.music.provider.searchFirstTrackPage
 import com.lladlam.melox.core.lyrics.lyricCatalogTextKey
+import com.lladlam.melox.core.provider.bilibili.bindBilibiliLyricConsensus
 import com.lladlam.melox.core.provider.bilibili.LegacyBilibiliLyricLookup
 import com.lladlam.melox.core.provider.bilibili.BilibiliLyricAlignment
 import com.lladlam.melox.core.provider.bilibili.BilibiliLyricSourceResult
 import com.lladlam.melox.core.provider.bilibili.BilibiliTitleCandidate
-import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociation
-import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
-import com.lladlam.melox.core.provider.bilibili.parseBilibiliMediaIdentity
-import com.lladlam.melox.core.provider.bilibili.readLyricReplacementCandidates
 import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
 import com.lladlam.melox.core.provider.local.LegacyLocalPlugin
@@ -994,6 +990,11 @@ internal object MeloXProviderLyricsLoader {
         snapshot: LyricTrackSnapshot,
     ): LyricsDocument = coroutineScope {
         if (snapshot.durationMs <= 0L) return@coroutineScope LyricsDocument(emptyList())
+        val registry = MeloXMusicProviders.create(appContext)
+        val consensusBinding = bindBilibiliLyricConsensus(appContext, registry, snapshot.resourceId, snapshot.durationMs) {
+            snapshot.automaticSelection && snapshot.bilibiliAlignment && MeloXSettingsRuntime.automaticLyricSelectionEnabled &&
+                MeloXSettingsPreferences.boolean(appContext, "bilibili_lyric_audio_alignment", false)
+        }
         val titleCandidates = LegacyBilibiliLyricLookup
             .terms(appContext, snapshot.resourceId, snapshot.title, snapshot.artist)
         Log.i(
@@ -1005,7 +1006,6 @@ internal object MeloXProviderLyricsLoader {
         )
         if (titleCandidates.isEmpty()) return@coroutineScope LyricsDocument(emptyList())
         val focusedCandidates = titleCandidates.take(3)
-        val registry = MeloXMusicProviders.create(appContext)
         val neteaseProvider = resolveCatalogProvider(registry, MusicSource.Netease)
         val qqProvider = resolveCatalogProvider(registry, MusicSource.QQMusic)
         val neteaseSearch = neteaseProvider as? SearchCapability
@@ -1110,62 +1110,7 @@ internal object MeloXProviderLyricsLoader {
             results.ifEmpty { listOf(primary) }
                 .mapIndexed { priority, result -> AutoLyricCandidate(priority, result.document) },
         ) ?: LyricsDocument(emptyList())
-        val consensusDuration = BilibiliLyricAlignment.consensus(results)
-        Log.i(
-            "MeloXBilibiliLyrics",
-            "verification=${results.joinToString { result ->
-                val duration = BilibiliLyricAlignment.effectiveDuration(result.document)
-                "${result.source}:${duration?.durationMs ?: "none"}:${duration?.confidence ?: "none"}"
-            }} consensus=$consensusDuration " +
-                "audio=${snapshot.durationMs} selectedLines=${selectedLyrics.lines.size}",
-        )
-        if (consensusDuration != null &&
-            bilibiliLyricLoadPolicy(
-                snapshot.automaticSelection,
-                snapshot.bilibiliAlignment,
-                snapshot.durationMs,
-            ).saveReplacementAssociation &&
-            BilibiliLyricAlignment.audioClearlyMismatches(snapshot.durationMs, consensusDuration)
-        ) {
-            val original = parseBilibiliMediaIdentity(snapshot.resourceId.value)
-            val canonical = canonicalCandidate
-            val bilibiliProvider = registry[snapshot.resourceId.sourceId]
-            if (original != null && bilibiliProvider != null) {
-                val query = listOf(canonical.title, canonical.artist).filterNotNull().filter(String::isNotBlank).joinToString(" ")
-                val candidates = readLyricReplacementCandidates {
-                    bilibiliProvider.searchFirstTrackPage(query, pageSize = 20)
-                }
-                BilibiliLyricAlignment.selectReplacement(
-                    candidates = candidates,
-                    originalIdentity = snapshot.resourceId,
-                    title = canonical.title,
-                    artist = canonical.artist,
-                    consensusDurationMs = consensusDuration,
-                )?.track?.let { replacement ->
-                    parseBilibiliMediaIdentity(replacement.id.value)?.let { physical ->
-                        currentCoroutineContext().ensureActive()
-                        val changed = BilibiliPlaybackAssociationStore.writeIfChanged(
-                            appContext,
-                            BilibiliPlaybackAssociation(
-                                originalBvid = original.first,
-                                originalCid = original.second,
-                                replacementBvid = physical.first,
-                                replacementCid = physical.second,
-                                title = canonical.title,
-                                consensusDurationMs = consensusDuration,
-                                replacementCatalogDurationMs = replacement.durationMs,
-                            ),
-                        )
-                        if (changed) {
-                            Log.i(
-                                "MeloXBilibiliLyrics",
-                                "Saved replacement association for ${snapshot.resourceId.value}; it will apply on the next source open",
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        consensusBinding?.verify(canonicalCandidate, results)
         selectedLyrics
     }
 
