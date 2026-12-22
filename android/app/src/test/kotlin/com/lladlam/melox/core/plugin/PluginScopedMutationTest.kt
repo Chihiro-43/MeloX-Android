@@ -49,7 +49,10 @@ class PluginScopedMutationTest {
         val p=port {true}
         val never=PluginScopedMutation.open(2,b,ticket,p){true}
         assertEquals("PERMISSION_DENIED",runCatching{never.finish(true)}.exceptionOrNull()?.message)
-        val c=PluginScopedMutation.open(2,b,ticket,p){true}
+        assertEquals("WRITE_OUTCOME_UNKNOWN",runCatching{PluginScopedMutation.open(2,b,ticket,p){true}}.exceptionOrNull()?.message)
+        val fresh=PluginScopedMutation.Ticket.fromExplicitConsent(b.copy(invocation="other-gesture"),args)
+        val freshPort=port(b.copy(invocation="other-gesture")){true}
+        val c=PluginScopedMutation.open(2,fresh.binding,fresh,freshPort){true}
         val seen=c.mutate(msg());seen.getJSONObject("data").put("id","guest-changed")
         assertEquals("target",c.finish(true).getJSONObject("data").getString("id"))
     }

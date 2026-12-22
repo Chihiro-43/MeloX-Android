@@ -24,6 +24,8 @@ internal class PluginScopedMutation private constructor(
     }
     internal class Ticket private constructor(val binding: Binding, arguments: Map<String, Any>) {
         val arguments: Map<String,Any> = java.util.Collections.unmodifiableMap(arguments.toMap())
+        private val opened=AtomicBoolean(false)
+        internal fun bindWorker()=opened.compareAndSet(false,true)
         private val spent = AtomicBoolean(false)
         internal fun claim() = spent.compareAndSet(false,true)
         companion object {
@@ -82,7 +84,10 @@ internal class PluginScopedMutation private constructor(
     companion object {
         fun open(version: Int, expected: Binding, ticket: Ticket, port: Port, currentInvocation: ()->Boolean): PluginScopedMutation {
             require(version==2 && ticket.binding==expected && port.binding==expected && port.arguments==ticket.arguments) { "PERMISSION_DENIED" }
-            return PluginScopedMutation(ticket,port,currentInvocation).also { check(it.current()) { "PERMISSION_DENIED" } }
+            return PluginScopedMutation(ticket,port,currentInvocation).also {
+                check(it.current()) { "PERMISSION_DENIED" }
+                check(ticket.bindWorker()) { "WRITE_OUTCOME_UNKNOWN" }
+            }
         }
     }
 }
