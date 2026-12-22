@@ -37,6 +37,16 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
     internal fun strictIndexRoots() = transaction { strictRows("roots").map {
         LocalScanRoot(it.getString("uri"), it.getInt("flags"))
     } }
+    /** CAS under the same lock as every V1 writer. Preserve unedited JSON rows and unknown fields. */
+    internal fun rawPlaylistRows(): String {
+        check(Thread.holdsLock(lock))
+        return (preferences.getString("playlists","[]") ?: error("CONFLICT")).also { require(it.length <= 4 * 1024 * 1024) }
+    }
+    internal fun commitPlaylistRows(original: String, replacement: String) {
+        check(Thread.holdsLock(lock) && rawPlaylistRows() == original) { "CONFLICT" }
+        require(replacement.length <= 4 * 1024 * 1024)
+        check(indexEdit().putString("playlists",replacement).commit()) { "WRITE_OUTCOME_UNKNOWN" }
+    }
 
     fun tracks(): List<LocalTrackRecord> = transaction {
         readArray("tracks").mapNotNull(::decodeTrack).filterNot { it.contentUri.isBlank() }
