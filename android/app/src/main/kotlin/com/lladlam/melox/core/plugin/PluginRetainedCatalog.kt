@@ -21,6 +21,9 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
         private const val ARCHIVE_LIMIT=4*1024*1024
         private val lock=Any()
         private val generations=mutableMapOf<String,AtomicLong>()
+        // A failed remove/fsync must not enable reopen solely because the wall clock moved backwards.
+        // Cleared only by a new explicitly confirmed, successfully synced replacement.
+        private val unavailable=mutableSetOf<String>()
         fun forApp(context:Context)=PluginRetainedCatalog(File(context.applicationContext.noBackupFilesDir.canonicalFile,"reviewed-read-v2"),
             System::currentTimeMillis) { dir ->
             require(dir.isDirectory)
@@ -41,6 +44,12 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
     private fun clock()=now().also{require(it>0)}
     private fun live(o:CatalogOwner)=runCatching(o.current).getOrDefault(false)
     private fun generation(f:File)=generations.getOrPut(f.path){AtomicLong(0)}
+    private fun retire(f:File,g:AtomicLong,expected:Long) = synchronized(lock) {
+        if(g.get()!=expected)return@synchronized
+        unavailable+=f.path;g.incrementAndGet()
+        if(f.exists())require(f.delete()) { "failed to retire retained record" }
+        syncDir(directory)
+    }
     fun retain(owner:CatalogOwner,archive:ByteArray,review:PluginCatalogReview,confirmedArchive:String,
         confirmedPublisher:String,selected:CatalogApproval,retentionMillis:Long) = synchronized(lock) {
         check(live(owner));require(retentionMillis in 1..MAX_AGE && archive.size in 1..ARCHIVE_LIMIT)
@@ -65,22 +74,21 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
             check(live(owner) && clock() in issued until expires)
             // Android private Linux filesystem: same-directory rename atomically replaces the old entry.
             require(tmp.renameTo(f)) { "catalog shelf commit failed" }
-            generation(f).incrementAndGet()
-            syncDir(directory)
+            generation(f).incrementAndGet();unavailable+=f.path
+            syncDir(directory);unavailable-=f.path
         } finally { if(tmp.exists())tmp.delete() }
     }
     /** Caller supplies CURRENT independently reviewed publisher and registry; never infer either from disk. */
     fun reopen(owner:CatalogOwner,source:String,reviewer:(ByteArray)->PluginCatalogReview):Restored = synchronized(lock) {
         check(live(owner))
-        val f=file(owner,source);require(f.isFile && f.length() in 1L..(ARCHIVE_LIMIT+131072L))
+        val f=file(owner,source);require(f.path !in unavailable && f.isFile && f.length() in 1L..(ARCHIVE_LIMIT+131072L))
         DataInputStream(BufferedInputStream(FileInputStream(f))).use { d ->
             require(d.readInt()==MAGIC && d.readInt()==1 && d.readUTF()==owner.fingerprint && d.readUTF()==source)
             val digest=d.readUTF();val publisher=d.readUTF();val issued=d.readLong();val expires=d.readLong()
             require(issued>0 && expires>issued && expires-issued in 1L..MAX_AGE)
             val wall=clock()
             if(wall>=expires) {
-                generation(f).incrementAndGet()
-                require(f.delete());syncDir(directory)
+                val generation=generation(f);retire(f,generation,generation.get())
                 error("reviewed catalog retention expired")
             }
             require(wall>=issued)
@@ -94,7 +102,13 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
             val revoked=java.util.concurrent.atomic.AtomicBoolean(false)
             fun valid():Boolean {
                 if(revoked.get())return false
-                val ok=runCatching { live(owner) && g.get()==expected && clock() in issued until expires }.getOrDefault(false)
+                val ok=runCatching {
+                    if(g.get()!=expected) false else {
+                        val wall=clock()
+                        if(wall>=expires) { retire(f,g,expected);false }
+                        else wall>=issued && live(owner) && g.get()==expected
+                    }
+                }.getOrDefault(false)
                 if(!ok) revoked.set(true)
                 return ok && !revoked.get()
             }
@@ -104,7 +118,7 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
     /** Explicit removal invalidates all existing restored handles before returning. */
     fun forget(owner:CatalogOwner,source:String)=synchronized(lock) {
         check(live(owner));val f=file(owner,source)
-        generation(f).incrementAndGet()
-        if(f.exists()){require(f.delete());syncDir(directory)}
+        val g=generation(f)
+        if(f.exists())retire(f,g,g.get()) else g.incrementAndGet()
     }
 }

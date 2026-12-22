@@ -182,8 +182,17 @@ class PluginCatalogReviewTest {
             f.writeBytes(original.copyOf(original.size-1))
             assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure)
             f.writeBytes(original);time+=1000;assertFalse(again.current())
-            assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure)
+            // Do NOT call reopen while the wall clock is expired: observation by the live
+            // handle itself must durably retire the matching record before a rollback.
             time-=1000;assertFalse(again.current());assertFalse(f.exists())
+            assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure);save()
+            val old=store().reopen(owner,source,::review);time+=500;save();time+=500
+            assertFalse(old.current());assertTrue(f.exists());assertTrue(store().reopen(owner,source,::review).current())
+            // Fail the directory sync during retirement, simulate old bytes visible from a failed write:
+            // local policy stays unavailable even after wall rollback until an explicit replacement.
+            val uncertain=PluginRetainedCatalog(f.parentFile!!,{time}) { error("synthetic I/O failure") }
+            val failed=uncertain.reopen(owner,source,::review);val restoredBytes=f.readBytes()
+            time+=500;assertFalse(failed.current());f.writeBytes(restoredBytes);time-=500
             assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure);save()
             val fresh=store().reopen(owner,source,::review);store().forget(owner,source)
             assertFalse(fresh.current());assertFalse(f.exists());assertEquals(0,constructed)
