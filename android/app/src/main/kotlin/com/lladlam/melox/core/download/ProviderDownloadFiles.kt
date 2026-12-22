@@ -42,6 +42,61 @@ internal class ProviderDownloadFiles(private val directory: File) {
     fun ifCurrent(expected: Generation, action: () -> Unit): Boolean = synchronized(lock) {
         if (generation() != expected) false else { action(); true }
     }
+    /**
+     * Explicit staging only: one atomically published envelope owns BOTH candidate documents.
+     * Production and older builds keep reading/writing v1. Refuse stale candidates after any
+     * legacy change; never replay the candidate into v1. A build adopting this needs owner RC.
+     */
+    internal fun stage(expected: Generation, previous: Generation?, next: Generation): Boolean = synchronized(lock) {
+        if (generation() != expected || staged(expected) != previous) return@synchronized false
+        val file = AtomicFile(File(directory, "paired-v2.stage"))
+        val index = checkedBytes(Part.Index, next.index)
+        val tasks = checkedBytes(Part.Tasks, next.tasks)
+        val out = file.startWrite()
+        try {
+            val data = java.io.DataOutputStream(out)
+            data.writeInt(2)
+            data.write(stamp(expected))
+            data.writeInt(index.size); data.write(index)
+            data.writeInt(tasks.size); data.write(tasks)
+            data.flush()
+            file.finishWrite(out)
+        } catch (failure: Throwable) { file.failWrite(out); throw failure }
+        true
+    }
+    internal fun staged(expected: Generation): Generation? = synchronized(lock) {
+        if (generation() != expected) return@synchronized null
+        val base = File(directory, "paired-v2.stage")
+        if (!base.exists() && !File(base.path + ".bak").exists()) return@synchronized null
+        AtomicFile(base).openRead().use { stream ->
+            val input = java.io.DataInputStream(stream)
+            require(input.readInt() == 2)
+            val observed = ByteArray(32).also(input::readFully)
+            // Never overwrite a stale or foreign stage. It stays available for explicit review.
+            check(observed.contentEquals(stamp(expected))) { "legacy download generation changed" }
+            fun readPart(part: Part): String {
+                val size = input.readInt()
+                require(size in 0..part.maxBytes)
+                val bytes = ByteArray(size).also(input::readFully)
+                return Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                    .also { parse(part, it) }
+            }
+            Generation(readPart(Part.Index), readPart(Part.Tasks)).also { require(input.read() == -1) }
+        }
+    }
+    private fun checkedBytes(part: Part, raw: String): ByteArray {
+        require(raw.length <= part.maxBytes)
+        val bytes = raw.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= part.maxBytes && bytes.toString(Charsets.UTF_8) == raw)
+        parse(part, raw)
+        return bytes
+    }
+    private fun stamp(value: Generation): ByteArray {
+        val sha = java.security.MessageDigest.getInstance("SHA-256")
+        val index = sha.digest(value.index.toByteArray(Charsets.UTF_8))
+        val tasks = sha.digest(value.tasks.toByteArray(Charsets.UTF_8))
+        return sha.digest(index + tasks)
+    }
     fun update(part: Part, transform: (JSONArray) -> JSONArray) = synchronized(lock) {
         val previous = raw(part)
         val after = transform(parse(part, previous)).toString()
