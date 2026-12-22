@@ -90,6 +90,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -265,14 +266,14 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
     SkylineLyrics("全屏天际歌词", R.string.settings_route_skyline),
     FloatingLyrics("悬浮窗歌词", R.string.settings_route_floating),
     StatusBarLyrics("状态栏歌词", R.string.settings_route_status_bar),
-    RearDisplay("背屏控制"),
+    RearDisplay("背屏控制", R.string.settings_route_rear),
     Plugins("音乐源插件", R.string.settings_ui_plugins),
     ContentFeatures("功能模块", R.string.settings_route_features),
-    Blocklist("屏蔽管理"),
+    Blocklist("屏蔽管理", R.string.settings_route_blocklist),
     Recognition("听歌识曲", R.string.settings_route_recognition),
     Messages("私信与站内分享", R.string.settings_route_messages),
     ListenTogether("一起听", R.string.settings_route_listen_together),
-    KugouLiteVip("签到领会员"),
+    KugouLiteVip("签到领会员", R.string.settings_route_vip),
     Content("内容", R.string.settings_route_content),
     Storage("存储管理", R.string.settings_route_storage),
     NetworkUsage("网络用量", R.string.settings_ui_network),
@@ -474,10 +475,11 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = MeloXBottomContentClearance)
                 .verticalScroll(rootScrollState)
                 .padding(horizontal = 20.dp)
                 // 横屏关分屏：大标题不画，页面整体上移到顶部 tab 胶囊栏下沿。
-                .padding(top = com.lladlam.melox.ui.glass.meloXRootPageTopInset(statusBarTop), bottom = MeloXBottomContentClearance),
+                .padding(top = com.lladlam.melox.ui.glass.meloXRootPageTopInset(statusBarTop)),
         ) {
             MeloXIosTopBar(
                 title = stringResource(R.string.tab_settings),
@@ -693,7 +695,7 @@ private fun SettingsAccountCard(
                 showTopSeparator = false,
             )
             info.loggedIn -> MeloXIosListRow(
-                title = source.displayName,
+                title = if (source == MusicSource.Netease) stringResource(R.string.account_netease) else source.displayName,
                 leading = { MeloXSymbolIcon(MeloXSymbol.Person, Modifier.size(30.dp), accent, MeloXSymbolVariant.Fill) },
                 detail = stringResource(R.string.provider_logged_in),
                 chevronTint = accent,
@@ -701,7 +703,8 @@ private fun SettingsAccountCard(
                 showTopSeparator = false,
             )
             else -> MeloXIosListRow(
-                title = stringResource(R.string.account_login_service, source.displayName),
+                title = stringResource(R.string.account_login_service,
+                    if (source == MusicSource.Netease) stringResource(R.string.account_netease) else source.displayName),
                 leading = { MeloXSymbolIcon(MeloXSymbol.Person, Modifier.size(30.dp), accent, MeloXSymbolVariant.Fill) },
                 chevronTint = accent,
                 onClick = notLoggedInClick,
@@ -5299,12 +5302,9 @@ private fun RearDisplaySettings(context: android.content.Context) {
     var error by remember { mutableStateOf<String?>(null) }
     SettingsGlassGroup {
         Column(Modifier.padding(16.dp)) {
-            Text("MeloX Rear · 实验版", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.settings_rear_experiment), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "独立背屏控制应用，基于 YTRear。安装后需授予通知读取权限并选择 MeloX；" +
-                    "它会暂缓原播放器媒体通知，改由代理通知显示。\n\n" +
-                    "此应用使用 com.luna.music 包名，不能与汽水音乐同时安装。" +
-                    "HyperOS 4 与 MeloX 尚未真机验证；当前 APK 为 Debug 签名，后续版本可能无法覆盖安装。",
+                stringResource(R.string.settings_rear_note),
                 modifier = Modifier.padding(top = 10.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f),
                 fontSize = 13.sp,
@@ -5316,13 +5316,13 @@ private fun RearDisplaySettings(context: android.content.Context) {
     fun open(url: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }.onFailure { error = it.message ?: "无法打开下载链接" }
+        }.onFailure { error = context.getString(R.string.settings_rear_error) }
     }
-    SettingsActionButton("下载 MeloX Rear 0.1.0 APK") {
+    SettingsActionButton(stringResource(R.string.settings_rear_download)) {
         open("https://github.com/lladlam/YTRear/releases/download/melox-rear-v0.1.0/MeloX-Rear-0.1.0-debug.apk")
     }
     Spacer(Modifier.height(10.dp))
-    SettingsActionButton("查看背屏应用发布页") {
+    SettingsActionButton(stringResource(R.string.settings_rear_release)) {
         open("https://github.com/lladlam/YTRear/releases")
     }
     error?.let { Text(it, modifier = Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error) }
@@ -5505,12 +5505,14 @@ private fun SettingsResetCard() {
 
 @Composable
 private fun SettingsDangerButton(title: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val background = MaterialTheme.colorScheme.surface
+    val dark = background.luminance() < .18f
     Box(
-        modifier.fillMaxWidth().height(54.dp).meloXLiquidButton(
-            shape = RoundedCornerShape(27.dp),
-            tint = MaterialTheme.colorScheme.error.copy(alpha = .25f),
-            surfaceColor = MaterialTheme.colorScheme.error.copy(alpha = .20f),
-        ).clickable(onClick = onClick).padding(horizontal = 18.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) { Text(title, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold) }
+        modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(27.dp))
+            .background(background).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(title, color = if (dark) Color(0xFFFF8079) else Color(0xFFB42318),
+            fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
 }
