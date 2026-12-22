@@ -16,6 +16,7 @@ import org.json.JSONArray
 /** No user credentials or external API. Invoke using the documented runner Gradle property. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PluginRcDeviceRunner : Instrumentation() {
+    private var mutationTrial = false
     private var online = false
     private var catalog = false
     private var catalogTrial = false
@@ -30,6 +31,7 @@ class PluginRcDeviceRunner : Instrumentation() {
     private var wireFields = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        mutationTrial = arguments?.getString("manualMutationTrial")=="true"
         online = arguments?.getString("online") == "true"
         catalogTrial = arguments?.getString("catalogTrial") == "true"
         catalog = arguments?.getString("catalog") == "true"
@@ -47,6 +49,11 @@ class PluginRcDeviceRunner : Instrumentation() {
     override fun onStart() {
         val evidence = mutableListOf<String>()
         try {
+            if(mutationTrial){
+                PluginRcMutationTrial.run(this)
+                finish(Activity.RESULT_OK,Bundle().apply{putString("rcStatus","PASS");putString("result","PASS explicit signed mutation trial against in-memory counter")})
+                return
+            }
             crashStage?.let { PluginRcCrashChecks.interrupt(this, it, crashKind) }
             recoverStage?.let { stage ->
                 finish(Activity.RESULT_OK, Bundle().apply { putString("rcStatus", "PASS"); putString("result", PluginRcCrashChecks.recover(this@PluginRcDeviceRunner, stage, crashKind)) })

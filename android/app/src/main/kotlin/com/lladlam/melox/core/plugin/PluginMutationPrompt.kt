@@ -65,7 +65,7 @@ internal class PluginMutationPrompt private constructor(
                     },"melox-mutation-consent").start()
                 }
             }.create()
-        dialog.setOnDismissListener {if(!submitted.get()){alive.set(false);close()}}
+        dialog.setOnDismissListener {if(!submitted.get()){alive.set(false);close();if(!activity.isFinishing&&!activity.isDestroyed)onResult(Result.failure(IllegalStateException("PERMISSION_DENIED")))}}
         try {
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             dialog.show()
