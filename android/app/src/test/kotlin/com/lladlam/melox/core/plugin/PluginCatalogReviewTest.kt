@@ -147,4 +147,45 @@ class PluginCatalogReviewTest {
         val another=PluginCatalogSessionInstall(r,{owner},{now});assertTrue(another.current())
         owner=false;assertFalse(another.current());owner=true;assertFalse(another.current())
     }
+    @Test fun retainedShelfRevalidatesEverythingAndNeverRestoresAnActiveGrant() {
+        val root=java.nio.file.Files.createTempDirectory("melox-shelf-fixture").toFile()
+        var time=100_000L
+        fun store()=PluginRetainedCatalog(java.io.File(root,"noBackup"),{ time }) { dir ->
+            java.nio.channels.FileChannel.open(dir.toPath(),java.nio.file.StandardOpenOption.READ).use { it.force(true) }
+        }
+        try {
+            val bytes=archive(manifest,signed=true)
+            val pkg=PluginArchiveReader.inspect(bytes);val source=pkg.manifest.sourceId.value
+            val scope=pkg.manifest.catalogReads.single().bind(source,pkg.archiveSha256)
+            var constructed=0;val registration=CatalogAdapterRegistration(scope) { _,_->constructed++;error("not granted") }
+            fun review(value:ByteArray)=PluginCatalogReview.openRegistered(value,listOf(registration),expectedPublisher)
+            val r=review(bytes);val owner=CatalogOwner("a".repeat(64)){true}
+            val shelf=store()
+            fun save(o:CatalogOwner=owner,body:ByteArray=bytes)=shelf.retain(o,body,r,pkg.archiveSha256,expectedPublisher,r.requested,1000)
+            save()
+            val f=java.io.File(root,"noBackup").listFiles()!!.single();val original=f.readBytes()
+            val reopened=store().reopen(owner,source,::review)
+            assertTrue(reopened.current());assertEquals(0,constructed)
+            assertTrue(runCatching{store().reopen(CatalogOwner("b".repeat(64)){true},source,::review)}.isFailure)
+            assertTrue(runCatching{store().reopen(owner,source) { PluginCatalogReview.openRegistered(it,emptyList(),expectedPublisher) }}.isFailure)
+            assertTrue(runCatching{save(body=bytes+0.toByte())}.isFailure)
+            var checks=0;assertTrue(runCatching{save(CatalogOwner(owner.fingerprint){++checks==1})}.isFailure)
+            assertArrayEquals(original,f.readBytes());assertTrue(reopened.current())
+            // One complete same-byte replacement still invalidates the prior generation.
+            save();assertFalse(reopened.current())
+            val again=store().reopen(owner,source,::review);assertTrue(again.current())
+            val needle="anonymous".toByteArray()
+            val changed=original.copyOf();val pos=(0..changed.size-needle.size).first{ start ->
+                needle.indices.all{changed[start+it]==needle[it]} }
+            changed[pos]='z'.code.toByte();f.writeBytes(changed)
+            assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure)
+            f.writeBytes(original.copyOf(original.size-1))
+            assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure)
+            f.writeBytes(original);time+=1000;assertFalse(again.current())
+            assertTrue(runCatching{store().reopen(owner,source,::review)}.isFailure)
+            time-=1000;assertFalse(again.current())
+            val fresh=store().reopen(owner,source,::review);store().forget(owner,source)
+            assertFalse(fresh.current());assertFalse(f.exists());assertEquals(0,constructed)
+        } finally { root.deleteRecursively() }
+    }
 }
