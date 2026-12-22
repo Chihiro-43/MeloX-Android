@@ -96,3 +96,12 @@ private fun localIndexOutput(entry: String): CatalogShape.Record {
         (if (detail) mapOf("summary" to summary) else emptyMap()) +
         (if (entry == "playlistDetail") mapOf("memberStamp" to CatalogShape.Text(64)) else emptyMap()))
 }
+
+/** Installer supplies its independently reviewed exact scope. Merely loading this factory neither
+ * constructs a LocalMusicRepository nor grants a permission or selects a package. */
+internal fun localIndexRowsRegistration(context: Context, reviewedScope: CatalogScope): CatalogAdapterRegistration {
+    val app = context.applicationContext
+    require(reviewedScope.source == "plugin:org.melox.local" && reviewedScope.operation == "local.index.rows.v1" &&
+        reviewedScope.identityPolicy == "localIndexRead" && reviewedScope.revision == 1)
+    return CatalogAdapterRegistration(reviewedScope) { manifest, scope -> localIndexRowsAdapter(app, manifest, scope) }
+}
