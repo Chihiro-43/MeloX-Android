@@ -3,6 +3,7 @@ package com.lladlam.melox.core.provider.qishui
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.provider.AccountSummary
 import com.lladlam.melox.core.music.provider.SourceAccountLifecycle
+import com.lladlam.melox.core.music.provider.protectedPlaybackScope
 import com.lladlam.melox.core.music.provider.LegacyProviderRegistration
 import com.lladlam.melox.core.music.provider.ReviewedMediaAccount
 import com.lladlam.melox.core.music.provider.capturedMediaTaskStamp
@@ -13,7 +14,7 @@ internal val qishuiCompatibility = LegacyProviderRegistration(
     construct = {
         QishuiProvider({ QishuiSessionStore.read(context) }, httpClient, context)
     },
-    playbackScope = { context ->
+    playbackScope = protectedPlaybackScope { context ->
         QishuiSessionStore.read(context).let {
             listOf(it.userId, it.sessionId, it.ticket, it.cookie, it.carDeviceId).joinToString("|")
         }

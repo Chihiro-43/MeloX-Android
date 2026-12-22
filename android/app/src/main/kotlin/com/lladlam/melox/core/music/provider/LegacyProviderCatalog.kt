@@ -12,7 +12,7 @@ internal class LegacyProviderEnvironment(val context: Context, val httpClient: O
 internal class LegacyProviderRegistration(
     val source: MusicSource,
     val construct: LegacyProviderEnvironment.() -> MusicProvider,
-    val playbackScope: (Context) -> String,
+    val playbackScope: (Context) -> PlaybackCacheScope,
     val account: (Context) -> SourceAccountLifecycle,
     val reviewedMediaAccount: ((Context) -> ReviewedMediaAccount)? = null,
     val clearPlaybackAccount: ((Context) -> Unit)? = null,
@@ -34,7 +34,7 @@ internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistrat
     fun factories(env: LegacyProviderEnvironment): Map<MusicSource, () -> MusicProvider> =
         entries.mapValues { (_, registration) -> { registration.construct(env) } }
 
-    fun playbackCacheScopes(context: Context): Map<SourceId, () -> String> = entries.values.associate { registration ->
+    fun playbackCacheScopes(context: Context): Map<SourceId, () -> PlaybackCacheScope> = entries.values.associate { registration ->
         SourceId.fromBuiltIn(registration.source) to { registration.playbackScope(context) }
     }
 }

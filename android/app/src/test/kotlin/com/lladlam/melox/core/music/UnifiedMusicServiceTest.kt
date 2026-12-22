@@ -6,6 +6,7 @@ import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
+import com.lladlam.melox.core.music.provider.PlaybackCacheScope
 import com.lladlam.melox.core.music.provider.MusicProviderRegistry
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.music.provider.UnifiedMusicService
@@ -198,7 +199,7 @@ class UnifiedMusicServiceTest {
         var scope = "first-session"
         val registry = MusicProviderRegistry(
             listOf(FakeSearchProvider(MusicSource.Netease, mutableListOf())),
-            playbackCacheScopes = mapOf(id to { scope }),
+            playbackCacheScopes = mapOf(id to { PlaybackCacheScope.fromIdentity(scope) }),
         )
         val original = registry.playbackCacheKey(id)
         assertTrue(original.matches(Regex("[a-f0-9]{64}")))

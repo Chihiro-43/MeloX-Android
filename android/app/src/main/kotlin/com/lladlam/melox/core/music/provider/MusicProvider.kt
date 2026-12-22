@@ -353,7 +353,7 @@ class MusicProviderRegistry(
     providers: Iterable<MusicProvider>,
     private val dynamic: DynamicMusicProviders = DynamicMusicProviders(),
     private val awaitDynamicReady: () -> Unit = {},
-    private val playbackCacheScopes: Map<SourceId, () -> String> = emptyMap(),
+    private val playbackCacheScopes: Map<SourceId, () -> PlaybackCacheScope> = emptyMap(),
     factories: Map<MusicSource, () -> MusicProvider> = emptyMap(),
 ) {
     private val providersBySource = buildMap<SourceId, Lazy<MusicProvider>> {
@@ -386,11 +386,7 @@ class MusicProviderRegistry(
 
     internal fun providerLifetimes() = dynamic.providerLifetimes()
 
-    fun playbackCacheKey(source: SourceId): String {
-        val scope = playbackCacheScopes[source]?.invoke() ?: return ""
-        return java.security.MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-    }
+    fun playbackCacheKey(source: SourceId): String = playbackCacheScopes[source]?.invoke()?.key.orEmpty()
 
     val generation: Long get() = dynamic.generation
     val changes: StateFlow<Long> get() = dynamic.changes

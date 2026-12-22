@@ -3,6 +3,7 @@ package com.lladlam.melox.core.provider.spotify
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.provider.AccountSummary
 import com.lladlam.melox.core.music.provider.SourceAccountLifecycle
+import com.lladlam.melox.core.music.provider.protectedPlaybackScope
 import com.lladlam.melox.core.music.provider.LegacyProviderRegistration
 import com.lladlam.melox.core.music.provider.ReviewedMediaAccount
 import com.lladlam.melox.core.music.provider.capturedMediaTaskStamp
@@ -13,7 +14,7 @@ internal val spotifyCompatibility = LegacyProviderRegistration(
     construct = {
         SpotifyProvider(context, SpotifyClientConfig.effective(context), httpClient, playbackProviders = { alternatives(MusicSource.Spotify) })
     },
-    playbackScope = { context ->
+    playbackScope = protectedPlaybackScope { context ->
         SpotifySessionStore.read(context).let { session ->
             listOf(session.accountId, session.expiresAtEpochMs).joinToString("|")
         }
