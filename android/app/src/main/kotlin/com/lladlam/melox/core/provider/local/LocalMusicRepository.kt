@@ -27,6 +27,17 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
     internal fun indexRevision(): Long = transaction { preferences.getLong("catalog_revision", 0L) }
     private fun indexEdit() = preferences.edit().putLong("catalog_revision", indexRevision() + 1L)
 
+    private fun strictRows(key: String) = StrictLocalIndexRows.objectRows(
+        if (preferences.contains(key)) requireNotNull(preferences.getString(key, null)) else null, key)
+    internal fun strictIndexTracks() = transaction { strictRows("tracks").map { requireNotNull(decodeTrack(it)) } }
+    internal fun strictIndexPlaylists() = transaction { strictRows("playlists").map {
+        val keys = it.getJSONArray("trackKeys")
+        LocalPlaylist(it.getString("id"), it.getString("name"), List(keys.length()) { i -> keys.getString(i) })
+    } }
+    internal fun strictIndexRoots() = transaction { strictRows("roots").map {
+        LocalScanRoot(it.getString("uri"), it.getInt("flags"))
+    } }
+
     fun tracks(): List<LocalTrackRecord> = transaction {
         readArray("tracks").mapNotNull(::decodeTrack).filterNot { it.contentUri.isBlank() }
     }

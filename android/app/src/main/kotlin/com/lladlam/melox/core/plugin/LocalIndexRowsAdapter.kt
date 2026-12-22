@@ -39,11 +39,11 @@ internal fun localIndexRowsAdapter(context: Context, manifest: PluginManifest, s
                 val access = indexAccess(app, repository)
                 require(access.mediaStore || access.roots.isNotEmpty()) { "PERMISSION_DENIED" }
                 fun current() = repository.indexRevision() == epoch && indexAccess(app, repository) == access
-                val lists = if (window.kind == "playlist") repository.playlists() else emptyList()
+                val lists = if (window.kind == "playlist") repository.strictIndexPlaylists() else emptyList()
                 val needed = if (window.kind == "playlist" && window.detail)
                     lists.singleOrNull { it.id == window.key }?.trackKeys?.toSet() ?: error("NOT_FOUND") else null
                 val tracks = if (window.kind == "playlist" && !window.detail) emptyList()
-                    else repository.tracks().filter { (needed == null || it.fileKey in needed) && access.permits(it) }
+                    else repository.strictIndexTracks().filter { (needed == null || it.fileKey in needed) && access.permits(it) }
                 val slice = window.select(tracks, lists)
                 check(current()) { "CANCELLED" }
                 LocalIndexPort(window.start, window.size, slice, UUID.randomUUID().toString(), ::current)
@@ -67,7 +67,7 @@ private data class LocalIndexAccess(val mediaStore: Boolean, val roots: Map<Stri
 }
 
 private fun indexAccess(context: Context, repository: LocalMusicRepository): LocalIndexAccess {
-    val configured = repository.scanRoots().map { it.uri }.toSet()
+    val configured = repository.strictIndexRoots().map { it.uri }.toSet()
     val roots = context.contentResolver.persistedUriPermissions
         .filter { it.isReadPermission && it.uri.toString() in configured }
         .associate { it.uri.toString() to it.persistedTime }
