@@ -994,7 +994,6 @@ internal object MeloXProviderLyricsLoader {
         if (snapshot.durationMs <= 0L) return@coroutineScope LyricsDocument(emptyList())
         val titleCandidates = com.lladlam.melox.core.provider.bilibili.LegacyBilibiliLyricLookup
             .terms(appContext, snapshot.resourceId, snapshot.title, snapshot.artist)
-            ?: BilibiliLyricAlignment.extractTitleCandidates(snapshot.title, snapshot.artist)
         Log.i(
             "MeloXBilibiliLyrics",
             "start id=${snapshot.resourceId.value} duration=${snapshot.durationMs} " +
