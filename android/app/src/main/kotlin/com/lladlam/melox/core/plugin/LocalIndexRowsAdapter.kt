@@ -52,7 +52,7 @@ internal fun localIndexRowsAdapter(context: Context, manifest: PluginManifest, s
     }
 }
 
-private data class LocalIndexAccess(val mediaStore: Boolean, val roots: Map<String, Long>) {
+internal data class LocalIndexAccess(val mediaStore: Boolean, val roots: Map<String, Long>) {
     fun permits(record: LocalTrackRecord): Boolean {
         val uri = Uri.parse(record.contentUri)
         if (uri.scheme != "content") return false
@@ -66,7 +66,7 @@ private data class LocalIndexAccess(val mediaStore: Boolean, val roots: Map<Stri
     }
 }
 
-private fun indexAccess(context: Context, repository: LocalMusicRepository): LocalIndexAccess {
+internal fun indexAccess(context: Context, repository: LocalMusicRepository): LocalIndexAccess {
     val configured = repository.strictIndexRoots().map { it.uri }.toSet()
     val roots = context.contentResolver.persistedUriPermissions
         .filter { it.isReadPermission && it.uri.toString() in configured }
