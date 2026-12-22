@@ -2,11 +2,8 @@ package com.lladlam.melox.core.music.provider
 
 import android.content.Context
 import com.lladlam.melox.core.music.model.*
-import com.lladlam.melox.core.provider.kuwo.readKuwoLinkedPlaylistDetail
-import com.lladlam.melox.core.provider.kuwo.readKuwoLinkedPlaylists
 import com.lladlam.melox.core.plugin.PluginAccountVault
 import com.lladlam.melox.core.plugin.PluginMusicProvider
-import com.lladlam.melox.core.provider.qqmusic.QQMusicPlaylistWriteBoundary
 import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,10 +11,7 @@ import kotlinx.coroutines.withContext
 
 /** Private library bridge. Only explicit links may act on old records; imported accounts are separate. */
 internal object LinkedPluginLibrary {
-    private fun route(source: MusicSource, suffix: String) = Binding(source, "org.melox.$suffix",
-        Regex("[A-Za-z0-9_-]{1,128}"), ReviewedMigrationPackages.approved(source), "legacy_linked_library")
-    val routes = listOf(route(MusicSource.QQMusic, "qqmusic"), route(MusicSource.Kuwo, "kuwo"),
-        route(MusicSource.Kugou, "kugou"), route(MusicSource.KugouLite, "kugou-lite"))
+    val routes = LinkedLibrarySources.all.map { it.binding }
 
     private suspend fun <T> read(context: Context?, source: MusicSource, user: () -> String?,
         matchesGrant: (Map<String, String>) -> Boolean = { true },
@@ -25,7 +19,8 @@ internal object LinkedPluginLibrary {
         acceptsSelection: (PluginMusicProvider, String?) -> Boolean = { _, _ -> true },
         action: suspend PluginMusicProvider.(Binding, () -> Boolean) -> T): T? {
         val app = context ?: return null
-        val binding = routes.firstOrNull { it.legacy == source } ?: return null
+        val policy = LinkedLibrarySources[source] ?: return null
+        val binding = policy.binding
         binding.initialize(app)
         if (!binding.enabled.value) return null
         return withContext(Dispatchers.IO) {
@@ -38,7 +33,7 @@ internal object LinkedPluginLibrary {
                 vault.lease(plugin.archiveDigest)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (source != MusicSource.Kuwo) throw e
+                if (!policy.allowUnavailableLeaseFallback) throw e
                 null
             } ?: return@withContext null
             if (lease.policy != plugin.manifest.authentication || lease.linkedFingerprint == null || lease.account.accountId != account ||
@@ -53,8 +48,7 @@ internal object LinkedPluginLibrary {
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 check(current()) { "账号或插件已更换，请刷新" }
-                if (!fallbackOnError || (source == MusicSource.Kuwo &&
-                    com.lladlam.melox.core.plugin.PluginErrors.code(e) == "RATE_LIMITED")) throw e
+                if (!fallbackOnError || policy.propagate(e)) throw e
                 null
             }
         }
@@ -65,14 +59,7 @@ internal object LinkedPluginLibrary {
         acceptsSelection: (PluginMusicProvider, String?) -> Boolean = { _, _ -> true }, user: () -> String?): MusicPage<MusicPlaylistSummary>? {
         if (page < 1 || size !in 1..200) return null
         return read(context, source, user, matchesGrant, acceptsSelection = acceptsSelection) { binding, guard ->
-            if (source == MusicSource.Kuwo) return@read readKuwoLinkedPlaylists(binding.source, binding::accepts, page, size) { p, n ->
-                userPlaylists(p, n, guard)
-            }
-            val result = pluginPageWindow(page, size, 50) { p, n -> userPlaylists(p, n, guard) }
-            result.copy(items = result.items.map { row ->
-                require(row.id.sourceId == binding.source && binding.accepts(row.id.value))
-                row.copy(id = MusicResourceId(source, row.id.value), isEditable = null)
-            })
+            requireNotNull(LinkedLibrarySources[source]).playlists(binding,page,size) { p,n -> userPlaylists(p,n,guard) }
         }
     }
 
@@ -88,39 +75,17 @@ internal object LinkedPluginLibrary {
         acceptsSelection: (PluginMusicProvider, String?) -> Boolean = { _, _ -> true }, user: () -> String?): MusicPlaylistDetail? {
         if (page < 1 || size !in 1..200) return null
         val source = row.id.sourceId.builtIn ?: return null
-        val kugou = source in setOf(MusicSource.Kugou, MusicSource.KugouLite)
-        val limit = when (source) {
-            MusicSource.QQMusic -> 30
-            MusicSource.Kuwo -> 100
-            MusicSource.Kugou, MusicSource.KugouLite -> if (row.privateLibraryScope != null) 50 else return null
-            else -> return null
-        }
-        return read(context, source, user, matchesGrant, fallbackOnError = !kugou, acceptsSelection = acceptsSelection) { binding, guard ->
+        val policy = LinkedLibrarySources[source] ?: return null
+        if (policy.requirePrivateScope && row.privateLibraryScope == null) return null
+        return read(context, source, user, matchesGrant, fallbackOnError = !policy.requirePrivateScope, acceptsSelection = acceptsSelection) { binding, guard ->
             require(binding.accepts(row.id.value))
-            val scope = if (kugou) kugouLibraryScope() ?: return@read null else null
+            val scope = if (policy.requirePrivateScope) policy.scope(this) ?: return@read null else null
             val target = row.copy(id = MusicResourceId(binding.source, row.id.value), privateLibraryScope = scope)
-            val fetch: suspend (Int, Int) -> MusicPlaylistDetail = { p, n -> playlistDetail(target, p, n, guard) }
-            val detail = if (source == MusicSource.Kuwo) readKuwoLinkedPlaylistDetail(row, target, page, size, fetch)
-                else detailWindow(row, target, page, size, limit, fetch)
-            detail.let { result ->
-                result.copy(tracks = result.tracks.map { track ->
-                    require(track.id.sourceId == binding.source)
-                    if (source == MusicSource.QQMusic) com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog.legacyTrack(track)
-                    else if (kugou) {
-                        val hash = track.id.value
-                        require(hash.matches(Regex("[A-Fa-f0-9]{32}")))
-                        val audio = track.albumTrackId?.toLongOrNull()?.takeIf { it > 0 }
-                        val album = track.album?.id?.value
-                        track.copy(id = MusicResourceId(source, hash), providerMetadata = ProviderTrackMetadata.Kugou(hash, audio, album),
-                            album = track.album?.copy(id = album?.let { MusicResourceId(source, it) }),
-                            artists = track.artists.map { it.copy(id = null) }, albumTrackId = null)
-                    } else {
-                        val mid = requireNotNull(track.id.value.toLongOrNull()?.takeIf { it > 0 })
-                        track.copy(id = MusicResourceId(source, track.id.value), providerMetadata = ProviderTrackMetadata.Kuwo(mid),
-                            album = track.album?.copy(id = null), artists = track.artists.map { it.copy(id = null) })
-                    }
-                })
-            }
+            val detail = policy.detail(row,target,page,size) { p,n -> playlistDetail(target,p,n,guard) }
+            detail.copy(tracks = detail.tracks.map { track ->
+                require(track.id.sourceId == binding.source)
+                policy.track(track)
+            })
         }
     }
 
@@ -138,8 +103,8 @@ internal object LinkedPluginLibrary {
         var total: Long? = null
         var more = false
         var summary = row
-        val qq = row.id.sourceId.builtIn == MusicSource.QQMusic
-        var qqProof = qq
+        val proof = row.id.sourceId.builtIn?.let { LinkedLibrarySources[it]?.memberProof }
+        var qqProof = proof != null
         var snapshotKey: String? = null
         val members = mutableListOf<String>()
         for (wire in first..last) {
@@ -160,9 +125,9 @@ internal object LinkedPluginLibrary {
             val selected = part.tracks.drop(offset).take(size - items.size)
             if (qqProof) {
                 val ids = part.memberIds
-                val key = ids?.firstOrNull()?.let { QQMusicPlaylistWriteBoundary.snapshotKey(it, index) }
+                val key = ids?.firstOrNull()?.let { proof?.invoke(it, index) }
                 if (part.summary.isEditable != true || ids == null || ids.size != part.tracks.size || key == null ||
-                    (snapshotKey != null && key != snapshotKey) || ids.withIndex().any { (i, id) -> QQMusicPlaylistWriteBoundary.snapshotKey(id, index + i) != key }) {
+                    (snapshotKey != null && key != snapshotKey) || ids.withIndex().any { (i, id) -> proof?.invoke(id, index + i) != key }) {
                     qqProof = false
                 } else {
                     snapshotKey = key
@@ -174,7 +139,7 @@ internal object LinkedPluginLibrary {
             if (!hasFollowingPage) break
         }
         val memberIds = members.takeIf { qqProof && it.isNotEmpty() && it.size == items.size }
-        if (qq) summary = summary.copy(isEditable = memberIds != null)
+        if (proof != null) summary = summary.copy(isEditable = memberIds != null)
         return MusicPlaylistDetail(summary, items, total, more, memberIds, preservesRepeatedTracks = true)
     }
 }

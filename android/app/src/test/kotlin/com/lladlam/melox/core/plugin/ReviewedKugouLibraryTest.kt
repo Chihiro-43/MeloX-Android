@@ -36,6 +36,12 @@ class ReviewedKugouLibraryTest {
     @Test fun standardAndLiteScopesAreDistinctAndExpireOnACredentialChange() {
         val standard = KugouSession("test-account", 70, "", 0, "test-dfid", "test-mid", "", "", "", "")
         val lite = standard.copy(platform = KugouPlatform.Lite)
+        val fields=mapOf("userid" to "70","token" to standard.token,"mid" to standard.mid,"dfid" to standard.dfid)
+        assertTrue(KugouLinkedIdentity.matchesKugouGrant(MusicSource.Kugou,standard,fields))
+        assertFalse(KugouLinkedIdentity.matchesKugouGrant(MusicSource.KugouLite,standard,fields))
+        assertFalse(KugouLinkedIdentity.matchesKugouGrant(MusicSource.Kuwo,standard,fields))
+        assertFalse(KugouLinkedIdentity.matchesKugouGrant(MusicSource.Kugou,standard.copy(token="rotated"),fields))
+        assertNull(KugouLinkedIdentity.kugouScope(MusicSource.Kuwo,standard))
         assertNotEquals(KugouLinkedIdentity.kugouScope(MusicSource.Kugou, standard), KugouLinkedIdentity.kugouScope(MusicSource.KugouLite, lite))
         assertNull(KugouLinkedIdentity.kugouScope(MusicSource.KugouLite, standard))
         assertNotEquals(KugouLinkedIdentity.kugouScope(MusicSource.Kugou, standard), KugouLinkedIdentity.kugouScope(MusicSource.Kugou, standard.copy(token = "rotated")))

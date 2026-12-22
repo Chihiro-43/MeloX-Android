@@ -3,6 +3,7 @@ package com.lladlam.melox.core.music
 import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.LinkedPluginLibrary
 import com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog
+import com.lladlam.melox.core.music.provider.LinkedLibrarySources
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +12,24 @@ class LinkedPrivatePlaylistWindowTest {
     private val plugin = requireNotNull(SourceId.parse("plugin:org.melox.qqmusic"))
     private val legacy = MusicPlaylistSummary(MusicResourceId(MusicSource.QQMusic, "7"), "Saved")
     private val target = legacy.copy(id = MusicResourceId(plugin, "7"))
+
+    @Test fun onlyRegisteredSourcesMayReframeLinkedTracksAndOnlyQqCarriesWriteProof() {
+        val all=LinkedLibrarySources.all
+        assertEquals(setOf(MusicSource.QQMusic,MusicSource.Kuwo,MusicSource.Kugou,MusicSource.KugouLite),all.map{it.source}.toSet())
+        assertEquals(listOf(MusicSource.QQMusic),all.filter{it.memberProof!=null}.map{it.source})
+        assertEquals(setOf(MusicSource.Kugou,MusicSource.KugouLite),all.filter{it.requirePrivateScope}.map{it.source}.toSet())
+        assertEquals(listOf(MusicSource.Kuwo),all.filter{it.allowUnavailableLeaseFallback}.map{it.source})
+        for(src in listOf(MusicSource.Kugou,MusicSource.KugouLite)) {
+            val pol=requireNotNull(LinkedLibrarySources[src])
+            val hash="a".repeat(32)
+            val base=MusicTrack(MusicResourceId(pol.binding.source,hash),"Track",listOf(MusicArtistRef(name="Artist")),albumTrackId="75")
+            val mapped=pol.track(base)
+            assertEquals(MusicResourceId(src,hash),mapped.id)
+            assertEquals(ProviderTrackMetadata.Kugou(hash,75L,null),mapped.providerMetadata)
+            assertNull(mapped.albumTrackId)
+            assertThrows(IllegalArgumentException::class.java){pol.track(base.copy(id=MusicResourceId(pol.binding.source,"bad")))}
+        }
+    }
 
     @Test fun oddPageSizesKeepOffsetsDuplicateTracksAndMediaMid() = runBlocking {
         val requested = mutableListOf<Int>()
