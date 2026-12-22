@@ -63,7 +63,8 @@ class KuwoProvider(
     private val lyricsClient = KuwoLyricsClient(httpClient)
 
     // The search endpoint is public, independently of the old login and the private library pin.
-    private val guestSearch = ReviewedGuestCatalog(appContext, legacySearch, { Unit }, ::legacyTrack)
+    private val guestSearch = ReviewedGuestCatalog(appContext, legacySearch, { Unit },
+        com.lladlam.melox.core.music.provider.GuestCatalogContract(songWidth = 50, propagateRateLimit = { true }), ::legacyTrack)
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
         val keyword = query.trim()

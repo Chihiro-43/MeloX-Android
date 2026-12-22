@@ -121,7 +121,10 @@ class YouTubeMusicProvider(
     private val guestCatalog = ReviewedGuestCatalog(appContext, ReviewedMigrationPackages.youtube, {
         if (YouTubeSessionStore.read(appContext).isLoggedIn) null else Triple(YouTubeSessionStore.revision.value,
             YouTubeSessionStore.authFingerprint(appContext), appContext.resources.configuration.locales[0].toLanguageTag())
-    }) { LegacyYouTubeSearch.legacyTrack(it) }
+    }, com.lladlam.melox.core.music.provider.GuestCatalogContract(
+        acceptsRankingKey = { id -> id.isNotBlank() && id.length <= 512 && id.none { it.isISOControl() } },
+        requireRequestedHomeSections = true, strictOperations = setOf("playlists", "artists", "albums"),
+    )) { LegacyYouTubeSearch.legacyTrack(it) }
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
         legacySearch.search(query, page, pageSize) {

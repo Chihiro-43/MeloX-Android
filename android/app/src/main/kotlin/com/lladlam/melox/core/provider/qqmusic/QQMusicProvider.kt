@@ -121,7 +121,9 @@ class QQMusicProvider(
 
     private val guestCatalog = com.lladlam.melox.core.music.provider.ReviewedGuestCatalog(
         context, com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.qq,
-        { sessionProvider().takeIf { it.cookie.isBlank() && it.musicKey.isBlank() } }, LegacyQQMusicCatalog::legacyTrack,
+        { sessionProvider().takeIf { it.cookie.isBlank() && it.musicKey.isBlank() } },
+        com.lladlam.melox.core.music.provider.GuestCatalogContract(songWidth = 20, searchWidth = 20, detailWidth = 30,
+            requireRequestedHomeSections = true, strictOperations = setOf("home")), LegacyQQMusicCatalog::legacyTrack,
     )
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
