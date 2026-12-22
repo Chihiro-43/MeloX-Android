@@ -18,6 +18,7 @@ object PluginPermissions {
             append("\n仅供核对，未授权、不能安装。没有通用 HTTP、媒体、文件或帐号接口。")
             for (r in manifest.catalogReads) append("\n").append(r.capability.wireName).append(" / ").append(r.entry)
                 .append(" → ").append(r.operation).append(" v").append(r.revision).append(" (").append(r.identityPolicy).append(')')
+                .append(r.descriptorSha256?.let { " · 描述 SHA-256: $it" }.orEmpty())
             return@buildString
         }
         append("\n网络域名：").append(manifest.networkDomains.sorted().joinToString().ifEmpty { "无网络权限" })

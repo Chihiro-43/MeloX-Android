@@ -7,7 +7,7 @@ import org.json.JSONObject
  * IDs are opaque: the package cannot provide a URL, header, credential or projection schema. */
 internal data class CatalogScope(
     val source: String, val digest: String, val capability: String, val entry: String,
-    val operation: String, val revision: Int, val identityPolicy: String,
+    val operation: String, val revision: Int, val identityPolicy: String, val descriptorSha256: String? = null,
 ) {
     init {
         require(source.matches(Regex("plugin:[a-z][a-z0-9.-]{2,127}")))
@@ -15,7 +15,7 @@ internal data class CatalogScope(
         require(listOf(capability, entry, operation, identityPolicy).all {
             it.matches(Regex("[a-zA-Z][a-zA-Z0-9.-]{0,99}"))
         })
-        require(revision > 0)
+        require(revision > 0 && (descriptorSha256 == null || descriptorSha256.matches(Regex("[0-9a-f]{64}"))))
     }
 }
 

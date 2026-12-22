@@ -101,4 +101,34 @@ class PluginCatalogReviewTest {
         assertFalse(session.isCurrent()); assertTrue(runCatching { session.read(message) }.isFailure)
         assertEquals(1,calls)
     }
+    @Test fun signedDeclarativeReadRequiresIndependentDestinationAndProjectsOnlyReviewedFields() {
+        val descriptor = """{"version":1,"operation":"album.info","revision":1,"identityPolicy":"anonymous","endpoint":"https://catalog.example.test/info","method":"GET","inputs":{"id":{"arg":0,"path":[],"kind":"positiveDecimalId","max":16}},"query":{"album":{"input":"id"}},"body":null,"headers":{},"response":{"kind":"object","path":["album"],"fields":{"title":{"kind":"text","path":["name"],"max":30}}},"maxBytes":1024}""".toByteArray()
+        val value = manifest
+        value.getJSONArray("catalogReads").getJSONObject(0).put("descriptorSha256",PluginPackageTrust.sha256(descriptor))
+        val bytes = archive(value,signed=true)
+        val pkg = PluginArchiveReader.inspect(bytes)
+        val scope = pkg.manifest.catalogReads.single().bind(pkg.manifest.sourceId.value,pkg.archiveSha256)
+        val receipt = CatalogRecipeReceipt(scope,"https://catalog.example.test/info","GET")
+        assertTrue(runCatching { PluginCatalogRecipe.registration(receipt,descriptor + 32.toByte()) }.isFailure)
+        assertTrue(runCatching { PluginCatalogRecipe.registration(CatalogRecipeReceipt(scope,"https://other.example.test/info","GET"),descriptor) }.isFailure)
+        var count=0
+        val registration = PluginCatalogRecipe.compile(receipt,descriptor,null) { https,query,body,pin,current ->
+            require(current());val request=https.plan(query,body,pin)
+            assertEquals("https://catalog.example.test/info?album=18",request.url.toString())
+            assertEquals("GET",request.method)
+            assertNull(request.header("Authorization"));count++
+            JSONObject("""{"album":{"name":"title","token":"hidden"},"private":"never returned"}""")
+        }
+        val review=PluginCatalogReview.openRegistered(bytes,listOf(registration),expectedPublisher)
+        assertTrue(review.readyForExplicitReview);assertEquals(0,count)
+        val consent=review.confirm(pkg.archiveSha256,expectedPublisher,review.requested)
+        var live=true
+        val session=consent.open(pkg,PluginDispatch.capture(pkg,"albumDetail",JSONArray().put("18"),PluginCapability.Albums) { live })
+        val msg=JSONObject().put("operation","catalogRead").put("id","album.info")
+        assertTrue(runCatching { session.read(msg.put("args",JSONObject().put("id","19"))) }.isFailure)
+        assertEquals(0,count)
+        val projected=session.read(msg.put("args",JSONObject().put("id","18"))).getJSONObject("data")
+        assertEquals(1,projected.length());assertEquals("title",projected.getString("title"));assertEquals(1,count)
+        live=false;assertTrue(runCatching { session.read(msg) }.isFailure);assertEquals(1,count)
+    }
 }
