@@ -495,15 +495,22 @@ fun SearchScreen(
     var searchTrigger by rememberSaveable(source.name) { mutableIntStateOf(0) }
     var skipSearchDebounce by rememberSaveable(source.name) { mutableStateOf(false) }
     var kind by rememberSaveable(source.name) { mutableStateOf(MeloXSearchKind.Songs) }
+    val linkedSongId = remember(query, selectedPlugin, source) {
+        if (selectedPlugin == null && source == MusicSource.Netease) parseSongLink(query.trim()) else null
+    }
+    val songRoute = submittedSongSearchRoute(source, selectedPlugin != null, unifiedEnabled, unifiedSources, linkedSongId != null)
+    // Never briefly display a prior whitelist's retained rows after changing participants.
+    val songScope = unifiedSources.takeIf { songRoute == SubmittedSongSearchRoute.ExactWhitelist }
+    val scopeGeneration = if (songScope != null) pluginGeneration else 0L
     var songs by rememberRetainedPageState(source) { mutableStateOf<List<SearchSong>>(emptyList()) }
-    var providerSongs by rememberRetainedPageState(source) { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var providerSongs by rememberRetainedPageState(source, songRoute, songScope, scopeGeneration) { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var providerPlaylists by rememberRetainedPageState(source) { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
     var providerAlbums by rememberRetainedPageState(source) { mutableStateOf<List<MusicAlbumSummary>>(emptyList()) }
     var providerArtists by rememberRetainedPageState(source) { mutableStateOf<List<MusicArtistSummary>>(emptyList()) }
     var providerRecommendations by rememberRetainedPageState(source) { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
-    var unifiedFailures by remember(source) { mutableStateOf<List<UnifiedMusicService.SearchFailure>>(emptyList()) }
+    var unifiedFailures by remember(source, songRoute, songScope, scopeGeneration) { mutableStateOf<List<UnifiedMusicService.SearchFailure>>(emptyList()) }
     var providerSearchPage by rememberRetainedPageState(source, kind, query, unifiedSources, selectedPlugin) { mutableStateOf(1) }
-    var providerSearchHasMore by rememberRetainedPageState(source, kind, query) { mutableStateOf(false) }
+    var providerSearchHasMore by rememberRetainedPageState(source, kind, query, songRoute, songScope, scopeGeneration) { mutableStateOf(false) }
     var media by rememberRetainedPageState(source) { mutableStateOf<List<MeloXSearchMediaItem>>(emptyList()) }
     var recommendations by rememberRetainedPageState(source) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var categoryTitle by rememberSaveable(source) { mutableStateOf<String?>(null) }
@@ -586,7 +593,7 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         providerSearchHasMore = false
-        if (selectedPlugin != null) {
+        if (songRoute == SubmittedSongSearchRoute.PluginBrowser) {
             loading = false
             return@LaunchedEffect
         }
@@ -608,7 +615,7 @@ fun SearchScreen(
         loading = true
         error = null
 
-        val linkedId = if (source == MusicSource.Netease) parseSongLink(keyword) else null
+        val linkedId = linkedSongId
         if (linkedId != null) {
             providerSongs = emptyList()
             unifiedFailures = emptyList()
@@ -639,7 +646,7 @@ fun SearchScreen(
                 providerPlaylists = emptyList()
                 providerAlbums = emptyList()
                 providerArtists = emptyList()
-                if (unifiedEnabled && unifiedSources.size > 1) {
+                if (songRoute == SubmittedSongSearchRoute.ExactWhitelist) {
                     songs = emptyList()
                     searchCatch("搜索失败") {
                         withContext(Dispatchers.IO) {
@@ -659,7 +666,7 @@ fun SearchScreen(
                         unifiedFailures = emptyList()
                         error = failure.message ?: "搜索失败"
                     }
-                } else if (source == MusicSource.Netease) {
+                } else if (songRoute == SubmittedSongSearchRoute.NeteaseRows) {
                     providerSongs = emptyList()
                     unifiedFailures = emptyList()
                     searchCatch("搜索失败") {
@@ -1246,7 +1253,7 @@ fun SearchScreen(
                 )
                 // 🔴 2026-12-18：歌曲分类（unified 或非网易云）的加载态改由 ProviderSearchSongResults
                 //   内的「缓存圆弧」承接（用户：加载要有缓存过冲），这里排除它，避免全局 spinner 抢走。
-                loading && !(kind == MeloXSearchKind.Songs && (unifiedEnabled || source != MusicSource.Netease)) -> LazyColumn(state = resultListState, modifier = Modifier.fillMaxSize()) {
+                loading && !(kind == MeloXSearchKind.Songs && songRoute.showsProviderRows) -> LazyColumn(state = resultListState, modifier = Modifier.fillMaxSize()) {
                     item(key = "search_header") { searchHeader() }
                     item { Box(Modifier.fillMaxWidth().padding(top = 120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SearchAccent) } }
                 }
@@ -1254,7 +1261,7 @@ fun SearchScreen(
                     item(key = "search_header") { searchHeader() }
                     item { Box(Modifier.fillMaxWidth().padding(top = 120.dp), contentAlignment = Alignment.Center) { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) } }
                 }
-                kind == MeloXSearchKind.Songs && (unifiedEnabled || source != MusicSource.Netease) -> Box(
+                kind == MeloXSearchKind.Songs && songRoute.showsProviderRows -> Box(
                     Modifier.fillMaxSize().padding(top = fixedTopHeight),
                 ) { ProviderSearchSongResults(
                     state = resultListState,
