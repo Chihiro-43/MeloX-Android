@@ -23,8 +23,8 @@ import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
 import com.lladlam.melox.core.music.provider.lanMediaReadGuard
 import com.lladlam.melox.core.music.provider.LinkedLanPlaybackAdapter
 import com.lladlam.melox.core.music.provider.legacyProviderCatalog
-import com.lladlam.melox.core.provider.qishui.QishuiApiClient
-import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
+import android.content.Context
+import com.lladlam.melox.core.music.provider.PlaybackSessionMode
 import kotlinx.coroutines.CancellationException
 import com.lladlam.melox.core.music.provider.MusicProviderRegistry
 import com.lladlam.melox.core.music.provider.PlaybackCapability
@@ -114,8 +114,11 @@ class ProviderPlaybackResolver(
             if (resource != null) {
                 val id = MusicResourceId(legacy, resource)
                 val lan = legacyProviderCatalog.linkedLanPlayback(legacy)
+                val sessionMode = legacyProviderCatalog.playbackSessionMode(legacy)
                 if (lan != null) {
                     resolveLinkedLanRequest(lan, dataSpec, id, replacement, purpose)?.let { return it }
+                } else if (sessionMode != null) {
+                    resolveSessionRequest(sessionMode, dataSpec, id, replacement, purpose)?.let { return it }
                 } else when (legacy) {
                     MusicSource.QQMusic, MusicSource.Kuwo, MusicSource.Kugou, MusicSource.KugouLite, MusicSource.Netease -> {
                         localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
@@ -127,7 +130,6 @@ class ProviderPlaybackResolver(
                         }?.let { return it }
                     }
                     MusicSource.Bilibili -> resolveBilibiliRequest(dataSpec, id, purpose)?.let { return it }
-                    MusicSource.Qishui -> resolveQishuiRequest(dataSpec, id, replacement, purpose)?.let { return it }
                     else -> return resolveDynamicRequest(dataSpec, replacement, purpose, legacyDownload = id)
                 }
             }
@@ -149,7 +151,7 @@ class ProviderPlaybackResolver(
     }
 
     internal fun resolveReviewedMedia(dataSpec: DataSpec, track: MusicTrack, requested: AudioQualityTier,
-        purpose: MediaReadPurpose, publish: (PlaybackResolution.Playable) -> Unit): DataSpec? {
+        purpose: MediaReadPurpose, modeCurrent: () -> Boolean = { true }, publish: (PlaybackResolution.Playable) -> Unit): DataSpec? {
         val app = ProviderPlaybackRuntime.appContext ?: return null
         val route = LegacyPluginPlayback.forLegacy(track.id.sourceId.builtIn) ?: return null
         val generation = providers.generation
@@ -157,16 +159,18 @@ class ProviderPlaybackResolver(
             kotlinx.coroutines.withTimeoutOrNull(PROVIDER_RESOLVE_TIMEOUT_MS) {
                 com.lladlam.melox.core.download.ReviewedMediaRoutes.resolve(app, track, requested, route)
             }
-        } ?: return null
-        if (!selected.current() || providers.generation != generation || providers[route.source] !== selected.provider)
+        }
+        if (!modeCurrent()) throw IOException("音源或账号已更换，请重新播放")
+        if (selected == null) return null
+        if (!modeCurrent() || !selected.current() || providers.generation != generation || providers[route.source] !== selected.provider)
             throw IOException("音源或账号已更换，请重新播放")
         val audio = selected.resolution
         if (purpose.publishesQuality) publish(audio)
         return dataSpec.buildUpon().setUri(audio.url).setHttpRequestHeaders(audio.requestHeaders)
-            .setCustomData(PluginMediaRequest(selected.provider, providers, generation, remainsApproved = selected.current,
+            .setCustomData(PluginMediaRequest(selected.provider, providers, generation, remainsApproved = { modeCurrent() && selected.current() },
                 reResolve = when {
-                    audio.nativeMediaCurrent == null -> ({ resolveDataSpec(dataSpec, purpose) })
-                    (route.legacy == MusicSource.Bilibili || route.legacy == MusicSource.Netease) -> ({ NativeMediaRequest(selected.current).checked { resolveDataSpec(dataSpec, purpose) } })
+                    audio.nativeMediaCurrent == null -> ({ NativeMediaRequest(modeCurrent).checked { resolveDataSpec(dataSpec, purpose) } })
+                    (route.legacy == MusicSource.Bilibili || route.legacy == MusicSource.Netease) -> ({ NativeMediaRequest { modeCurrent() && selected.current() }.checked { resolveDataSpec(dataSpec, purpose) } })
                     else -> null
                 }))
             .setKey("plugin:${route.source.value}:$generation:${requested.name}:${audio.url}").build()
@@ -209,25 +213,26 @@ class ProviderPlaybackResolver(
         }
     }
 
-    private fun resolveQishuiRequest(dataSpec: DataSpec, id: MusicResourceId, source: SourceId, purpose: MediaReadPurpose): DataSpec? {
+    private fun resolveSessionRequest(modeProvider: (Context) -> PlaybackSessionMode, dataSpec: DataSpec, id: MusicResourceId, source: SourceId, purpose: MediaReadPurpose): DataSpec? {
         localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
         val context = ProviderPlaybackRuntime.appContext ?: return null
-        val session = QishuiSessionStore.read(context)
-        if (session.ticket.isNotBlank()) {
+        val mode = modeProvider(context)
+        if (mode is PlaybackSessionMode.Reviewed) {
+            if (!mode.current()) throw IOException("音源或账号已更换，请重新播放")
             val uri = dataSpec.uri
             val quality = currentQuality(uri, purpose)
             val track = MusicTrack(id, uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList(),
                 durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull())
-            return resolveReviewedMedia(dataSpec, track, quality, purpose) { audio ->
+            return resolveReviewedMedia(dataSpec, track, quality, purpose, mode.current) { audio ->
                 ProviderPlaybackQualityRuntime.recordActual(id, quality, audio.actualQuality, audio.bitrate, audio.format)
             }
         }
-        if (session.isLoggedIn) return null
-        val binding = LegacyPluginPlayback.forLegacy(MusicSource.Qishui) ?: return null
+        if (mode !is PlaybackSessionMode.Guest) return null
+        val binding = LegacyPluginPlayback.forLegacy(id.sourceId.builtIn) ?: return null
         val plugin = providers[source] as? PluginMusicProvider ?: return null
         val generation = providers.generation
-        fun stillCurrent() = binding.approved(plugin.archiveDigest) && providers.generation == generation &&
-            providers[source] === plugin && QishuiSessionStore.read(context) == session
+        fun stillCurrent() = binding.source == source && binding.approved(plugin.archiveDigest) && providers.generation == generation &&
+            providers[source] === plugin && mode.current()
         if (!plugin.supports(MusicCapability.Playback) || !stillCurrent()) return null
         val uri = dataSpec.uri
         val track = MusicTrack(MusicResourceId(source, id.value), uri.getQueryParameter(TrackTitleQuery).orEmpty(),
@@ -247,10 +252,10 @@ class ProviderPlaybackResolver(
         if (!stillCurrent() || result.credentialReference != null ||
             result.expiresAtEpochMs?.let { it <= System.currentTimeMillis() } == true) return null
         if (purpose.publishesQuality) ProviderPlaybackQualityRuntime.recordActual(id, quality, result.actualQuality, result.bitrate, result.format)
-        val headers = result.requestHeaders + ("User-Agent" to QishuiApiClient.WebAgent)
+        val headers = result.requestHeaders + ("User-Agent" to mode.userAgent)
         return dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(headers)
             .setCustomData(PluginMediaRequest(plugin, providers, generation, remainsApproved = ::stillCurrent,
-                reResolve = { resolveDataSpec(dataSpec, purpose) }))
+                reResolve = { NativeMediaRequest(::stillCurrent).checked { resolveDataSpec(dataSpec, purpose) } }))
             .setKey("plugin:${source.value}:$generation:${result.url}").build()
     }
 

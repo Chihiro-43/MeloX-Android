@@ -17,6 +17,7 @@ internal class LegacyProviderRegistration(
     val reviewedMediaAccount: ((Context) -> ReviewedMediaAccount)? = null,
     val clearPlaybackAccount: ((Context) -> Unit)? = null,
     val linkedLanPlayback: LinkedLanPlaybackAdapter? = null,
+    val playbackSessionMode: ((Context) -> PlaybackSessionMode)? = null,
 )
 
 internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistration>) {
@@ -33,6 +34,8 @@ internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistrat
     }
 
     fun linkedLanPlayback(source: MusicSource) = entries[source]?.linkedLanPlayback
+
+    fun playbackSessionMode(source: MusicSource) = entries[source]?.playbackSessionMode
 
     fun factories(env: LegacyProviderEnvironment): Map<MusicSource, () -> MusicProvider> =
         entries.mapValues { (_, registration) -> { registration.construct(env) } }

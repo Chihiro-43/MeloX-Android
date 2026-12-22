@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.qishui
 
 import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.provider.pinnedPlaybackMode
 import com.lladlam.melox.core.music.provider.AccountSummary
 import com.lladlam.melox.core.music.provider.SourceAccountLifecycle
 import com.lladlam.melox.core.music.provider.protectedPlaybackScope
@@ -29,6 +30,13 @@ internal val qishuiCompatibility = LegacyProviderRegistration(
             guard
         },
     ) },
+    playbackSessionMode = { context ->
+        val session = QishuiSessionStore.read(context)
+        pinnedPlaybackMode(session, { QishuiSessionStore.read(context) }, session.ticket.isNotBlank(),
+            session.isLoggedIn, QishuiApiClient.WebAgent) {
+            it.ticket.isBlank() || it.ticketExpiresAt <= 0L || it.ticketExpiresAt > System.currentTimeMillis()
+        }
+    },
     account = { context -> SourceAccountLifecycle(MusicSource.Qishui,
         read = { QishuiSessionStore.read(context).let { AccountSummary(it.isLoggedIn, it.userId.takeIf(String::isNotBlank)) } },
         clear = { QishuiSessionStore.clear(context) }) },
