@@ -438,13 +438,6 @@ private fun LibraryScreenContent(
             cookieProvider = { NeteaseSessionStore.readCookie(appContext) },
         )
     }
-    // ★ 收藏列表左滑「取消收藏」用（2026-10-06）：真正写入网易云（t=2 取消订阅）。
-    val playlistOperations = remember(appContext) {
-        NeteaseMusicOperationsClient(
-            context = appContext,
-            cookieProvider = { NeteaseSessionStore.readCookie(appContext) },
-        )
-    }
     val providerLibrary = provider as? UserLibraryCapability
     val cache = remember(appContext) { NeteaseLibraryCache(appContext) }
     val downloadStore = remember(appContext) { MeloXDownloadStore.get(appContext) }
@@ -487,6 +480,15 @@ private fun LibraryScreenContent(
     var providerAccount by rememberRetainedPageState(source) { mutableStateOf<MusicAccountSummary?>(null) }
     var loading by remember(source, session.cookie) { mutableStateOf(source != MusicSource.Netease && snapshot == null) }
     var errorMessage by remember(source, session.cookie) { mutableStateOf<String?>(null) }
+    // Bind a row action to the particular native account, source screen and snapshot that offered it.
+    val renderedCookie = session.cookie
+    val renderedAccountId = session.profile?.userId
+    val removalLifetime = remember(source, renderedCookie, renderedAccountId) { java.util.concurrent.atomic.AtomicBoolean(true) }
+    DisposableEffect(removalLifetime) { onDispose { removalLifetime.set(false) } }
+    fun nativeRemoval(row: NeteasePlaylistSummary): NativePlaylistRemoval? =
+        if (renderedCookie.isBlank()) null
+        else NativePlaylistRemoval.select(source == MusicSource.Netease, row.id, row.providerPlaylist != null,
+            row.isMeloXLocal, snapshot?.likedPlaylistId, row.specialType, renderedAccountId, row.creatorUserId)
     val playlistListState = rememberLazyListState()
     // 本地推荐歌单：readRecommendedTracks() 要反序列化 candidate_tracks +
     // recommendations 两个大 JSON，绝不能写在组合体里（每次重组都跑且在主线程）。
@@ -1009,41 +1011,33 @@ private fun LibraryScreenContent(
                                                 showLocalRecommendations = false
                                                 selectedPlaylist = it
                                             },
-                                            // ★ 歌单删除 / 取消收藏（2026-10-07 修复「收藏的歌单删不掉」）：
-                                            //   资料库歌单列表来自 `/api/user/playlist`，只含两类内容 ——
-                                            //     ① 系统歌单「我喜欢的音乐」：网易云不允许删除或取关 ⇒ 直接提示，不发请求
-                                            //     ② 用户自创歌单：必须用 `/api/playlist/delete` 真正删除
-                                            //   此前一律调 `setPlaylistSubscribed(false)`（订阅 / 取消订阅**别人的**
-                                            //   歌单），对上面两类都是无效操作 ⇒ 点了没反应。
-                                            onRemovePlaylist = { target ->
+                                            canRemovePlaylist = { nativeRemoval(it) != null },
+                                            onRemovePlaylist = remove@ { target ->
+                                                val action = nativeRemoval(target) ?: return@remove
+                                                fun current() = removalLifetime.get() && session.profile?.userId == action.accountId &&
+                                                    session.cookie == renderedCookie && snapshot?.playlists?.any { it === target } == true && nativeRemoval(target) != null
                                                 scope.launch {
-                                                    if (target.isMeloXLocal) {
-                                                        errorMessage = "弥乐「我喜欢」不能在这里删除"
-                                                        return@launch
-                                                    }
-                                                    if (target.id == snapshot?.likedPlaylistId) {
-                                                        errorMessage = "「我喜欢的音乐」是系统歌单，无法删除"
-                                                        return@launch
-                                                    }
-                                                    val uid = session.profile?.userId
-                                                    runCatching {
+                                                    try {
                                                         withContext(Dispatchers.IO) {
-                                                            // 本列表不含订阅的歌单，因此除「我喜欢的音乐」外都是自创的；
-                                                            // creatorUserId 缺失时也按自创处理，避免退化成无效的取消订阅。
-                                                            if (uid == null || target.creatorUserId == null || target.creatorUserId == uid) {
-                                                                playlistOperations.deletePlaylist(target.id)
-                                                            } else {
-                                                                playlistOperations.setPlaylistSubscribed(target.id, false)
+                                                            action.dispatch(::current) { bound ->
+                                                                val operations = NeteaseMusicOperationsClient(context = appContext, cookieProvider = {
+                                                                    check(current() && NeteaseSessionStore.readCookie(appContext) == renderedCookie) {
+                                                                        "账号或歌单已变化，请刷新后重试"
+                                                                    }
+                                                                    renderedCookie
+                                                                })
+                                                                if (bound.unsubscribe) operations.setPlaylistSubscribed(bound.playlistId, false)
+                                                                else operations.deletePlaylist(bound.playlistId)
                                                             }
                                                         }
-                                                    }.onSuccess {
-                                                        refreshLibrary()
-                                                    }.onFailure {
-                                                        errorMessage = it.message ?: "删除歌单失败"
+                                                        if (current()) refreshLibrary()
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (failure: Exception) {
+                                                        if (current()) errorMessage = failure.message ?: "删除歌单失败"
                                                     }
                                                 }
                                             },
-                                            likedPlaylistId = snapshot?.likedPlaylistId,
                                             listState = playlistListState,
                                             sharedTransitionScope = sharedScope,
                                             animatedVisibilityScope = playlistTransitionVisibilityScope,
@@ -2383,9 +2377,8 @@ private fun MeloXLibraryPlaylistsPage(
     //   **完全缺失**（只有 clickable 进详情页），而详情页的「更多」浮层里才有取消订阅
     //   ⇒ 用户在收藏列表里根本无从删起。现在给每行加左滑删除，与歌曲行的滑动删除
     //   同一套交互（MeloXSwipeActionRow + Trash），由调用方真正调 API 并刷新列表。
-    onRemovePlaylist: (NeteasePlaylistSummary) -> Unit = {},
-    // ★ 系统歌单「我喜欢的音乐」的 id：网易云不允许删除它，该行不给左滑删除入口。
-    likedPlaylistId: Long? = null,
+    onRemovePlaylist: (NeteasePlaylistSummary) -> Unit,
+    canRemovePlaylist: (NeteasePlaylistSummary) -> Boolean,
     listState: LazyListState,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -2448,7 +2441,7 @@ private fun MeloXLibraryPlaylistsPage(
             //   收藏列表原本没有任何删除入口，这是「收藏的歌单无法删除」的根因。
             //   系统歌单「我喜欢的音乐」不给入口 —— 网易云不允许删除/取关它，
             //   给了也是点了没反应（2026-10-07）。
-            val removable = !playlist.isMeloXLocal && playlist.id != likedPlaylistId
+            val removable = canRemovePlaylist(playlist)
             MeloXSwipeActionRow(
                 startActions = emptyList(),
                 endActions = if (removable) {
