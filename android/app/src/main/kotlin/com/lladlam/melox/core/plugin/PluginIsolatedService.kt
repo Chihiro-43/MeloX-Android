@@ -94,8 +94,9 @@ class PluginIsolatedService : Service() {
             })
             val catalogOnly = data.getBoolean("catalogOnly")
             val mutationOnly=data.getBoolean("mutationOnly")
-            require(!(mutationOnly && catalogOnly))
-            js.evaluate(when { mutationOnly -> MUTATION_BOOTSTRAP; catalogOnly -> CATALOG_BOOTSTRAP; else -> BOOTSTRAP }, "melox-host.js")
+            val localMutationOnly = data.getBoolean("localMutationOnly")
+            require(listOf(mutationOnly, catalogOnly, localMutationOnly).count { it } <= 1)
+            js.evaluate(when { localMutationOnly -> LOCAL_MUTATION_BOOTSTRAP; mutationOnly -> MUTATION_BOOTSTRAP; catalogOnly -> CATALOG_BOOTSTRAP; else -> BOOTSTRAP }, "melox-host.js")
             js.evaluate(script, "plugin.js")
             val account = data.getString("account") ?: "null"
             require(account.toByteArray(Charsets.UTF_8).size <= 4096)
@@ -108,7 +109,11 @@ class PluginIsolatedService : Service() {
             val qishuiSearch = data.getBoolean("qishuiSearch")
             val kugouPlaylist = data.getBoolean("kugouPlaylist")
             val qqOwnedMembers = data.getBoolean("qqOwnedMembers")
-            if (mutationOnly) {
+            if (localMutationOnly) {
+                require(method in setOf("createPlaylist","renamePlaylist","deletePlaylist","addTrackToPlaylist","removePlaylistMember","movePlaylistMember") &&
+                    accountJson == "null" && !data.getBoolean("catalogRead"))
+                js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson)","melox-local-playlist-call.js")
+            } else if (mutationOnly) {
                 require(method=="setFavorite" && !data.getBoolean("catalogRead"))
                 val alias=requireNotNull(data.getString("publicAccountAlias"))
                 require(alias.matches(Regex("[A-Za-z][A-Za-z0-9.-]{0,63}")))
@@ -162,6 +167,28 @@ class PluginIsolatedService : Service() {
         const val LOG = 5
         const val CANCEL = 6
         const val MAX_BYTES = 128 * 1024
+        // No host.storage/localMedia.playlist/HTTP/catalogRead; only the original Local write.
+        private val LOCAL_MUTATION_BOOTSTRAP = """
+            (() => {
+                let seq=0,pending=null;
+                globalThis.__settle=(id,r)=>{if(!pending||id!==seq)return;const p=pending;pending=null;
+                    r.ok?p.resolve(r.value):p.reject({code:'WRITE_OUTCOME_UNKNOWN'});};
+                globalThis.__invoke=(method,args)=>{
+                    const localMedia=Object.freeze({indexMutation:input=>new Promise((resolve,reject)=>{
+                        if(pending||seq>=2||input?.phase!==(seq===0?'prepare':'commit')){
+                            reject({code:'PERMISSION_DENIED'});return;
+                        }
+                        ++seq;pending={resolve,reject};__http(seq,JSON.stringify({operation:'localMedia.indexMutation',input}));
+                    })});
+                    const host=Object.freeze({apiVersion:2,platform:'android',localMedia});
+                    Promise.resolve().then(()=>{
+                        const fn=Object.getOwnPropertyDescriptor(globalThis.meloxPlugin,method)?.value;
+                        if(typeof fn!=='function')throw {code:'UNSUPPORTED_OPERATION'};
+                        return fn(...args,host);
+                    }).then(()=>__finish(false,'null'),()=>__finish(true,'{}'));
+                };
+            })();
+        """.trimIndent()
         private val MUTATION_BOOTSTRAP = """
             (() => {
               let pending, used=false;
