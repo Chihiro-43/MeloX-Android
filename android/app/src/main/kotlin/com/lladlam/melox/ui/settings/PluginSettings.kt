@@ -1,5 +1,8 @@
 package com.lladlam.melox.ui.settings
 
+import androidx.compose.ui.res.stringResource
+import com.lladlam.melox.R
+
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -346,14 +349,14 @@ internal fun PluginSettings() {
     Column(Modifier.fillMaxWidth()) {
         MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
             MeloXIosListRow(
-                title = "导入 / 更新插件包",
-                detail = if (busy) "处理中…" else "选择文件",
+                title = stringResource(R.string.settings_ui_import),
+                detail = if (busy) stringResource(R.string.settings_ui_busy) else stringResource(R.string.settings_ui_choose),
                 onClick = if (busy) null else ({ importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }),
                 showTopSeparator = false,
             )
             if (plugins.isEmpty()) {
                 MeloXIosListRow(
-                    title = "还没有安装插件",
+                    title = stringResource(R.string.settings_ui_empty),
                     showTopSeparator = true,
                 )
             } else {

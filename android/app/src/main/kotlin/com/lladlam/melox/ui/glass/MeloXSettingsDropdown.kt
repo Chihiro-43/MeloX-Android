@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -166,6 +167,7 @@ private fun <T> MeloXPopupSelector(
     ) { openMenu ->
         Row(
             Modifier
+                .widthIn(max = 168.dp)
                 .clickable(
                     enabled = enabled,
                     interactionSource = null,
@@ -178,6 +180,8 @@ private fun <T> MeloXPopupSelector(
         ) {
             Text(
                 value,
+                modifier = Modifier.weight(1f, fill = false),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 style = MeloXTypography.body.inheritAmbientFamily(),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )

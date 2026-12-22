@@ -266,7 +266,7 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
     FloatingLyrics("悬浮窗歌词", R.string.settings_route_floating),
     StatusBarLyrics("状态栏歌词", R.string.settings_route_status_bar),
     RearDisplay("背屏控制"),
-    Plugins("音乐源插件"),
+    Plugins("音乐源插件", R.string.settings_ui_plugins),
     ContentFeatures("功能模块", R.string.settings_route_features),
     Blocklist("屏蔽管理"),
     Recognition("听歌识曲", R.string.settings_route_recognition),
@@ -275,7 +275,7 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
     KugouLiteVip("签到领会员"),
     Content("内容", R.string.settings_route_content),
     Storage("存储管理", R.string.settings_route_storage),
-    NetworkUsage("网络用量"),
+    NetworkUsage("网络用量", R.string.settings_ui_network),
     PlaylistMigration("歌单迁移", R.string.playlist_migration_title),
     TabLayout("页面与标签栏", R.string.settings_route_tabs),
     General("通用", R.string.settings_route_general),
@@ -2568,12 +2568,6 @@ private fun PlayerAppearanceSettings(context: android.content.Context, source: M
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
         )
     }
-    Text(
-        stringResource(R.string.settings_page_appearance),
-        fontSize = 13.sp,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f),
-        modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
-    )
     SettingsGlassGroup {
         MeloXSettingsDropdown(
             title = stringResource(R.string.settings_page_appearance),
@@ -2621,10 +2615,10 @@ private fun PlayerAppearanceSettings(context: android.content.Context, source: M
     //   MeloXNowPlayingCoreControls 的 Column），进度条/走带位置不动、底部三键仍贴底。
     SettingsToggleRow(
         context,
-        "显示音量条",
+        stringResource(R.string.settings_show_volume_slider),
         "playback_show_volume_slider",
         true,
-        "关闭后播放页将隐藏音量条，版面自动留白适配。",
+        stringResource(R.string.settings_show_volume_slider_note),
     )
     Spacer(Modifier.height(18.dp))
     // 独立的「展开 / 收起动画」分类：与背景、玻璃等外观项并列，
@@ -4044,12 +4038,12 @@ private fun NetworkUsageSettings(context: android.content.Context) {
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val labels = listOf(
-        MeloXNetworkCategory.Playback to ("播放歌曲" to MeloXSymbol.MusicNote),
-        MeloXNetworkCategory.Prefetch to ("预下载" to MeloXSymbol.ArrowDown),
-        MeloXNetworkCategory.Download to ("本地下载" to MeloXSymbol.Download),
-        MeloXNetworkCategory.Lyrics to ("歌词" to MeloXSymbol.Quote),
-        MeloXNetworkCategory.Artwork to ("封面" to MeloXSymbol.Sparkles),
-        MeloXNetworkCategory.Other to ("其他" to MeloXSymbol.Devices),
+        MeloXNetworkCategory.Playback to (stringResource(R.string.settings_ui_play) to MeloXSymbol.MusicNote),
+        MeloXNetworkCategory.Prefetch to (stringResource(R.string.settings_ui_prefetch) to MeloXSymbol.ArrowDown),
+        MeloXNetworkCategory.Download to (stringResource(R.string.settings_ui_download) to MeloXSymbol.Download),
+        MeloXNetworkCategory.Lyrics to (stringResource(R.string.settings_ui_lyrics) to MeloXSymbol.Quote),
+        MeloXNetworkCategory.Artwork to (stringResource(R.string.settings_ui_art) to MeloXSymbol.Sparkles),
+        MeloXNetworkCategory.Other to (stringResource(R.string.settings_ui_other) to MeloXSymbol.Devices),
     )
 
     fun refresh() {
@@ -4069,22 +4063,22 @@ private fun NetworkUsageSettings(context: android.content.Context) {
     Box(Modifier.fillMaxWidth().meloXContentSurface(MeloXShapes.largeCard).padding(20.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             MeloXSymbolIcon(MeloXSymbol.RadioWaves, Modifier.size(30.dp), MaterialTheme.colorScheme.onSurface)
-            Text("今日流量", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
+            Text(stringResource(R.string.settings_ui_today), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
             Text(formatBytes(todayTotal), fontSize = 34.sp, fontWeight = FontWeight.Bold)
             Text(
-                "累计 ${formatBytes(allTimeTotal)}",
+                stringResource(R.string.settings_ui_all, formatBytes(allTimeTotal)),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .50f),
             )
             Text(
-                "统计自安装起，含播放、预下载、本地下载、歌词与封面；缓存命中的复用流量不计入。",
+                stringResource(R.string.settings_ui_note),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .50f),
             )
         }
     }
     Spacer(Modifier.height(18.dp))
-    Text("今日明细", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
+    Text(stringResource(R.string.settings_ui_details), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
     Spacer(Modifier.height(8.dp))
     SettingsGlassGroup {
         labels.forEachIndexed { index, (category, meta) ->
@@ -4097,7 +4091,7 @@ private fun NetworkUsageSettings(context: android.content.Context) {
         }
     }
     Spacer(Modifier.height(14.dp))
-    Text("累计", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
+    Text(stringResource(R.string.settings_ui_total), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
     Spacer(Modifier.height(8.dp))
     SettingsGlassGroup {
         labels.forEachIndexed { index, (category, meta) ->
@@ -4110,10 +4104,10 @@ private fun NetworkUsageSettings(context: android.content.Context) {
         }
     }
     Spacer(Modifier.height(14.dp))
-    SettingsActionButton("刷新") { refresh() }
-    SettingsActionButton("清空统计") {
+    SettingsActionButton(stringResource(R.string.settings_ui_refresh)) { refresh() }
+    SettingsActionButton(stringResource(R.string.settings_ui_reset)) {
         MeloXNetworkUsage.reset(context)
-        message = "已清空网络用量统计"
+        message = context.getString(R.string.settings_ui_cleared)
         refresh()
     }
     message?.let { text ->
@@ -4477,7 +4471,7 @@ fun MeloXRecognitionPanel(context: android.content.Context) {
         mutableStateOf(MeloXSettingsPreferences.string(context, "recognition_duration", "6").toIntOrNull() ?: 6)
     }
     var working by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("靠近声源后开始识别") }
+    var status by remember { mutableStateOf(context.getString(R.string.settings_recognition_ready)) }
     var error by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<SongRecognitionResult>>(emptyList()) }
     var recognitionJob by remember { mutableStateOf<Job?>(null) }
@@ -4496,7 +4490,7 @@ fun MeloXRecognitionPanel(context: android.content.Context) {
             if (duration != 0) results = emptyList()
             try {
                 if (duration == 0) {
-                    status = "正在持续识别；点击停止结束"
+                    status = context.getString(R.string.settings_recognition_continuous)
                     while (isActive) {
                         val found = client.recognize(9)
                         if (found.isNotEmpty()) {
@@ -4504,16 +4498,16 @@ fun MeloXRecognitionPanel(context: android.content.Context) {
                         }
                     }
                 } else {
-                    status = "正在聆听 ${duration} 秒…"
+                    status = context.getString(R.string.settings_recognition_listening, duration)
                     val found = client.recognize(duration)
                     results = found
-                    status = if (found.isEmpty()) "没有识别到歌曲，请靠近声源后重试" else "识别完成"
+                    status = context.getString(if (found.isEmpty()) R.string.settings_recognition_none else R.string.settings_recognition_done)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                status = if (results.isEmpty()) "识别已停止" else "已停止，保留识别结果"
+                status = context.getString(if (results.isEmpty()) R.string.settings_recognition_stopped else R.string.settings_recognition_stopped_kept)
             } catch (failure: Throwable) {
-                error = failure.message ?: "听歌识曲失败"
-                status = "无法完成识别"
+                error = failure.message ?: context.getString(R.string.settings_recognition_failed)
+                status = context.getString(R.string.settings_recognition_incomplete)
             } finally {
                 working = false
             }
@@ -4559,7 +4553,7 @@ fun MeloXRecognitionPanel(context: android.content.Context) {
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (!granted) {
-            error = "没有麦克风权限；请在系统设置中允许 MeloX 使用麦克风。"
+            error = context.getString(R.string.settings_recognition_mic_denied)
             pendingProjection = false
         } else if (pendingProjection) {
             pendingProjection = false
@@ -4596,7 +4590,7 @@ fun MeloXRecognitionPanel(context: android.content.Context) {
         }
     }
     Spacer(Modifier.height(8.dp))
-    SettingsActionButton("使用系统音频识别（录屏）") {
+    SettingsActionButton(stringResource(R.string.settings_recognition_system_audio)) {
         if (working) {
             recognitionJob?.cancel()
         } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || projectionManager == null) {
@@ -4609,7 +4603,7 @@ fun MeloXRecognitionPanel(context: android.content.Context) {
         }
     }
     Text(
-        "使用系统音频识别时会请求录屏授权，不会保存录屏内容。",
+        stringResource(R.string.settings_recognition_system_audio_note),
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = .46f),
         fontSize = 12.sp,
@@ -4689,22 +4683,22 @@ private fun RemoteConfigSettings() {
             stringResource(R.string.settings_remote_access),
             githubRouting.effectiveRoute()?.takeIf { githubRouting.selectedSource() == MeloXGitHubSource.Auto }
                 ?.let { "${it.source.label}（${it.latencyMs}ms）" }
-                ?: githubRouting.selectedSource().label,
+                ?: if (githubRouting.selectedSource() == MeloXGitHubSource.Auto) stringResource(R.string.settings_about_source_auto) else githubRouting.selectedSource().label,
         )
         RemoteConfigStatusLine(stringResource(R.string.settings_remote_key), status.keyId ?: stringResource(R.string.settings_remote_builtin_key))
         RemoteConfigStatusLine(stringResource(R.string.settings_remote_last_check), formatRemoteConfigTime(status.lastCheckedAtEpochMs))
         RemoteConfigStatusLine(stringResource(R.string.settings_remote_last_update), formatRemoteConfigTime(status.lastUpdatedAtEpochMs))
         RemoteConfigStatusLine(
             stringResource(R.string.settings_remote_breakers),
-            status.config.disabledCapabilities.takeIf(Set<String>::isNotEmpty)?.joinToString("、") ?: "无",
+            status.config.disabledCapabilities.takeIf(Set<String>::isNotEmpty)?.joinToString("、") ?: stringResource(R.string.settings_remote_none),
         )
         RemoteConfigStatusLine(stringResource(R.string.settings_remote_fallback_order), status.config.fallback.order.joinToString(" → "))
         RemoteConfigStatusLine(stringResource(R.string.settings_remote_timeout), "${status.config.fallback.timeoutMs} ms")
-        RemoteConfigStatusLine("热更新", hotUpdateSummary())
+        RemoteConfigStatusLine(stringResource(R.string.settings_ui_hot), hotUpdateSummary())
     }
     status.error?.let { error ->
         Spacer(Modifier.height(12.dp))
-        SettingsInfoCard("最近检查失败：$error\n已继续使用上一次有效配置或内置默认值。")
+        SettingsInfoCard(stringResource(R.string.settings_remote_check_failed, error))
     }
     Spacer(Modifier.height(12.dp))
     SettingsActionButton(
@@ -4735,16 +4729,14 @@ private fun hotUpdateSummary(): String {
     val scripts by com.lladlam.melox.core.remoteconfig.MeloXHotScripts.scripts.collectAsState()
     val rules by com.lladlam.melox.core.remoteconfig.MeloXHotRules.rules.collectAsState()
     val neteaseStrategy = com.lladlam.melox.core.remoteconfig.MeloXHotStrategies.value("netease_playback")
-    return buildString {
-        append("文案 ").append(text.values.sumOf { it.size })
-        append(" · 颜色 ").append(colors.size)
-        append(" · 脚本 ").append(scripts.size)
-        append(" · 后缀 ").append(rules.searchTitleStripSuffixes.size)
-        append(" · 网易云 ").append(neteaseStrategy)
-        val overridden = text.values.sumOf { it.size } + colors.size + scripts.size +
-            rules.searchTitleStripSuffixes.size
-        if (overridden == 0 && neteaseStrategy == "v1") append("（未覆盖）")
-    }
+    val strings = text.values.sumOf { it.size }
+    val suffixes = rules.searchTitleStripSuffixes.size
+    val summary = stringResource(
+        R.string.settings_ui_summary, strings, colors.size, scripts.size, suffixes, neteaseStrategy,
+    )
+    return if (strings + colors.size + scripts.size + suffixes == 0 && neteaseStrategy == "v1") {
+        summary + " · " + stringResource(R.string.settings_ui_defaults)
+    } else summary
 }
 
 @Composable
@@ -4758,8 +4750,9 @@ private fun RemoteConfigStatusLine(title: String, value: String) {
     }
 }
 
+@Composable
 private fun formatRemoteConfigTime(value: Long): String = if (value <= 0L) {
-    "尚未"
+    stringResource(R.string.settings_remote_not_yet)
 } else {
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(value))
 }
@@ -4825,7 +4818,7 @@ private fun AboutSettings(context: android.content.Context) {
             Column(Modifier.padding(18.dp)) {
             Text("MeloX Android", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                "版本 ${MeloXVersion.display} · MeloX 的 Android 原生迁移版。",
+                stringResource(R.string.settings_about_version, MeloXVersion.display),
                 modifier = Modifier
                     .padding(top = 7.dp)
                     .clickable {
@@ -4847,7 +4840,7 @@ private fun AboutSettings(context: android.content.Context) {
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "首页、音乐库、歌手页及部分界面组件来自 Sonify 开源项目（GPL-3.0）：https://github.com/XiaoZhi0729/Sonify",
+                stringResource(R.string.settings_about_sonify),
                 modifier = Modifier.padding(top = 5.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f),
                 fontSize = 13.sp,
