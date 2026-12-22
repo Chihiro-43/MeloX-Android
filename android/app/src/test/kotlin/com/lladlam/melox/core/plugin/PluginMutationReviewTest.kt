@@ -49,11 +49,13 @@ class PluginMutationReviewTest {
             override val binding=b;override val arguments=mapOf("id" to "target","favorite" to false)
             override fun isCurrent()=current;override fun dispatchOnce():Boolean{sends++;return true}
         }
-        val r=open();bytes.fill(0)
-        assertTrue(runCatching{r.confirm(expectedPublisher,b.copy(accountRevision="wrong"),port.arguments,port)}.isFailure)
-        assertTrue(runCatching{r.confirm(expectedPublisher,b,mapOf("id" to "other","favorite" to false),port)}.isFailure)
-        val trial=r.confirm(expectedPublisher,b,port.arguments,port)
-        assertTrue(runCatching{r.confirm(expectedPublisher,b,port.arguments,port)}.isFailure)
+        val r=open();val reopened=open();bytes.fill(0)
+        val gesture=PluginScopedMutation.Ticket.fromExplicitConsent(b,port.arguments)
+        assertTrue(runCatching{r.confirm(expectedPublisher,b.copy(accountRevision="wrong"),port.arguments,gesture,port)}.isFailure)
+        assertTrue(runCatching{r.confirm(expectedPublisher,b,mapOf("id" to "other","favorite" to false),gesture,port)}.isFailure)
+        val trial=r.confirm(expectedPublisher,b,port.arguments,gesture,port)
+        assertTrue(runCatching{r.confirm(expectedPublisher,b,port.arguments,gesture,port)}.isFailure)
+        assertTrue(runCatching{reopened.confirm(expectedPublisher,b,port.arguments,gesture,port)}.isFailure)
         val msg=JSONObject().put("operation","catalogMutate").put("id",scope.operation).put("args",JSONObject(port.arguments))
         assertTrue(runCatching{trial.onMessage(JSONObject(msg.toString()).put("operation","catalogRead"))}.isFailure)
         trial.onMessage(msg);assertEquals(1,sends);assertTrue(trial.onClosed(true).getJSONObject("data").getBoolean("committed"))

@@ -15,13 +15,12 @@ internal class PluginMutationReview private constructor(
     val publisher get()=verified.publisher
     private val consumed=AtomicBoolean()
     /** Native confirmation displays exact target/value/account revision/action; only then is a fresh ticket issued. */
-    fun confirm(shownPublisher:String, shown:PluginScopedMutation.Binding, shownArgs:Map<String,Any>, port:PluginScopedMutation.Port):Trial {
+    fun confirm(shownPublisher:String, shown:PluginScopedMutation.Binding, shownArgs:Map<String,Any>, gesture:PluginScopedMutation.Ticket, port:PluginScopedMutation.Port):Trial {
         require(shownPublisher==pinnedPublisher && publisher==pinnedPublisher && scope==independentlyReviewedScope &&
-            action==shown && shown.scope==scope && shownArgs==arguments && port.binding==action && port.arguments==arguments)
+            action==shown && shown.scope==scope && shownArgs==arguments && gesture.binding==shown && gesture.arguments==arguments && port.binding==action && port.arguments==arguments)
         check(currentAction() && port.isCurrent()) { "PERMISSION_DENIED" }
         check(consumed.compareAndSet(false,true)) { "PERMISSION_DENIED" }
-        val ticket=PluginScopedMutation.Ticket.fromExplicitConsent(action,arguments)
-        return Trial(verified.script,PluginScopedMutation.open(2,action,ticket,port,currentAction))
+        return Trial(verified.script,PluginScopedMutation.open(2,action,gesture,port,currentAction))
     }
     /** Deliberately no entry to catalog/HTTP. A future dedicated IPC worker must finish through the host gate. */
     class Trial internal constructor(val script:String,private val gate:PluginScopedMutation) {
