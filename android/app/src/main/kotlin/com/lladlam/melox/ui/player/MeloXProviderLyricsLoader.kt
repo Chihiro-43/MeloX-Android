@@ -234,9 +234,9 @@ internal object MeloXProviderLyricsLoader {
         // Every source — built-in or plugin — now flows through the same cached
         // pipeline below, so translation policy, script conversion and AutoSync
         // scheduling apply uniformly.
-        val localRecord = if (isLocalSource(resourceId.sourceId)) {
-            LocalMusicRepository(appContext).track(resourceId.value)
-        } else null
+        val localRecord = readNativeLyricsRecord(resourceId) { key ->
+            LocalMusicRepository(appContext).track(key)
+        }
         // Local has no independent online lyric catalog. Always use the common
         // AMLL -> QQ -> NetEase -> persisted-local chain, even when automatic
         // selection is disabled for ordinary provider tracks.
@@ -609,7 +609,9 @@ internal object MeloXProviderLyricsLoader {
         snapshot: LyricTrackSnapshot,
     ): PreparedRecognitionAudio? {
         if (isLocalSource(snapshot.resourceId.sourceId)) {
-            val record = LocalMusicRepository(appContext).track(snapshot.resourceId.value) ?: return null
+            val record = readNativeLyricsRecord(snapshot.resourceId) { key ->
+                LocalMusicRepository(appContext).track(key)
+            } ?: return null
             val uri = Uri.parse(record.contentUri)
             return PreparedRecognitionAudio(
                 uri = uri,
@@ -1507,8 +1509,9 @@ internal object MeloXProviderLyricsLoader {
                 id.value.takeIf(String::isNotBlank)?.let(AmlldbLyricQuery::Spotify)
             id.sourceId.builtIn == MusicSource.AppleMusic ->
                 id.value.takeIf(String::isNotBlank)?.let(AmlldbLyricQuery::AppleMusic)
-            isLocalSource(id.sourceId) -> LocalMusicRepository(appContext).track(id.value)
-                ?.recognizedNeteaseId
+            isLocalSource(id.sourceId) -> readNativeLyricsRecord(id) { key ->
+                LocalMusicRepository(appContext).track(key)
+            }?.recognizedNeteaseId
                 ?.let(AmlldbLyricQuery::Netease)
             else -> null
         }
