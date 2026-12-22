@@ -82,6 +82,10 @@ class LocalPlaylistMutationTest {
         visible=true;assertTrue(runCatching { p2.exchange(commit(add,report2)) }.isFailure)
         assertTrue(runCatching { bind("deletePlaylist",listOf("melox_unified_favorites")) }.isFailure)
         assertTrue(runCatching { bind("addTrackToPlaylist",listOf(JSONObject().put("id",c).put("source","plugin:org.other.local"),"list")) }.isFailure)
+        val cancelled=bind("deletePlaylist",listOf("list")); val del=intent("deletePlaylist","playlistId" to "list")
+        val receipt=cancelled.exchange(prep(del)); live=false
+        assertTrue(runCatching { cancelled.exchange(commit(del,receipt)) }.isFailure)
+        live=true;assertTrue(runCatching { cancelled.exchange(commit(del,receipt)) }.isFailure)
         val dup=bind("removePlaylistMember",listOf("list",a))
         assertTrue(runCatching { dup.exchange(prep(intent("removePlaylistMember","playlistId" to "list","member" to JSONObject().put("fileKey",a)))) }.isFailure)
     }

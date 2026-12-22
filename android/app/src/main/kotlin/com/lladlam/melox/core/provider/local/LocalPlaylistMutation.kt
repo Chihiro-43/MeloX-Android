@@ -21,10 +21,12 @@ internal class LocalPlaylistMutation(
     private var consumed = false
 
     @Synchronized fun exchange(request: JSONObject): JSONObject {
-        check(!consumed && active() && clock() - opened in 0L..30_000_000_000L) { "CANCELLED" }
+        check(!consumed) { "CANCELLED" }
         val phase = request.opt("phase")
         val prepare = phase == "prepare"
         if (!prepare) { check(phase == "commit") { "INVALID_ARGUMENT" }; consumed = true }
+        // A commit attempted during cancellation/revocation cannot be replayed after a regrant.
+        check(active() && clock() - opened in 0L..30_000_000_000L) { "CANCELLED" }
         require(fields(request) == if (prepare) setOf("phase","intent") else setOf("phase","intent","lease","generation")) { "INVALID_ARGUMENT" }
         check(equal(intent,request.opt("intent"))) { "PERMISSION_DENIED" }
         if (!prepare) check(request.opt("lease") == lease && request.opt("generation") == generation) { "CONFLICT" }
