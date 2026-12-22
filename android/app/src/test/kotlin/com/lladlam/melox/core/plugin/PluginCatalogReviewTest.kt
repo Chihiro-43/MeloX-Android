@@ -198,4 +198,21 @@ class PluginCatalogReviewTest {
             assertFalse(fresh.current());assertFalse(f.exists());assertEquals(0,constructed)
         } finally { root.deleteRecursively() }
     }
+    @Test fun nativeDirectoryRequiresIndependentExactRulesAndNeverTrustsAnotherReviewInstance() {
+        val bytes=archive(manifest,signed=true)
+        val default=PluginCatalogDirectory.shipping.inspect(bytes)
+        assertFalse(default.ready);assertTrue(default.explain().contains("仅可查看"))
+        assertTrue(default.explain().contains(expectedPublisher))
+        val pkg=default.review.candidate;val s=default.review.requested.grants.single();var nativeCurrent=true
+        val registration=CatalogAdapterRegistration(s){_,_->error("preview cannot construct an adapter")}
+        val rule=CatalogDirectoryRule(registration,"fixture only","none")
+        fun directory(pub:String)=PluginCatalogDirectory(listOf(CatalogDirectoryPin(s.source,pkg.archiveSha256,pub,listOf(rule)){nativeCurrent}))
+        assertFalse(directory("b".repeat(64)).inspect(bytes).ready)
+        val approved=directory(expectedPublisher);val inspection=approved.inspect(bytes)
+        assertTrue(inspection.ready);assertTrue(inspection.explain().contains("fixture only"))
+        assertTrue(approved.existing(inspection.review).ready)
+        val sameBytesOtherReview=PluginCatalogReview.openRegistered(bytes,listOf(registration),expectedPublisher)
+        assertFalse(approved.existing(sameBytesOtherReview).ready)
+        nativeCurrent=false;assertFalse(inspection.ready);assertFalse(approved.existing(inspection.review).ready)
+    }
 }

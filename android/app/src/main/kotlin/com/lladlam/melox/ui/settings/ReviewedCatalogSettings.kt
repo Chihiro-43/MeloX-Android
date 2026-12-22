@@ -65,7 +65,9 @@ internal fun ReviewedCatalogSettings(manager:PluginManager,picked:ByteArray?,onC
                     TextButton(enabled=!busy,onClick={deleting=null;act("已删除禁用包。"){it.forget(del);null}}){Text("确认删除并撤销")}
                 } else if(s!=null) {
                     SelectionContainer {Text(s.inspection.explain(),style=MaterialTheme.typography.bodySmall)}
-                    if(s.staged) {
+                    val expiredScreen=s.staged && sessions[s.inspection.review.candidate.manifest.sourceId]!==s.expected
+                    if(expiredScreen)Text("这个会话已被撤销、到期或替换，请返回管理列表。")
+                    else if(s.staged) {
                         Text(if(s.enabled)"当前状态：本会话已启用" else "当前状态：已暂存，未启用")
                         if(!s.enabled) {
                             Text("启用仅适用于当前 Android 用户和上列全部读取范围，最长 30 分钟。不会保存包或在重启后自动启用。")

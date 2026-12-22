@@ -10,31 +10,36 @@ import com.lladlam.melox.core.music.model.SourceId
 internal class PluginCatalogSettingsController(private val manager:PluginManager,private val shelf:PluginRetainedCatalog,
     private val owner:CatalogOwner,private val directory:PluginCatalogDirectory) {
     class Selection internal constructor(val inspection:PluginCatalogDirectory.Inspection,internal val bytes:ByteArray?,
-        internal val handle:PluginCatalogSessionInstall?,val enabled:Boolean=false) {
+        internal val handle:PluginCatalogSessionInstall?,internal val expected:PluginManager.State?=null) {
+        val enabled get()=expected?.status==PluginManager.Status.Enabled
         val canSave get()=bytes!=null && handle!=null && !enabled
         val staged get()=handle!=null
     }
     fun inspect(bytes:ByteArray):Selection {
         val frozen=bytes.copyOf();return Selection(directory.inspect(frozen),frozen,null)
     }
+    private fun state(h:PluginCatalogSessionInstall):PluginManager.State {
+        val st=requireNotNull(manager.plugins.value[h.review.candidate.manifest.sourceId])
+        require(manager.reviewedSession(st,owner)===h);return st
+    }
     private fun bound(ins:PluginCatalogDirectory.Inspection) = CatalogOwner(owner.fingerprint) { owner.current() && ins.ready }
     fun stage(s:Selection):Selection {
         require(s.handle==null && s.inspection.ready)
         val handle=manager.stageReviewedCatalog(s.inspection.review,bound(s.inspection))
-        return Selection(s.inspection,s.bytes,handle)
+        return Selection(s.inspection,s.bytes,handle,state(handle))
     }
     fun current(expected:PluginManager.State):Selection? {
         val h=manager.reviewedSession(expected,owner)?:return null
-        return Selection(directory.existing(h.review),null,h,expected.status==PluginManager.Status.Enabled)
+        return Selection(directory.existing(h.review),null,h,expected)
     }
     fun enable(s:Selection):Selection {
         val h=requireNotNull(s.handle);val ins=s.inspection;val r=ins.review
         require(!s.enabled && h.review===r && ins.ready && owner.current())
         manager.enableReviewedCatalog(h,r.candidate.archiveSha256,requireNotNull(r.expectedPublisher),r.requested)
-        return Selection(ins,null,h,true)
+        return Selection(ins,null,h,state(h))
     }
     fun revoke(s:Selection) {
-        require(owner.current());s.handle?.let { require(it.ownerFingerprint==owner.fingerprint);manager.revokeReviewedCatalog(it) }
+        require(owner.current());s.handle?.let { require(it.ownerFingerprint==owner.fingerprint && state(it)===s.expected);manager.revokeReviewedCatalog(it) }
     }
     fun retain(s:Selection) {
         val h=requireNotNull(s.handle);val ins=s.inspection;val r=ins.review
@@ -53,7 +58,7 @@ internal class PluginCatalogSettingsController(private val manager:PluginManager
             directory.inspect(bytes).also { require(it.ready);accepted.set(it) }.review
         }
         val inspection=requireNotNull(accepted.get());require(handle.review===inspection.review)
-        return Selection(inspection,null,handle)
+        return Selection(inspection,null,handle,state(handle))
     }
     companion object {
         fun forApp(context:Context,manager:PluginManager):PluginCatalogSettingsController {

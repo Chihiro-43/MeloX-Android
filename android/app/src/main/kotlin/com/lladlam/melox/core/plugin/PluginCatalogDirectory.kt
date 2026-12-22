@@ -16,6 +16,9 @@ internal class CatalogDirectoryPin(val source:String,val archive:String,val publ
 /** Store one review per immutable source+archive. A signature alone is not an execution policy. */
 internal class PluginCatalogDirectory(pins:List<CatalogDirectoryPin> = emptyList()) {
     private val pins=pins.associateBy { it.source to it.archive }.also { require(it.size==pins.size) }
+    // Only the same independently constructed review may be resumed; do not lend matching
+    // labels to a different manager/trial review with different underlying adapters.
+    private val origins=java.util.WeakHashMap<PluginCatalogReview,CatalogDirectoryPin>()
     class Inspection internal constructor(val review:PluginCatalogReview,internal val pin:CatalogDirectoryPin?) {
         val ready:Boolean get()=review.readyForExplicitReview && pin!=null && review.requested.grants.isNotEmpty() &&
             pin.rules.map { it.registration.scope }.toSet()==review.requested.grants && runCatching(pin.current).getOrDefault(false)
@@ -38,11 +41,12 @@ internal class PluginCatalogDirectory(pins:List<CatalogDirectoryPin> = emptyList
         val frozen=bytes.copyOf();val parsed=PluginArchiveReader.inspect(frozen);require(parsed.manifest.apiVersion==2)
         val pin=pins[parsed.manifest.sourceId.value to parsed.archiveSha256]?.takeIf { it.publisher==parsed.publisher?.fingerprint && runCatching(it.current).getOrDefault(false) }
         val review=PluginCatalogReview.openRegistered(frozen,pin?.rules?.map { it.registration }.orEmpty(),pin?.publisher)
+        if(pin!=null)synchronized(origins){origins[review]=pin}
         return Inspection(review,pin)
     }
     fun existing(review:PluginCatalogReview):Inspection {
         val pkg=review.candidate
-        val pin=pins[pkg.manifest.sourceId.value to pkg.archiveSha256]?.takeIf { it.publisher==review.expectedPublisher && it.publisher==pkg.publisher?.fingerprint }
+        val pin=synchronized(origins){origins[review]}?.takeIf { it===pins[pkg.manifest.sourceId.value to pkg.archiveSha256] && it.publisher==review.expectedPublisher && it.publisher==pkg.publisher?.fingerprint }
         return Inspection(review,pin)
     }
     companion object {
