@@ -173,6 +173,29 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
             lease.fields["uin"].orEmpty(), lease.fields["qm_keyst"].orEmpty()).joinToString("\u0000").toByteArray())
     }
 
+    /** A generic playlist transfer cannot substitute a store/anonymous login for a bound
+     * upstream identity. Each invocation also uses this lease as its broker guard. */
+    internal fun transferWriteSession(): (() -> Boolean)? {
+        if (closed.get() || plugin.archiveSha256.isBlank()) return null
+        val policy = plugin.manifest.authentication
+        val vault = accounts
+        val expected = vault?.sessionStamp()
+        val lease = vault?.lease(plugin.archiveSha256)
+        val local = PluginCapability.LocalMedia in plugin.manifest.capabilities &&
+            plugin.manifest.networkDomains.isEmpty() && !plugin.manifest.usesLan && policy == null
+        val lanStamp = if (plugin.manifest.usesLan) lan.stamp() else null
+        val origin = lanStamp?.first
+        val lanToken = origin?.let(lan::credentialValue)
+        if (plugin.manifest.usesLan && (origin == null || lanStamp?.second.isNullOrBlank() || lanToken.isNullOrBlank())) return null
+        if (!local && !plugin.manifest.usesLan && policy == null) return null
+        if (policy != null && (lease == null || lease.policy != policy || expected.isNullOrBlank() ||
+                lease.selectionStamp != expected)) return null
+        fun active() = !closed.get() && vault?.sessionStamp() == expected && lease?.current?.invoke() != false &&
+            lease?.expiresAt?.let { it > System.currentTimeMillis() } != false &&
+            (lanStamp == null || lan.stamp() == lanStamp && origin != null && lan.credentialValue(origin) == lanToken)
+        return (::active).takeIf { active() }
+    }
+
     internal fun usesKugouPrivateLibrary(): Boolean = ReviewedKugouMedia.source(plugin.manifest, plugin.archiveSha256) != null &&
         PluginCapability.Playlists in plugin.manifest.capabilities && PluginCapability.UserLibrary in plugin.manifest.capabilities
 

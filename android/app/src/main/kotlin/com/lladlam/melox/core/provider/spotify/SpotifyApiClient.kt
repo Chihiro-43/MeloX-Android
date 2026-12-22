@@ -263,12 +263,12 @@ class SpotifyApiClient(
         Unit
     }
 
-    suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) = withContext(Dispatchers.IO) {
+    suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary, expected: SpotifySession? = null) = withContext(Dispatchers.IO) {
         require(track.id.source == MusicSource.Spotify && playlist.id.source == MusicSource.Spotify) {
             "只能将 Spotify 曲目添加到 Spotify 歌单"
         }
         val body = JSONObject().put("uris", JSONArray().put("spotify:track:${track.id.value}"))
-        request("POST", "playlists/${playlist.id.value}/items", body)
+        request("POST", "playlists/${playlist.id.value}/items", body, expectedSession = expected)
         Unit
     }
 
@@ -309,8 +309,8 @@ class SpotifyApiClient(
         return root
     }
 
-    suspend fun createPlaylist(name: String): MusicPlaylistSummary = withContext(Dispatchers.IO) {
-        val created = request("POST", "me/playlists", JSONObject().put("name", name.ifBlank { "New playlist" }))
+    suspend fun createPlaylist(name: String, expected: SpotifySession? = null): MusicPlaylistSummary = withContext(Dispatchers.IO) {
+        val created = request("POST", "me/playlists", JSONObject().put("name", name.ifBlank { "New playlist" }), expectedSession = expected)
         SpotifyJsonMapper.playlist(created)
             ?: MusicPlaylistSummary(MusicResourceId(MusicSource.Spotify, created.optString("id")), name)
     }

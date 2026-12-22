@@ -31,7 +31,7 @@ import com.lladlam.melox.core.music.model.MusicPlaylistDetail
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import java.util.UUID
 
-class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, AlbumCapability, ArtistCapability, SearchCapability, PlaybackCapability,
+class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.PlaylistTransferDestination, MusicProvider, CatalogSearchCapability, AlbumCapability, ArtistCapability, SearchCapability, PlaybackCapability,
     LocalAggregationCapability, FavoriteStateCapability, FavoriteTracksCapability, PlaylistCapability, PlaylistWriteCapability, PlaylistSyncCapability, LyricsCapability,
     com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability, com.lladlam.melox.core.music.provider.PlaylistReorderCapability {
     private val repository = LocalMusicRepository(context)
@@ -275,6 +275,31 @@ class LocalProvider(context: Context) : MusicProvider, CatalogSearchCapability, 
                 ?: LocalPlaylist(playlist.id.value, playlist.title)
             repository.savePlaylist(current.withTrack(track.id.value))
         }
+    }
+
+    override fun bindDestination(stillSelected: () -> Boolean): com.lladlam.melox.core.music.provider.TransferWriter? {
+        // Account-less local storage is pinned by source selection. When a plugin route is enabled
+        // it must bind its own writer; never switch an in-flight transfer to/from that route.
+        val route = LegacyLocalPlugin.playlists
+        route.initialize(appContext)
+        if (route.enabled.value) return null
+        val active = { stillSelected() && !route.enabled.value }
+        return com.lladlam.melox.core.music.provider.guardedTransferWriter(active, { title ->
+            repository.transaction {
+                check(active())
+                val row = LocalPlaylist(UUID.randomUUID().toString(), title.ifBlank { "本地歌单" })
+                repository.savePlaylist(row)
+                MusicPlaylistSummary(MusicResourceId(source, row.id), row.name, isEditable = true)
+            }
+        }, { track, destination ->
+            require(track.id.sourceId.builtIn == source && destination.id.sourceId.builtIn == source)
+            repository.transaction {
+                check(active() && !isUnifiedFavorites(destination))
+                val row = checkNotNull(repository.playlists().find { it.id == destination.id.value })
+                check(repository.track(track.id.value) != null)
+                repository.savePlaylist(row.withTrack(track.id.value))
+            }
+        })
     }
 
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary {

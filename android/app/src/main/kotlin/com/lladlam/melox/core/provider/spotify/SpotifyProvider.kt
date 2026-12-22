@@ -52,12 +52,24 @@ class SpotifyProvider(
     clientId: String,
     httpClient: OkHttpClient,
     private val playbackProviders: () -> List<MusicProvider>,
-) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability, DownloadCapability,
+) : com.lladlam.melox.core.music.provider.PlaylistTransferDestination, MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability, DownloadCapability,
     com.lladlam.melox.core.music.provider.LeasedFavoriteImports, FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
     AlbumCapability, ArtistCapability, LyricsCapability,
     LibraryCollectionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability,
     com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability,
     com.lladlam.melox.core.music.provider.PlaylistReorderCapability {
+    override fun bindDestination(stillSelected: () -> Boolean): com.lladlam.melox.core.music.provider.TransferWriter? {
+        val route = LegacySpotifyLibrary.edits
+        route.initialize(appContext)
+        if (route.enabled.value) return null
+        val before = SpotifySessionStore.read(appContext)
+        if (!before.isLoggedIn || before.accountId.isBlank() || before.needsRefresh()) return null
+        val active = { stillSelected() && !route.enabled.value && SpotifySessionStore.read(appContext) == before && !before.needsRefresh() }
+        return com.lladlam.melox.core.music.provider.guardedTransferWriter(active,
+            { name -> api.createPlaylist(name, before) },
+            { track, destination -> api.addTrackToPlaylist(track, destination, before) })
+    }
+
     override suspend fun selectedFavoriteImport() = LegacySpotifySearch.favoriteImport(appContext)
 
     override val allowsUniqueTrackRemovalWithoutMembers = true

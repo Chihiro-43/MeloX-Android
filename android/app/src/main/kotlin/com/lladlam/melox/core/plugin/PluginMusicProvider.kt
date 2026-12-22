@@ -13,7 +13,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Maps only versioned MeloX fields. Platform-specific conversion belongs in the script. */
 class PluginMusicProvider(val manifest: PluginManifest, private val runtime: PluginInvoker, internal val archiveDigest: String = "") :
-    MusicProvider, CommunityCapability, RecommendationCapability, LibraryHistoryCapability, SubscriptionStatusCapability, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
+    com.lladlam.melox.core.music.provider.PlaylistTransferDestination, MusicProvider, CommunityCapability, RecommendationCapability, LibraryHistoryCapability, SubscriptionStatusCapability, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
     PlaylistCatalogCapability, AlbumCapability, ArtistCapability, RankingCatalogCapability, HomeFeedCapability,
     UserLibraryCapability, LibraryCollectionCapability, FavoriteStateCapability, FavoriteToggleCapability, AuthenticationCapability, DownloadCapability,
     FallbackPlaybackCapability, PlaylistWriteCapability, PlaylistCreateCapability, PlaylistRenameCapability, PlaylistDeleteCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
@@ -221,6 +221,19 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             pageModel.copy(items = pageModel.items.map { it.copy(playlistWriteScope = ReviewedQQPlaylistWrite.rowScope(scope, it.id.value)) })
         }
     }
+    override fun bindDestination(stillSelected: () -> Boolean): com.lladlam.melox.core.music.provider.TransferWriter? {
+        if (!supports(MusicCapability.PlaylistCreate) || !supports(MusicCapability.PlaylistWrite)) return null
+        val host = runtime as? PluginRuntime ?: return null
+        val sameSession = host.transferWriteSession() ?: return null
+        // QQ writable membership is attested by a separate listing; a create response alone
+        // does not grant an add-member row scope. Never manufacture one here.
+        if (sourceId == ReviewedQQPlaylistWrite.binding.source) return null
+        val active = { stillSelected() && sameSession() }
+        return com.lladlam.melox.core.music.provider.guardedTransferWriter(active,
+            { title -> createPlaylist(title, active) },
+            { track, destination -> addTrackToPlaylist(track, destination, active) })
+    }
+
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary = createPlaylist(name, null)
 
     internal suspend fun createPlaylist(name: String, stillCurrent: (() -> Boolean)?): MusicPlaylistSummary {

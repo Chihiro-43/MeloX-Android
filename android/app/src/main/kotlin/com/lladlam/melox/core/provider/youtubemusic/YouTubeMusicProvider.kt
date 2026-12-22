@@ -74,7 +74,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class YouTubeMusicProvider(
     context: Context,
     private val httpClient: okhttp3.OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
-) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability,
+) : com.lladlam.melox.core.music.provider.PlaylistTransferDestination, MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability,
     DownloadCapability, FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
     AlbumCapability, ArtistCapability, HomeFeedCapability, LyricsCapability, RankingCatalogCapability,
     LibraryCollectionCapability, LibrarySessionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability {
@@ -270,6 +270,28 @@ class YouTubeMusicProvider(
     internal suspend fun rawArtists(page: Int, pageSize: Int,
         pin: YouTubeSessionStore.CatalogPin = YouTubeSessionStore.catalogPin(appContext), current: () -> Boolean = { true }): MusicPage<MusicArtistSummary> =
         libraryPage(page, pageSize, FOLLOWED_ARTISTS_BROWSE_ID, pin = pin, current = current) { (it as? ArtistItem)?.toArtistSummary() }
+
+    override fun bindDestination(stillSelected: () -> Boolean): com.lladlam.melox.core.music.provider.TransferWriter? {
+        val before = YouTubeSessionStore.read(appContext)
+        if (!before.isLoggedIn) return null
+        val generation = YouTubeSessionStore.revision.value
+        val active = { stillSelected() && YouTubeSessionStore.revision.value == generation && YouTubeSessionStore.read(appContext) == before }
+        return com.lladlam.melox.core.music.provider.guardedTransferWriter(active, { title ->
+            mutate(JSONObject().put("action", "create").put("name", title.ifBlank { "New playlist" }), before) {
+                check(active())
+                val id = YouTube.createPlaylist(it.getString("name"))
+                require(id.isNotBlank() && id != LIKED_SONGS_PLAYLIST_ID)
+                MusicPlaylistSummary(MusicResourceId(source, id), it.getString("name"), isEditable = true)
+            }
+        }, { track, destination ->
+            require(track.id.sourceId.builtIn == source && destination.id.sourceId.builtIn == source)
+            mutate(edit("append", destination).put("song", track.id.value), before) {
+                check(active())
+                YouTube.addToPlaylist(it.getString("playlist"), it.getString("song")).getOrThrow()
+                Unit
+            }
+        })
+    }
 
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary =
         mutate(JSONObject().put("action", "create").put("name", name.ifBlank { "New playlist" })) {

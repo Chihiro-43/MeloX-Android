@@ -80,7 +80,10 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
         val sourceProvider = registry[source]
         val sourceTransfer = (sourceProvider as? PlaylistTransferCapability)?.bindTransfer()
         val destinations = targets.associate { target -> target.id to registry[target.id]?.let { provider ->
-            provider to (provider as? PlaylistTransferCapability)?.bindTransfer()
+            val stillSelected = { unchanged(target.id) && registry[target.id] === provider }
+            val writer = attempt { (provider as? PlaylistTransferCapability)?.bindTransfer() ?:
+                (provider as? PlaylistTransferDestination)?.bindDestination(stillSelected) }
+            provider to writer
         } }
         for (playlist in playlists.distinctBy { it.id }) {
             currentCoroutineContext().ensureActive()
@@ -95,13 +98,13 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
                 var copied = 0
                 var unmatched = 0
                 val completed = tracks != null && attempt {
-                    val (provider, transfer) = checkNotNull(destinations[target.id])
-                    fun current() = sourceCurrent() && unchanged(target.id) && registry[target.id] === provider && transfer?.current() != false
+                    val (provider, writer) = checkNotNull(destinations[target.id])
+                    val transfer = checkNotNull(writer) { "目标不支持绑定账号的歌单迁移" }
+                    fun current() = sourceCurrent() && unchanged(target.id) && registry[target.id] === provider && transfer.current()
                     check(current())
                     val search = provider as SearchCapability
                     val matched = mutableMapOf<MusicResourceId, MusicTrack?>()
-                    val destination = transfer?.createDestination(playlist.title) ?:
-                        (provider as PlaylistCreateCapability).createPlaylist(playlist.title)
+                    val destination = transfer.createDestination(playlist.title)
                     check(current())
                     require(destination.id.sourceId == target.id)
                     for (track in tracks) {
@@ -123,8 +126,7 @@ internal class PlaylistMigration(context: Context, private val registry: MusicPr
                         }
                         currentCoroutineContext().ensureActive()
                         check(current())
-                        if (transfer != null) transfer.append(match, destination)
-                        else (provider as PlaylistWriteCapability).addTrackToPlaylist(match, destination)
+                        transfer.append(match, destination)
                         check(current())
                         copied++
                     }

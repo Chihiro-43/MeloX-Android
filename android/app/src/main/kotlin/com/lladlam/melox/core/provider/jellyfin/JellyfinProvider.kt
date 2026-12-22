@@ -48,7 +48,7 @@ class JellyfinProvider(
     private val sessionProvider: () -> JellyfinSession,
     httpClient: OkHttpClient,
     private val context: Context? = null,
-) : MusicProvider, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
+) : com.lladlam.melox.core.music.provider.PlaylistTransferDestination, MusicProvider, SearchCapability, PlaybackCapability, LyricsCapability, CatalogSearchCapability,
     ScopedCatalogTrackCollectionCapability, ScopedPlaylistCollectionCapability, UserLibraryCapability, FavoriteStateCapability, FavoriteToggleCapability, FavoriteTracksCapability,
     PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     private val api = JellyfinApiClient(httpClient)
@@ -403,6 +403,23 @@ class JellyfinProvider(
             check(sessionProvider() == session) { "Jellyfin 会话已切换" }
             api.post(session, "/Playlists/${playlist.id.value}/Items?Ids=${track.id.value}")
         }
+    }
+
+    override fun bindDestination(stillSelected: () -> Boolean): com.lladlam.melox.core.music.provider.TransferWriter? {
+        val app = context ?: return null
+        val route = LegacyJellyfinSearch.playlistWrites
+        route.initialize(app)
+        if (route.enabled.value) return null
+        val before = pinnedSession()
+        val active = { stillSelected() && !route.enabled.value && before.current() && sessionProvider() == before.session }
+        return com.lladlam.melox.core.music.provider.guardedTransferWriter(active, { title ->
+            toPlaylist(api.post(before.session, "/Playlists?Name=${java.net.URLEncoder.encode(title, "UTF-8")}"))
+        }, { track, destination ->
+            require(track.id.sourceId.builtIn == source && destination.id.sourceId.builtIn == source)
+            require(route.accepts(track.id.value) && route.accepts(destination.id.value))
+            api.post(before.session, "/Playlists/${destination.id.value}/Items?Ids=${track.id.value}")
+            Unit
+        })
     }
 
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary = withContext(Dispatchers.IO) {

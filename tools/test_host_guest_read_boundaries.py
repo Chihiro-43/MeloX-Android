@@ -54,10 +54,25 @@ class GuestReadBoundaryTest(unittest.TestCase):
         core = (ROOT / "core/music/provider/PlaylistMigration.kt").read_text()
         self.assertNotIn("Netease", core)
         self.assertNotIn("MusicSource.", core)
-        self.assertIn("transfer?.createDestination(playlist.title)", core)
-        self.assertIn("if (transfer != null) transfer.append(match, destination)", core)
+        self.assertIn("transfer.createDestination(playlist.title)", core)
+        self.assertIn("transfer.append(match, destination)", core)
         self.assertIn("unchanged(target.id)", core)
         adapter = (ROOT / "core/provider/netease/NeteasePlaylistTransfer.kt").read_text()
         self.assertIn("operations.createPlaylist(title, privatePlaylist = true)", adapter)
         self.assertIn("readCookie() == initial", adapter)
         self.assertEqual(adapter.count("operations.addSongToPlaylist("), 1)
+
+    def test_no_uncaptured_write_fallback_survives_in_migration(self):
+        core = (ROOT / "core/music/provider/PlaylistMigration.kt").read_text()
+        self.assertIn("val transfer = checkNotNull(writer)", core)
+        self.assertNotIn("(provider as PlaylistCreateCapability).createPlaylist(", core)
+        self.assertNotIn("(provider as PlaylistWriteCapability).addTrackToPlaylist(", core)
+        bindings = {
+            "spotify/SpotifyProvider": "api.createPlaylist(name, before)",
+            "jellyfin/JellyfinProvider": "api.post(before.session,",
+            "youtubemusic/YouTubeMusicProvider": 'put("name", title.ifBlank { "New playlist" }), before)',
+            "local/LocalProvider": "repository.transaction {",
+        }
+        for name, witness in bindings.items():
+            source = (ROOT / ("core/provider/" + name + ".kt")).read_text().split("override fun bindDestination", 1)[1]
+            self.assertIn(witness, source.split("override suspend fun", 1)[0])
