@@ -14,6 +14,8 @@ internal class LegacyProviderRegistration(
     val construct: LegacyProviderEnvironment.() -> MusicProvider,
     val playbackScope: (Context) -> String,
     val account: (Context) -> SourceAccountLifecycle,
+    val reviewedMediaAccount: ((Context) -> ReviewedMediaAccount)? = null,
+    val clearPlaybackAccount: ((Context) -> Unit)? = null,
 )
 
 internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistration>) {
@@ -22,6 +24,12 @@ internal class LegacyProviderCatalog(registrations: List<LegacyProviderRegistrat
 
     fun account(context: Context, source: MusicSource): SourceAccountLifecycle =
         entries.getValue(source).account(context)
+
+    fun reviewedMediaAccount(context: Context, source: MusicSource) = entries[source]?.reviewedMediaAccount?.invoke(context)
+
+    fun clearPlaybackAccounts(context: Context) {
+        entries.values.forEach { it.clearPlaybackAccount?.invoke(context) }
+    }
 
     fun factories(env: LegacyProviderEnvironment): Map<MusicSource, () -> MusicProvider> =
         entries.mapValues { (_, registration) -> { registration.construct(env) } }

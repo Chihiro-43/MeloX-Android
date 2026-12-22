@@ -1035,7 +1035,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 MeloXRemoteConfigPolicy.activeConfig(this@MeloXPlaybackService).fallback
             },
         )
-        val cookieProvider = { com.lladlam.melox.core.music.provider.PlaybackAccountStore.neteaseCookie(this@MeloXPlaybackService) }
+        val cookieProvider = { com.lladlam.melox.core.provider.netease.neteasePlaybackCookie(this@MeloXPlaybackService) }
         // 🔴 第三方脚本音源播放兜底（2026-10-20 恢复）。`c8465c2`（merge 上游 0.6.5 / fork public
         // upload）把 `ProviderPlaybackResolver` 的 lxUserPlayback 接线删了，官方失败时第三方脚本
         // 不再参与播放（只有歌词解析还在用 `LxUserPlaybackResolver`）。这里把延迟构造的 resolver

@@ -5,12 +5,6 @@ import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.*
 import com.lladlam.melox.core.plugin.PluginAccountVault
 import com.lladlam.melox.core.plugin.PluginMusicProvider
-import com.lladlam.melox.core.provider.bilibili.BilibiliDirectedTrafficPolicy
-import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
-import com.lladlam.melox.core.provider.bilibili.BilibiliSessionStore
-import com.lladlam.melox.core.provider.kugou.KugouSessionStore
-import com.lladlam.melox.core.provider.kuwo.KuwoSessionStore
-import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
 import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
 import kotlinx.coroutines.CancellationException
 
@@ -58,38 +52,10 @@ internal object ReviewedMediaRoutes {
     /** Stable task identity, not an authorization grant. Never persist raw session data. */
     fun taskScope(context: Context, source: MusicSource): String? {
         val route = bindings.firstOrNull { it.legacy == source }
-        val identity = when (source) {
-            MusicSource.Netease -> com.lladlam.melox.core.account.NeteaseSessionStore.parseCookie(
-                PlaybackAccountStore.neteaseCookie(context))["MUSIC_U"].orEmpty()
-            MusicSource.QQMusic -> PlaybackAccountStore.qqSession(context).let { "${it.uin}:${it.musicKey}" }
-            MusicSource.Kugou -> PlaybackAccountStore.kugouSession(context).let { "${it.userId}:${it.token}" }
-            MusicSource.KugouLite -> KugouSessionStore.readLite(context).let { "${it.userId}:${it.token}" }
-            MusicSource.Kuwo -> com.lladlam.melox.core.provider.kuwo.KuwoProviderRegistration.playbackSession(context).let { "${it.userId}:${it.token}" }
-            MusicSource.Qishui -> QishuiSessionStore.read(context).let { "${it.userId}:${it.sessionId}:${it.ticket}:${it.cookie}" }
-            MusicSource.Bilibili -> BilibiliSessionStore.read(context).let {
-                "${it.userId}:${it.sessData}:${BilibiliPlaybackAssociationStore.revision(context)}:${BilibiliDirectedTrafficPolicy.isActive(context)}"
-            }
-            MusicSource.Spotify -> com.lladlam.melox.core.provider.spotify.SpotifySessionStore.read(context).let {
-                if (it.accountId.isNotBlank()) "account:${it.accountId}" else "unverified:${it.accessToken}"
-            }
-            MusicSource.YouTubeMusic -> com.lladlam.melox.core.provider.youtubemusic.YouTubeSessionStore.authFingerprint(context)
-            else -> return null
-        }
+        val stamp = legacyProviderCatalog.reviewedMediaAccount(context, source)?.captureTaskStamp?.invoke() ?: return null
         route?.initialize(context)
         val selected = if (route != null && route.enabled.value) PluginAccountVault(context, route.source).sessionStamp().orEmpty() else ""
-        return com.lladlam.melox.core.plugin.PluginPackageTrust.sha256("${source.storageValue}\n$identity\n$selected".toByteArray())
-    }
-
-    private fun guest(context: Context, track: MusicTrack): Boolean = when (track.id.sourceId.builtIn) {
-        MusicSource.Netease -> PlaybackAccountStore.neteaseCookie(context).isBlank()
-        MusicSource.QQMusic -> PlaybackAccountStore.qqSession(context).let { it.cookie.isBlank() && it.musicKey.isBlank() }
-        MusicSource.Kugou -> PlaybackAccountStore.kugouSession(context).let { it.token.isBlank() && it.userId == 0L }
-        MusicSource.KugouLite -> KugouSessionStore.readLite(context).let { it.token.isBlank() && it.userId == 0L && it.auth.isBlank() }
-        MusicSource.Kuwo -> KuwoSessionStore.read(context).token.isBlank() &&
-            (!PlaybackAccountStore.isEnabled(context) || KuwoSessionStore.read(context, playback = true).token.isBlank())
-        MusicSource.Qishui -> !QishuiSessionStore.read(context).isLoggedIn
-        MusicSource.Bilibili -> BilibiliSessionStore.read(context).sessData.isBlank()
-        else -> false
+        return stamp(selected)
     }
 
     suspend fun resolve(context: Context, track: MusicTrack, quality: AudioQualityTier,
@@ -104,37 +70,14 @@ internal object ReviewedMediaRoutes {
         if (!route.approved(plugin.archiveDigest) || !plugin.supports(operation)) return null
         val vault = PluginAccountVault(context, route.source)
         val stamp = vault.sessionStamp()
-        val car = if (route.legacy == MusicSource.Qishui && stamp?.substringBefore('\n').isNullOrBlank())
-            QishuiSessionStore.read(context).takeIf { it.ticket.isNotBlank() } else null
-        val linked = if (stamp?.substringBefore('\n').isNullOrBlank()) null else {
-            if (route.legacy !in setOf(MusicSource.Netease, MusicSource.QQMusic, MusicSource.Bilibili, MusicSource.Kuwo, MusicSource.Kugou, MusicSource.KugouLite)) return null
-            val lease = vault.lease(plugin.archiveDigest) ?: return null
-            if (lease.linkedFingerprint == null || lease.policy != plugin.manifest.authentication) return null
-            lease
-        }
-        fun sameAccount(): Boolean {
-            if (car != null) return QishuiSessionStore.read(context) == car &&
-                (car.ticketExpiresAt <= 0L || car.ticketExpiresAt > System.currentTimeMillis())
-            if (linked == null) return guest(context, track)
-            if (route.legacy == MusicSource.Bilibili) return linked.current() &&
-                BilibiliSessionStore.read(context).sessData == linked.token
-            if (route.legacy in setOf(MusicSource.Kugou, MusicSource.KugouLite)) {
-                val s = if (route.legacy == MusicSource.Kugou) PlaybackAccountStore.kugouSession(context) else KugouSessionStore.readLite(context)
-                return linked.current() && s.userId.toString() == linked.fields["userid"] && s.token == linked.fields["token"] &&
-                    s.mid == linked.fields["mid"] && s.dfid.ifBlank { "-" } == linked.fields["dfid"]
-            }
-            if (route.legacy == MusicSource.Kuwo) {
-                val session = com.lladlam.melox.core.provider.kuwo.KuwoProviderRegistration.playbackSession(context)
-                // Public anti.s never receives login credentials; require parity with the chosen legacy account anyway.
-                return linked.current() && session.userId == linked.fields["uid"] && session.token == linked.fields["loginSid"]
-            }
-            if (route.legacy == MusicSource.QQMusic) {
-                val session = PlaybackAccountStore.qqSession(context)
-                return linked.current() && session.uin == linked.fields["uin"] && session.musicKey == linked.fields["qm_keyst"]
-            }
-            val playbackCookie = PlaybackAccountStore.neteaseCookie(context)
-            return linked.current() && com.lladlam.melox.core.account.NeteaseSessionStore.parseCookie(playbackCookie)["MUSIC_U"] == linked.token
-        }
+        val identity = legacyProviderCatalog.reviewedMediaAccount(context, route.legacy) ?: return null
+        val sameAccount = bindMediaAccountGuard(
+            hasSelection = !stamp?.substringBefore('\n').isNullOrBlank(), unlinked = identity.bindUnlinked,
+            lease = { vault.lease(plugin.archiveDigest)?.takeIf {
+                it.linkedFingerprint != null && it.policy == plugin.manifest.authentication
+            } },
+            current = { it.current() }, matches = identity.matchesLinked,
+        ) ?: return null
         if (!sameAccount()) return null
         fun current() = registry[route.source] === plugin && route.approved(plugin.archiveDigest) &&
             vault.sessionStamp() == stamp && sameAccount()
