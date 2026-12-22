@@ -46,6 +46,28 @@ internal class PluginCatalogSettingsController(private val manager:PluginManager
         manager.enableReviewedCatalog(h,r.candidate.archiveSha256,requireNotNull(r.expectedPublisher),r.requested)
         return Selection(ins,null,h,state(h))
     }
+    /** Restricted to the owner-confirmed public GET receipt path. No arbitrary invocation surface,
+     * persistent setting, alternate/native provider, account, local IO, or write method. */
+    fun diagnosticEntry(s:Selection):String? {
+        if(!s.enabled || !s.inspection.ready || s.handle==null) return null
+        val manual=synchronized(manualReviews){manualReviews[s.handle.review]?.get()}
+        return if(manual!==s.inspection)null else StandaloneReadDiagnostic.entry(s.inspection.review.requested.grants)
+    }
+    suspend fun diagnose(s:Selection,input:String):String {
+        val entry=requireNotNull(diagnosticEntry(s))
+        val text=StandaloneReadDiagnostic.input(input)
+        val h=requireNotNull(s.handle);val expected=requireNotNull(s.expected)
+        val p=requireNotNull(manager.standaloneProvider(expected,owner,h))
+        fun current()=manager.standaloneProvider(expected,owner,h)===p
+        val n=when(entry) {
+            "search"->p.searchSongs(text,1,5,::current).items.size
+            "lyrics"->p.lyrics(com.lladlam.melox.core.music.model.MusicTrack(
+                com.lladlam.melox.core.music.model.MusicResourceId(p.sourceId,text),text,emptyList()),::current).lines.size
+            else->error("UNSUPPORTED_OPERATION")
+        }
+        check(current())
+        return if(entry=="search")"该插件返回 ${n} 首；未调用原生音源。" else "该插件返回 ${n} 行歌词；未调用原生音源。"
+    }
     fun revoke(s:Selection) {
         require(owner.current());s.handle?.let { require(it.ownerFingerprint==owner.fingerprint && state(it)===s.expected);manager.revokeReviewedCatalog(it) }
     }

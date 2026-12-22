@@ -103,11 +103,17 @@ internal object PluginRcCatalogTrial {
             val staged=ui.stage(preview);selection=staged;check(registry[id]==null && reads==2)
             ui.retain(staged);selection=null;check(absent() && ui.saved()==listOf(id.value))
             val reopened=ui.reopen(id);selection=reopened;check(registry[id]==null && !reopened.enabled)
+            val owner=CatalogOwner("a".repeat(64)){true}
+            check(manager.standaloneProvider(requireNotNull(reopened.expected),owner,requireNotNull(reopened.handle))==null)
             val active=ui.enable(reopened);selection=active
+            val st=requireNotNull(active.expected);val h=requireNotNull(active.handle)
+            check(manager.standaloneProvider(st,owner,h)===registry[id])
+            check(manager.standaloneProvider(st,CatalogOwner("b".repeat(64)){true},h)==null)
+            check(ui.diagnosticEntry(active)==null) // private-native registration is not a manual public receipt
             check(active.enabled && registry[id]!=null)
             val old=registry.require(id) as com.lladlam.melox.core.music.provider.AuthenticationCapability
             check(old.authenticationStatus() is com.lladlam.melox.core.music.model.MusicAuthenticationState.SignedOut && reads==3)
-            policyCurrent=false;check(runCatching{old.authenticationStatus()}.isFailure && reads==3)
+            policyCurrent=false;check(manager.standaloneProvider(st,owner,h)==null);check(runCatching{old.authenticationStatus()}.isFailure && reads==3)
             ui.forget(id);selection=null;check(absent() && ui.saved().isEmpty())
         } finally {selection?.let{runCatching{ui.revoke(it)}};scratch.deleteRecursively()}
         evidence += "PASS settings controller: shipping preview only, signed staged disabled, explicit save/reopen/enable, policy withdrawal and forget"

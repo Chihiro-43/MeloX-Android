@@ -74,6 +74,21 @@ internal fun ReviewedCatalogSettings(manager:PluginManager,picked:ByteArray?,onC
                     if(expiredScreen)Text("这个会话已被撤销、到期或替换，请返回管理列表。")
                     else if(s.staged) {
                         Text(if(s.enabled)"当前状态：本会话已启用" else "当前状态：已暂存，未启用")
+                        val entry=controller?.diagnosticEntry(s)
+                        if(entry!=null) {
+                            var input by remember(s){mutableStateOf("")}
+                            Text("独立诊断：只请求上列匿名 GET 目标，不回退到内置音源。不会启用其他权限，也不改变全局播放。")
+                            OutlinedTextField(input,{input=it.take(128)},enabled=!busy,singleLine=true,label={Text(if(entry=="search")"公开搜索词" else "该音源的公开歌曲 ID")})
+                            TextButton(enabled=!busy && input.isNotBlank(),onClick={
+                                val c=controller
+                                if(c!=null && !busy){
+                                    val arg=input;busy=true;note=null
+                                    scope.launch {try {note=withContext(Dispatchers.IO){c.diagnose(s,arg)}}
+                                        catch(e:CancellationException){throw e}
+                                        catch(_:Exception){note="该独立音源无法完成诊断。未改用原生音源。"}finally{busy=false}}
+                                }
+                            }){Text("仅向此插件发送一次测试读取")}
+                        }
                         if(!s.enabled) {
                             Text("启用仅适用于当前 Android 用户和上列全部读取范围，最长 30 分钟。不会保存包或在重启后自动启用。")
                             TextButton(enabled=!busy && s.inspection.ready,onClick={act("已在本会话启用。"){it.enable(s)}}){Text("授权上列范围并启用本次会话")}

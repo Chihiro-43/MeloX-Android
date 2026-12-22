@@ -107,6 +107,15 @@ class PluginManager(
             it.ownerFingerprint==owner.fingerprint && it.current()
         }
     }
+    /** Diagnostic lookup only. Never asks for a built-in source or constructs a provider. */
+    internal fun standaloneProvider(expected:State, owner:CatalogOwner, install:PluginCatalogSessionInstall):PluginMusicProvider? = synchronized(lock) {
+        val id=expected.manifest.sourceId
+        if(id.builtIn!=null || expected.manifest.apiVersion!=2 || expected.status!=Status.Enabled ||
+            reviewedSession(expected,owner)!==install) return@synchronized null
+        val provider=reviewedSessions[id]?.resource?.provider as? PluginMusicProvider ?: return@synchronized null
+        provider.takeIf { registry[id]===it && it.sourceId==id && it.archiveDigest==expected.archiveSha256 &&
+            it.manifest===expected.manifest && install.current() }
+    }
     internal fun revokeReviewedCatalog(install: PluginCatalogSessionInstall) = synchronized(lock) {
         val id=install.review.candidate.manifest.sourceId
         if(reviewedSessions[id]?.install===install) withdrawReviewed(id)
