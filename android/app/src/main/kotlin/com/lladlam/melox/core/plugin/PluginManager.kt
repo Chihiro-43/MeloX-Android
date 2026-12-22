@@ -28,7 +28,79 @@ class PluginManager(
     private val lock = Any()
     private val trialEpoch = java.util.concurrent.atomic.AtomicLong()
     private val trials = mutableSetOf<PluginRuntime>()
+    private data class ReviewedSlot(val install: PluginCatalogSessionInstall, var resource: LoadedProvider? = null,
+        var expiry: java.util.concurrent.ScheduledFuture<*>? = null)
+    private val reviewedSessions = mutableMapOf<SourceId, ReviewedSlot>()
+    private val expiryExecutor by lazy {
+        java.util.concurrent.ScheduledThreadPoolExecutor(1) { work -> Thread(work,"melox-reviewed-expiry").apply { isDaemon=true } }.apply {
+            setRemoveOnCancelPolicy(true)
+            setKeepAliveTime(5,java.util.concurrent.TimeUnit.SECONDS)
+            allowCoreThreadTimeOut(true)
+        }
+    }
+    private fun withdrawReviewed(source: SourceId) {
+        val slot = reviewedSessions.remove(source) ?: return
+        slot.install.revoke()
+        slot.expiry?.cancel(false)
+        slot.resource?.let { registry.unregisterDynamic(source); runCatching { it.resources.close() } }
+        state.value = state.value - source
+    }
+    /** Stage the already signed, independently reviewed package disabled. No V1 store change,
+     * adapter construction, registry publication, implicit enable, or restart persistence. */
+    internal fun stageReviewedCatalog(review: PluginCatalogReview, ownerCurrent: () -> Boolean): PluginCatalogSessionInstall = synchronized(lock) {
+        checkOpen()
+        val pkg=review.candidate
+        val source=pkg.manifest.sourceId
+        require(review.readyForExplicitReview && review.requested.grants.isNotEmpty())
+        require(source !in loaded && store.read(source)==null && store.installed().none { it.sourceId == null || it.sourceId == source })
+        require(source in reviewedSessions || source !in state.value)
+        val receipt=PluginCatalogSessionInstall(review,ownerCurrent,{ System.nanoTime()/1_000_000L })
+        check(receipt.current())
+        withdrawReviewed(source)
+        val slot=ReviewedSlot(receipt)
+        reviewedSessions[source]=slot
+        slot.expiry=expiryExecutor.scheduleWithFixedDelay({
+            if(!receipt.current()) synchronized(lock) {
+                if(reviewedSessions[source]===slot) withdrawReviewed(source)
+            }
+        },1,1,java.util.concurrent.TimeUnit.SECONDS)
+        state.value=state.value+(source to State(pkg.manifest,Status.Disabled,publisher=pkg.publisher,
+            archiveSha256=pkg.archiveSha256,integrityChecked=pkg.integrityChecked,revision=++revision))
+        receipt
+    }
+    /** Separate explicit action: publish only the read-only provider after checking every requested tuple.
+     * Never stores an enabled-source flag or selects this source for playback. */
+    internal fun enableReviewedCatalog(install: PluginCatalogSessionInstall, archive: String,
+        publisher: String, selected: CatalogApproval): State = synchronized(lock) {
+        checkOpen()
+        val pkg=install.review.candidate; val source=pkg.manifest.sourceId
+        val slot=requireNotNull(reviewedSessions[source]); check(slot.install===install && slot.resource==null)
+        val consent=install.approve(archive,publisher,selected)
+        val prepared=try { factory.prepare(pkg) } catch (failure:Throwable) { withdrawReviewed(source);throw failure }
+        var registered=false
+        try {
+            val runtime=prepared.resources
+            require(prepared.provider.sourceId==source && runtime is PluginRuntime)
+            val next=State(pkg.manifest,Status.Enabled,publisher=pkg.publisher,archiveSha256=pkg.archiveSha256,
+                integrityChecked=pkg.integrityChecked,revision=++revision)
+            runtime.publishInstallation(pkg.archiveSha256,consent) { state.value[source]===next && install.current() }
+            check(install.current())
+            registry.registerDynamic(prepared.provider,enabled=false);registered=true
+            slot.resource=prepared
+            state.value=state.value+(source to next)
+            check(install.current() && registry.setDynamicEnabled(source,true))
+            next
+        } catch (failure:Throwable) {
+            if(registered) registry.unregisterDynamic(source)
+            slot.resource=null; withdrawReviewed(source);runCatching { prepared.resources.close() };throw failure
+        }
+    }
+    internal fun revokeReviewedCatalog(install: PluginCatalogSessionInstall) = synchronized(lock) {
+        val id=install.review.candidate.manifest.sourceId
+        if(reviewedSessions[id]?.install===install) withdrawReviewed(id)
+    }
     private fun revokeTrials() {
+        reviewedSessions.keys.toList().forEach(::withdrawReviewed)
         trialEpoch.incrementAndGet()
         trials.forEach { runCatching { it.close() } }
         trials.clear()

@@ -133,4 +133,18 @@ class PluginCatalogReviewTest {
         assertEquals(1,projected.length());assertEquals("title",projected.getString("title"));assertEquals(1,count)
         live=false;assertTrue(runCatching { session.read(msg) }.isFailure);assertEquals(1,count)
     }
+    @Test fun ownerBoundInstallationConsentExpiresAndCannotBeReplayedEvenOnSameSignedBytes() {
+        val bytes=archive(manifest,signed=true)
+        val inspected=PluginArchiveReader.inspect(bytes);val scope=inspected.manifest.catalogReads.single().bind(inspected.manifest.sourceId.value,inspected.archiveSha256)
+        val reg=CatalogAdapterRegistration(scope) { _,_ -> error("staging or consent must not construct adapter") }
+        val r=PluginCatalogReview.openRegistered(bytes,listOf(reg),expectedPublisher)
+        var now=10_000L;var owner=true
+        val h=PluginCatalogSessionInstall(r,{owner},{now})
+        assertTrue(runCatching{h.approve(inspected.archiveSha256,"b".repeat(64),r.requested)}.isFailure)
+        assertTrue(h.approve(inspected.archiveSha256,expectedPublisher,r.requested).matches(r.candidate))
+        assertTrue(runCatching{h.approve(inspected.archiveSha256,expectedPublisher,r.requested)}.isFailure)
+        now+=30*60_000L;assertFalse(h.current())
+        val another=PluginCatalogSessionInstall(r,{owner},{now});assertTrue(another.current())
+        owner=false;assertFalse(another.current());another.revoke();owner=true;assertFalse(another.current())
+    }
 }

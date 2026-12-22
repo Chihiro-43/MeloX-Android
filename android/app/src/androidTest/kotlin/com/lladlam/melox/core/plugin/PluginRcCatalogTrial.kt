@@ -63,6 +63,22 @@ internal object PluginRcCatalogTrial {
         check(JSONObject(result).getString("type") == "signedOut" && reads == 1 && absent())
         check(runCatching { manager.evaluateCatalogRead(trial,consent,PluginCapability.Authentication,"authenticationStatus",JSONArray()) }.isFailure)
         check(reads == 1 && absent())
+        var currentOwner=true
+        val receipt=manager.stageReviewedCatalog(trial) { currentOwner }
+        check(manager.plugins.value[inspected.manifest.sourceId]?.status==PluginManager.Status.Disabled && reads==1)
+        try {
+            val enabled=manager.enableReviewedCatalog(receipt,inspected.archiveSha256,pin,trial.requested)
+            check(enabled.status==PluginManager.Status.Enabled && reads==1)
+            check(runCatching { manager.enableReviewedCatalog(receipt,inspected.archiveSha256,pin,trial.requested) }.isFailure)
+            currentOwner=false;check(!receipt.current())
+            val replacement=manager.stageReviewedCatalog(trial) { true }
+            check(!receipt.current() && replacement.current() && manager.plugins.value[inspected.manifest.sourceId]?.status==PluginManager.Status.Disabled)
+            manager.revokeReviewedCatalog(receipt)
+            check(manager.plugins.value[inspected.manifest.sourceId]?.status==PluginManager.Status.Disabled)
+            manager.revokeReviewedCatalog(replacement)
+            check(absent())
+        } finally { manager.revokeReviewedCatalog(receipt) }
+        evidence += "PASS session-only reviewed registration, disabled staging, separate enable, owner revocation and same-byte reinstall"
         evidence += "PASS signed offline scoped trial: inspected ZIP, exact consent, isolated QuickJS, one projected read; no installation or consent replay"
     }
 }
