@@ -53,11 +53,13 @@ class SpotifyProvider(
     httpClient: OkHttpClient,
     private val playbackProviders: () -> List<MusicProvider>,
 ) : MusicProvider, SearchCapability, CatalogSearchCapability, PlaybackCapability, DownloadCapability,
-    FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
+    com.lladlam.melox.core.music.provider.LeasedFavoriteImports, FavoriteCapability, UserLibraryCapability, AccountProfileCapability, PlaylistCapability, PlaylistWriteCapability,
     AlbumCapability, ArtistCapability, LyricsCapability,
     LibraryCollectionCapability, PlaylistSyncCapability, PlaylistSubscribeCapability,
     com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability,
     com.lladlam.melox.core.music.provider.PlaylistReorderCapability {
+    override suspend fun selectedFavoriteImport() = LegacySpotifySearch.favoriteImport(appContext)
+
     override val allowsUniqueTrackRemovalWithoutMembers = true
     override suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String) =
         LegacySpotifyLibrary.remove(appContext, playlist, memberId)

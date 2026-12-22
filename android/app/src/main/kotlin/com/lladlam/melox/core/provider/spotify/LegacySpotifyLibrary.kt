@@ -9,6 +9,8 @@ internal object LegacySpotifyLibrary {
     private fun route(key: String) = Binding(MusicSource.Spotify, "org.melox.spotify",
         Regex("[A-Za-z0-9]{22}"), setOf(LegacySpotifySearch.RELEASE_020) + LegacySpotifySearch.reviewed, key)
     val library = route("legacy_library")
+    val favoriteImport = Binding(MusicSource.Spotify, "org.melox.spotify", Regex("[A-Za-z0-9]{22}"),
+        LegacySpotifySearch.reviewed, "legacy_favorite_import")
     val edits = route("legacy_playlist_edits")
 
     // The old library prepends the virtual row outside the Spotify page window.

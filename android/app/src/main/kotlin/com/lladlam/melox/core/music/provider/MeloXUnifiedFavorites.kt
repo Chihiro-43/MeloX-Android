@@ -133,17 +133,23 @@ object MeloXUnifiedFavorites {
         val report = withContext(Dispatchers.IO) {
             val app = context.applicationContext
             val existing = readTracks(app)
-            val migrated = mutableListOf<MusicTrack>()
+            val snapshots = mutableListOf<Pair<MusicSource, FavoriteImportRead.Ready>>()
             val failures = mutableListOf<Failure>()
             for (source in sources) {
                 runCatching { loadFavorites(app, source) }
-                    .onSuccess { migrated += it }
+                    .onSuccess { snapshots += source to it }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
                         failures += Failure(source, error.message ?: "${source.displayName} 收藏读取失败")
                     }
             }
             synchronized(writeLock) {
+                val migrated = snapshots.flatMap { (source, snapshot) ->
+                    if (snapshot.current()) snapshot.tracks else {
+                        failures += Failure(source, "收藏来源或账号已切换")
+                        emptyList()
+                    }
+                }
                 val merged = mergeImportedFavorites(existing, readTracks(app), migrated)
                 writeTracks(app, merged, notify = false)
                 prefs(app).edit()
@@ -159,9 +165,12 @@ object MeloXUnifiedFavorites {
 
     fun fromNetease(song: SearchSong): MusicTrack = song.toLegacyNeteaseFavorite()
 
-    private suspend fun loadFavorites(context: Context, source: MusicSource): List<MusicTrack> {
+    private suspend fun loadFavorites(context: Context, source: MusicSource): FavoriteImportRead.Ready {
         val provider = MeloXMusicProviders.create(context)[source] ?: error("${source.displayName} 当前不可用")
-        return provider.favoriteTracksForImport()
+        return selectFavoriteImport(
+            { (provider as? LeasedFavoriteImports)?.selectedFavoriteImport() ?: FavoriteImportRead.NotSelected },
+            { provider.favoriteTracksForImport() },
+        )
     }
 
     private fun sameSong(left: MusicTrack, right: MusicTrack): Boolean {

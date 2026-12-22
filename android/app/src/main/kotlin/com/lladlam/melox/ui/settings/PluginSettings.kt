@@ -559,6 +559,7 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.charts to "用插件读取网易云排行榜目录",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.radio to "用关联账号插件读取每日推荐、私人 FM 和心动模式",
                 com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.binding to "允许受审核的 Spotify 插件使用当前关联账号播放和下载（使用宿主授权引擎）",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.favoriteImport to "从已验收的 Spotify 插件导入当前账号收藏",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.library to "用同一 Spotify 账号的插件读取个人歌单、已保存专辑和关注歌手",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.members to "用同一 Spotify 账号的插件按快照排序、取消关注歌单",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.edits to "用同一 Spotify 账号的插件创建、改名和追加可编辑歌单",

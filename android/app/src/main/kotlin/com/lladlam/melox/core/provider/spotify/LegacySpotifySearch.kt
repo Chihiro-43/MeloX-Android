@@ -1,5 +1,8 @@
 package com.lladlam.melox.core.provider.spotify
 
+import com.lladlam.melox.core.music.provider.FavoriteImportRead
+import com.lladlam.melox.core.music.provider.readFavoriteLease
+import com.lladlam.melox.core.plugin.PluginCapability
 import android.content.Context
 import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
@@ -82,6 +85,29 @@ internal object LegacySpotifySearch {
             throw cancelled
         } catch (_: Exception) {
             null
+        }
+    }
+
+    internal suspend fun favoriteImport(context: Context): FavoriteImportRead {
+        val route = LegacySpotifyLibrary.favoriteImport
+        route.initialize(context)
+        if (!route.enabled.value) return FavoriteImportRead.NotSelected
+        val registry = MeloXMusicProviders.create(context)
+        val plugin = registry[route.source] as? PluginMusicProvider
+            ?: return FavoriteImportRead.Failed("已选收藏插件不可用")
+        if (!route.approved(plugin.archiveDigest) || PluginCapability.FavoriteTracksRead !in plugin.manifest.capabilities ||
+            !plugin.supports(MusicCapability.Library)) return FavoriteImportRead.Failed("收藏插件未验收或不支持收藏读取")
+        val legacy = SpotifySessionStore.read(context)
+        val vault = PluginAccountVault(context, route.source)
+        val stamp = vault.sessionStamp()
+        if (!legacy.isLoggedIn || legacy.accountId.isBlank() || stamp.isNullOrBlank() || stamp.substringBefore('\n').isBlank())
+            return FavoriteImportRead.Failed("收藏插件未关联当前账号")
+        fun current() = route.approved(plugin.archiveDigest) && registry[route.source] === plugin &&
+            vault.sessionStamp() == stamp && SpotifySessionStore.read(context) == legacy
+        return readFavoriteLease(::current) {
+            vault.prepareLinkedAccount(plugin.archiveDigest, plugin.manifest.authentication, ::current)
+            check(current() && plugin.accountSummary(::current)?.id == legacy.accountId && current())
+            plugin.favoriteTrackSnapshot(::current).map(::legacyTrack)
         }
     }
 
