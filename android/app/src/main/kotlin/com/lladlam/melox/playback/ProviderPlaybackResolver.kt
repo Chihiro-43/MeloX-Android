@@ -20,8 +20,9 @@ import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
-import com.lladlam.melox.core.provider.jellyfin.JellyfinSessionStore
-import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
+import com.lladlam.melox.core.music.provider.lanMediaReadGuard
+import com.lladlam.melox.core.music.provider.LinkedLanPlaybackAdapter
+import com.lladlam.melox.core.music.provider.legacyProviderCatalog
 import com.lladlam.melox.core.provider.qishui.QishuiApiClient
 import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
 import kotlinx.coroutines.CancellationException
@@ -112,7 +113,10 @@ class ProviderPlaybackResolver(
                 ?.takeIf { LegacyPluginPlayback.forLegacy(legacy)?.accepts(it) == true }
             if (resource != null) {
                 val id = MusicResourceId(legacy, resource)
-                when (legacy) {
+                val lan = legacyProviderCatalog.linkedLanPlayback(legacy)
+                if (lan != null) {
+                    resolveLinkedLanRequest(lan, dataSpec, id, replacement, purpose)?.let { return it }
+                } else when (legacy) {
                     MusicSource.QQMusic, MusicSource.Kuwo, MusicSource.Kugou, MusicSource.KugouLite, MusicSource.Netease -> {
                         localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
                         val track = MusicTrack(id, uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList(),
@@ -122,7 +126,6 @@ class ProviderPlaybackResolver(
                             ProviderPlaybackQualityRuntime.recordActual(id, requested, result.actualQuality, result.bitrate, result.format)
                         }?.let { return it }
                     }
-                    MusicSource.Jellyfin -> resolveJellyfinRequest(dataSpec, id, purpose)?.let { return it }
                     MusicSource.Bilibili -> resolveBilibiliRequest(dataSpec, id, purpose)?.let { return it }
                     MusicSource.Qishui -> resolveQishuiRequest(dataSpec, id, replacement, purpose)?.let { return it }
                     else -> return resolveDynamicRequest(dataSpec, replacement, purpose, legacyDownload = id)
@@ -169,37 +172,28 @@ class ProviderPlaybackResolver(
             .setKey("plugin:${route.source.value}:$generation:${requested.name}:${audio.url}").build()
     }
 
-    private fun resolveJellyfinRequest(dataSpec: DataSpec, id: MusicResourceId, purpose: MediaReadPurpose): DataSpec? {
+    private fun resolveLinkedLanRequest(adapter: LinkedLanPlaybackAdapter, dataSpec: DataSpec,
+        id: MusicResourceId, expected: SourceId, purpose: MediaReadPurpose): DataSpec? {
         localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
         val context = ProviderPlaybackRuntime.appContext ?: return null
-        val snapshot = JellyfinSessionStore.snapshot(context)
-        val legacy = JellyfinSessionStore.decode(snapshot)
         val uri = dataSpec.uri
-        val track = MusicTrack(
-            id = LegacyJellyfinSearch.pluginId(id),
-            title = uri.getQueryParameter(TrackTitleQuery).orEmpty(),
-            artists = emptyList(),
-            durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull(),
-        )
-        return runBlocking(Dispatchers.IO) {
+        val track = MusicTrack(id, uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList(),
+            durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull())
+        val selected = runBlocking(Dispatchers.IO) {
             kotlinx.coroutines.withTimeoutOrNull(PROVIDER_RESOLVE_TIMEOUT_MS) {
-                LegacyJellyfinSearch.readScoped(
-                    context, LegacyJellyfinSearch.playback, { legacy }, MusicCapability.Playback,
-                    sessionCurrent = { JellyfinSessionStore.snapshot(context) == snapshot },
-                ) { plugin, stillCurrent ->
-                    val generation = providers.generation
-                    if (providers[plugin.sourceId] !== plugin) return@readScoped null
-                    val result = plugin.resolvePlayback(track, currentQuality(uri, purpose), stillCurrent)
-                        as? PlaybackResolution.Playable ?: return@readScoped null
-                    if (result.credentialReference != "active") return@readScoped null
-                    dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(result.requestHeaders)
-                        .setCustomData(PluginMediaRequest(
-                            plugin, providers, generation, credentialRequested = true, remainsApproved = stillCurrent,
-                        ))
-                        .setKey("plugin:${plugin.sourceId.value}:$generation:${result.url}").build()
-                }
+                adapter.bind(context, track, currentQuality(uri, purpose), expected, providers)
             }
+        } ?: return null
+        val plugin = selected.plugin
+        val result = selected.resolution
+        val current = lanMediaReadGuard(plugin, selected.generation, { providers.generation }, { providers[expected] }) {
+            plugin.sourceId == expected && selected.current()
         }
+        if (!plugin.manifest.usesLan || result.credentialReference != "active" || !current()) return null
+        return dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(result.requestHeaders)
+            .setCustomData(PluginMediaRequest(plugin, providers, selected.generation,
+                credentialRequested = true, remainsApproved = current))
+            .setKey("plugin:${plugin.sourceId.value}:${selected.generation}:${result.url}").build()
     }
 
     private fun resolveBilibiliRequest(dataSpec: DataSpec, id: MusicResourceId, purpose: MediaReadPurpose): DataSpec? {

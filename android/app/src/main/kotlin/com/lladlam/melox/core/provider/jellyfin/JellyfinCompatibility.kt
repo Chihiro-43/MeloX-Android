@@ -15,6 +15,7 @@ internal val jellyfinCompatibility = LegacyProviderRegistration(
     playbackScope = protectedPlaybackScope { context ->
         JellyfinSessionStore.snapshot(context).orEmpty()
     },
+    linkedLanPlayback = jellyfinLinkedPlayback,
     account = { context -> SourceAccountLifecycle(MusicSource.Jellyfin,
         read = { JellyfinSessionStore.read(context).let { AccountSummary(it.isLoggedIn, it.userName.takeIf(String::isNotBlank)) } },
         clear = { JellyfinSessionStore.clear(context) }) },
