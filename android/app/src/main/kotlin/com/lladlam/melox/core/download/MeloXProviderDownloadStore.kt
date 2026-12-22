@@ -584,10 +584,12 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     private fun lyricsFile(id: MusicResourceId) = File(directory, "${digest(key(id))}.lyrics.json")
 
     private fun readIndex(): List<MeloXProviderDownloadedSong> = runCatching {
-        val pair = synchronized(indexLock) { metadata.generation() }
-        val array = JSONArray(pair.index)
-        val legacyOwners = runCatching { ProviderDownloadIndexCodec.legacyLyricOwners(array, JSONArray(pair.tasks)) }
-            .getOrDefault(emptyMap())
+        // A corrupt/oversize retry store disables legacy lyric lookup, not completed audio.
+        val pair = synchronized(indexLock) { runCatching { metadata.generation() }.getOrNull() }
+        val array = if (pair == null) readRawIndex() else JSONArray(pair.index)
+        val legacyOwners = pair?.let { runCatching {
+            ProviderDownloadIndexCodec.legacyLyricOwners(array, JSONArray(it.tasks))
+        }.getOrNull() }.orEmpty()
         buildList {
             for (index in 0 until array.length()) {
                 try {
