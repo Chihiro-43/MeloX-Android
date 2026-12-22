@@ -82,13 +82,13 @@ internal class SignedLocalMutation private constructor(
         }
     }
 
-    fun prompt(context:Context,action:Action):Prompt {
+    fun prompt(context:Context,action:Action,ownerSurfaceCurrent:()->Boolean):Prompt {
         val app=context.applicationContext
         val repo=LocalMusicRepository(app)
         return repo.transaction {
             val os=indexAccess(app,repo)
             require(os.mediaStore || os.roots.isNotEmpty()) { "PERMISSION_DENIED" }
-            bind(action,repo,{ indexAccess(app,repo)==os },os::permits)
+            bind(action,repo,{ ownerSurfaceCurrent() && indexAccess(app,repo)==os },os::permits)
         }
     }
     internal fun bind(action:Action,repository:LocalMusicRepository,grantCurrent:()->Boolean,
