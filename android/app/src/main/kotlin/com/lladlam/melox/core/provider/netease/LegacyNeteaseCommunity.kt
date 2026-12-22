@@ -83,7 +83,7 @@ internal class LegacyNeteaseCommunity(private val context: Context?, private val
     private val mutex = Mutex()
     private var servedPluginPage = false
     private suspend fun <T : Any> read(route: Binding, capability: MusicCapability?, key: String? = null,
-        first: Boolean = true, action: suspend PluginMusicProvider.(() -> Boolean) -> T): T? {
+        first: Boolean = true, strictSelection: Boolean = false, action: suspend PluginMusicProvider.(() -> Boolean) -> T): T? {
         val app = context ?: return null
         route.initialize(app)
         return mutex.withLock {
@@ -100,7 +100,9 @@ internal class LegacyNeteaseCommunity(private val context: Context?, private val
                     if (pins.size > 48) pins.remove(pins.keys.first())
                 }
             }
+            val selectedOnly = strictSelection && route.enabled.value
             fun native(): T? {
+                check(!selectedOnly) { "已选择的插件不能提供完整榜单" }
                 if (prior?.plugin != null || token() != auth) restart()
                 pin(Origin(null, null, identity))
                 return null
@@ -155,12 +157,8 @@ internal class LegacyNeteaseCommunity(private val context: Context?, private val
         }
     }
 
-    suspend fun rankings(limit: Int) = read(charts, MusicCapability.Rankings) { guard ->
-        rankings(1, limit.coerceIn(1, 100), guard).items.map { row ->
-            require(row.id.sourceId == charts.source && charts.accepts(row.id.value))
-            com.lladlam.melox.core.library.NeteasePlaylistSummary(row.id.value.toLong(), row.title,
-                row.artworkUrl, 0, creatorName = "", description = row.subtitle)
-        }.also { require(it.isNotEmpty()) }
+    suspend fun rankings() = read(charts, MusicCapability.Rankings, strictSelection = true) { guard ->
+        completeNeteaseChartPlaylists(rankingSnapshot(guard), charts.source)
     }
 
     suspend fun playlists(user: Long) = read(library, MusicCapability.Library) { guard ->

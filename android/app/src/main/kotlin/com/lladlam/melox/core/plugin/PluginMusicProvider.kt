@@ -323,6 +323,12 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     internal suspend fun rankings(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
         catalogPage(PluginCapability.Rankings, "rankings", null, page, pageSize, stillCurrent), page, pageSize, codec::ranking)
 
+    /** One guarded invocation yields both ordinary ranking rows and the optional complete projection. */
+    internal suspend fun rankingSnapshot(guard: () -> Boolean): RankingSnapshotDecode {
+        val raw = call(PluginCapability.Rankings, "rankings", 1, 100, stillCurrent = guard)
+        return codec.rankingSnapshot(raw, 1, 100)
+    }
+
     private suspend fun detail(
         capability: PluginCapability, method: String, id: MusicResourceId, page: Int, size: Int,
         stillCurrent: (() -> Boolean)? = null,

@@ -324,7 +324,7 @@ class NeteaseLibraryClient(
     suspend fun explorePlaylists(category: String, limit: Int = 50): List<NeteasePlaylistSummary> =
         withContext(Dispatchers.IO) {
             val authenticated = NeteaseSessionStore.containsMusicU(cookieProvider())
-            if (category == "排行榜") migration.rankings(limit)?.let { return@withContext it }
+            if (category == "排行榜") migration.rankings()?.let { return@withContext it }
             val response = when (category) {
                 "推荐歌单" -> eapi(
                     "/api/personalized/playlist",
