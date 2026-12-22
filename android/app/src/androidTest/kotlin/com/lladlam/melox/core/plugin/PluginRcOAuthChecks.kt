@@ -47,8 +47,9 @@ internal object PluginRcOAuthChecks {
         }
         fun begin(account: String, allow: Boolean = true, replace: Boolean = false): String {
             captured = null
-            if (replace) PluginOAuth.beginReplacement(context, manifest, requireNotNull(vault.lease()))
-            else PluginOAuth.begin(context, manifest, "Synthetic $account")
+            val expected = manager.plugins.value.getValue(source)
+            if (replace) PluginOAuth.beginReplacement(context, expected, requireNotNull(vault.lease()))
+            else PluginOAuth.begin(context, expected, "Synthetic $account")
             val authorization = requireNotNull(captured).toHttpUrl()
             check(authorization.queryParameter("code_challenge_method") == "S256")
             check(authorization.queryParameter("redirect_uri") == PluginOAuth.REDIRECT_URI)

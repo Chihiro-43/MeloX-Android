@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import com.lladlam.melox.core.plugin.PluginAccountVault
 import com.lladlam.melox.core.plugin.PluginErrors
 import com.lladlam.melox.core.plugin.PluginHttpBroker
-import com.lladlam.melox.core.plugin.PluginManifest
 import com.lladlam.melox.core.plugin.PluginManager
 import com.lladlam.melox.core.plugin.PluginOAuth
 import com.lladlam.melox.core.plugin.PluginStorage
@@ -45,7 +44,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PluginAccounts(expected: PluginManager.State, manager: PluginManager) {
-    key(expected.manifest.sourceId, expected.revision) { PluginAccountContent(expected, manager) }
+    key(expected.manifest.sourceId, expected.manifest.authentication) { PluginAccountContent(expected, manager) }
 }
 
 @Composable
@@ -79,7 +78,7 @@ private fun PluginAccountContent(expected: PluginManager.State, manager: PluginM
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    manager.changeAccount(manifest.sourceId, manifest, block)
+                    manager.changeAccount(expected, block)
                 }
                 revision++
             } catch (cancelled: CancellationException) {

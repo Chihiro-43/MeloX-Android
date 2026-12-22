@@ -175,6 +175,29 @@ class PluginManagerTest {
         manager.close()
     }
 
+    @Test fun oldAccountControlsCannotLaunchOrMutateAfterSameArchiveReinstall() {
+        val manager = PluginManager(MemoryRepository(), registry(DynamicMusicProviders()), PluginManager.ProviderFactory {
+            PluginManager.LoadedProvider(object : MusicProvider {
+                override val sourceId = id
+                override val displayName = "Fixture"
+                override val capabilities = emptySet<MusicCapability>()
+            }, Closeable {})
+        })
+        val bytes = archive("1.0.0")
+        manager.install(bytes); manager.enable(id)
+        val before = manager.plugins.value.getValue(id)
+        manager.uninstall(id); manager.install(bytes); manager.enable(id)
+        val after = manager.plugins.value.getValue(id)
+        assertEquals(before.archiveSha256, after.archiveSha256)
+        var effects = 0
+        assertThrows(IllegalStateException::class.java) { manager.withEnabledInstallation(before) { effects++ } }
+        assertThrows(IllegalStateException::class.java) { manager.commitAccount(before) { effects++ } }
+        assertThrows(IllegalStateException::class.java) { manager.changeAccount(before) { effects++ } }
+        manager.withEnabledInstallation(after) { effects++ }
+        assertEquals(1, effects)
+        manager.close()
+    }
+
     @Test fun accountCommitWithdrawsAndClosesPreviousProviderBeforeCredentialMutation() {
         val repository = MemoryRepository()
         val registry = registry(DynamicMusicProviders())

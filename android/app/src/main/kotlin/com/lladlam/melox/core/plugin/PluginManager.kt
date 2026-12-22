@@ -242,6 +242,11 @@ class PluginManager(
     /** Withdraw and close the old context BEFORE changing credentials/selection. No request may
      * acquire the next account's credentials through a still-registered previous Provider.
      */
+    internal fun changeAccount(expected: State, action: () -> Unit) = synchronized(lock) {
+        check(state.value[expected.manifest.sourceId] === expected) { "plugin installation changed" }
+        changeAccount(expected.manifest.sourceId, expected.manifest, action)
+    }
+
     internal fun changeAccount(source: SourceId, expected: PluginManifest, action: () -> Unit) = synchronized(lock) {
         checkOpen()
         check(state.value[source]?.manifest == expected) { "plugin changed during account operation" }
