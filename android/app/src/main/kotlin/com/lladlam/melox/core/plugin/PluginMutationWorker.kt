@@ -65,11 +65,15 @@ internal object PluginMutationWorker {
         }
         var bound=false
         try {
+            val complete=try {
             if(current()) bound=app.bindService(Intent(app,PluginIsolatedService::class.java),connection,Context.BIND_AUTO_CREATE)
             var left=24
             while(bound && current() && left-->0 && !done.await(500,TimeUnit.MILLISECONDS)) { /* bounded wait; cancellation cannot replay */ }
-            return trial.onClosed(bound && completed.get() && current())
-        }catch(_:InterruptedException){Thread.currentThread().interrupt();return trial.onClosed(false)}
+            bound && completed.get() && current()
+            } catch(_:InterruptedException){Thread.currentThread().interrupt();false}
+              catch(_:Exception){false}
+            return trial.onClosed(complete)
+        }
         finally {
             stop(false)
             if(!completed.get())runCatching{remote.get()?.send(Message.obtain(null,PluginIsolatedService.CANCEL).apply{data=Bundle().apply{putString("invocation",token)}})}

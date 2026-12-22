@@ -41,7 +41,7 @@ internal class PluginScopedMutation private constructor(
     private val revoked=AtomicBoolean(false)
     private fun current(): Boolean {
         if(revoked.get()) return false
-        if(!currentInvocation() || !port.isCurrent()) revoked.set(true)
+        if(!runCatching { currentInvocation() && port.isCurrent() }.getOrDefault(false)) revoked.set(true)
         return !revoked.get()
     }
     private enum class Phase { Ready, Sending, Confirmed, Denied, Unknown, Delivered }

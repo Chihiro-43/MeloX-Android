@@ -44,11 +44,12 @@ internal class PluginMutationPrompt private constructor(
         val favorite=review.arguments.getValue("favorite")==true
         val summary=listOf("账号：$accountLabel","插件：${displayed.scope.source}","目标：$id",
             "操作："+if(favorite)"添加收藏" else "取消收藏","发布者指纹：${review.publisher}","此包 SHA-256：${review.digest}").joinToString("\n")
-        val dialog=AlertDialog.Builder(activity).setTitle("仅允许本次更改？").setMessage(summary)
+        lateinit var dialog:AlertDialog
+        dialog=AlertDialog.Builder(activity).setTitle("仅允许本次更改？").setMessage(summary)
             .setNegativeButton("取消",null).setPositiveButton("仅允许这一次"){_,_->
                 if(submitted.compareAndSet(false,true)) {
                     val approved=runCatching {
-                        check(current() && !activity.isFinishing && !activity.isDestroyed)
+                        check(current() && !activity.isFinishing && !activity.isDestroyed && dialog.window?.decorView?.let { it.isShown && it.hasWindowFocus() } == true)
                         val gesture=PluginScopedMutation.Ticket.fromExplicitConsent(displayed,review.arguments)
                         review.confirm(review.publisher,displayed,review.arguments,gesture,port)
                     }
