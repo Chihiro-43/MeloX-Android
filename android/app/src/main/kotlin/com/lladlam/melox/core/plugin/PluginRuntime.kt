@@ -28,9 +28,11 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     // publishes its installation. The checker does not take the lifecycle lock: update()
     // can be holding that lock while preparing a different runtime on the worker gate.
     private val publication = AtomicReference<(() -> Boolean)?>(null)
-    internal fun publishInstallation(archive: String, current: () -> Boolean) {
+    @Volatile private var catalogAdmission: PluginCatalogAdmission? = null
+    internal fun publishInstallation(archive: String, admission: PluginCatalogAdmission? = null, current: () -> Boolean) {
         require(archive == plugin.archiveSha256)
         check(publication.compareAndSet(null, current)) { "runtime already published" }
+        catalogAdmission = admission
     }
     private fun published() = !closed.get() && publication.get()?.invoke() == true
     private val app = context.applicationContext
@@ -235,6 +237,14 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         val validation = method == "__validate"
         fun current() = (if (validation) !closed.get() else published()) && stillCurrent?.invoke() != false
         val dispatch = PluginDispatch.capture(plugin, method, args, capability, ::current)
+        if (plugin.manifest.apiVersion != 1) {
+            require(plugin.manifest.apiVersion == 2)
+            // A separate catalog dispatcher cannot fall through to V1 account preparation, refresh or IPC.
+            val catalog = if (validation) null else checkNotNull(catalogAdmission) { "PERMISSION_DENIED" }.open(plugin, dispatch)
+            return runInterruptible(Dispatchers.IO) {
+                withWorkerGate { PluginCatalogWorker.run(app, plugin.script, dispatch, catalog, interruptCall) }
+            }
+        }
         if (!validation && stillCurrent == null && kugouScope == null && accounts != null) {
             kotlinx.coroutines.withContext(Dispatchers.IO) {
                 accounts.prepareLinkedAccount(plugin.archiveSha256, plugin.manifest.authentication) { current() }

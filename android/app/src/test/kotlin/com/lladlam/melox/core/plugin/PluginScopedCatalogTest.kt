@@ -63,8 +63,11 @@ class PluginScopedCatalogTest {
         linked = false
         assertTrue(runCatching { session.read(message()) }.isFailure)
         assertEquals(0, calls)
-        linked = true; beforeReturn = { published = false }
+        linked = true
         assertTrue(runCatching { session.read(message()) }.isFailure)
+        val next = open()
+        beforeReturn = { published = false }
+        assertTrue(runCatching { next.read(message()) }.isFailure)
         assertEquals(1, calls)
     }
     @Test fun immutableFiniteApprovalRequiresEveryTupleAndRejectsAmbiguity() {

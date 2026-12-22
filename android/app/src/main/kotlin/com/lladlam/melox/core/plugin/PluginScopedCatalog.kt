@@ -21,7 +21,7 @@ internal data class CatalogScope(
 
 /** No inferred trust, even for a subset under the same source with a different archive digest. */
 internal class CatalogApproval(scopes: Collection<CatalogScope>) {
-    internal val grants = scopes.toSet()
+    internal val grants: Set<CatalogScope> = java.util.Collections.unmodifiableSet(scopes.toSet())
     init { require(grants.size == scopes.size && grants.size <= 64) }
     fun covers(request: CatalogApproval) = grants.containsAll(request.grants)
 }
@@ -94,14 +94,20 @@ internal class PluginScopedCatalog private constructor(
         }
     }
 
-    val available get() = bound.isNotEmpty() && currentInstallation()
+    private val revoked = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun isCurrent(): Boolean {
+        if (revoked.get()) return false
+        if (!currentInstallation() || bound.values.any { !it.port.isCurrent() }) revoked.set(true)
+        return !revoked.get()
+    }
+    val available get() = bound.isNotEmpty() && isCurrent()
 
-    @Synchronized fun read(message: JSONObject): JSONObject {
+    @Synchronized fun read(message: JSONObject, waiting: () -> Boolean = { true }): JSONObject {
         require(message.length() == 3 && message.opt("operation") == "catalogRead")
         val target = bound[message.opt("id") as? String] ?: error("PERMISSION_DENIED")
         val args = message.optJSONObject("args") ?: error("INVALID_ARGUMENT")
         require(args.length() == target.expected.size && target.expected.all { (k, v) -> args.opt(k) == v }) { "INVALID_ARGUMENT" }
-        fun current() = currentInstallation() && target.port.isCurrent()
+        fun current() = waiting() && isCurrent()
         check(current()) { "CANCELLED" }
         check(++target.calls <= target.adapter.maxCalls) { "RATE_LIMITED" }
         val data = target.port.read(::current)

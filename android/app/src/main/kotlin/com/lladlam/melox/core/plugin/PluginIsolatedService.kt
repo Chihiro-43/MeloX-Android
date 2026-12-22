@@ -92,7 +92,8 @@ class PluginIsolatedService : Service() {
                 })
                 null
             })
-            js.evaluate(BOOTSTRAP, "melox-host-v1.js")
+            val catalogOnly = data.getBoolean("catalogOnly")
+            js.evaluate(if (catalogOnly) CATALOG_BOOTSTRAP else BOOTSTRAP, if (catalogOnly) "melox-catalog-v2.js" else "melox-host-v1.js")
             js.evaluate(script, "plugin.js")
             val account = data.getString("account") ?: "null"
             require(account.toByteArray(Charsets.UTF_8).size <= 4096)
@@ -105,7 +106,10 @@ class PluginIsolatedService : Service() {
             val qishuiSearch = data.getBoolean("qishuiSearch")
             val kugouPlaylist = data.getBoolean("kugouPlaylist")
             val qqOwnedMembers = data.getBoolean("qqOwnedMembers")
-            js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson, $accountJson, $localBackgroundScan, $qishuiLyrics, $qishuiSearch, $kugouPlaylist, $qqOwnedMembers)", "melox-call.js")
+            if (catalogOnly) {
+                val enabled = data.getBoolean("catalogRead")
+                js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson, $enabled)", "melox-catalog-call.js")
+            } else js.evaluate("__invoke(${JSONObject.quote(method)}, $argumentsJson, $accountJson, $localBackgroundScan, $qishuiLyrics, $qishuiSearch, $kugouPlaylist, $qqOwnedMembers)", "melox-call.js")
             while (result == null) {
                 responses.poll()?.let { (id, json) ->
                     require(json.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
@@ -151,6 +155,32 @@ class PluginIsolatedService : Service() {
         const val LOG = 5
         const val CANCEL = 6
         const val MAX_BYTES = 128 * 1024
+        private val CATALOG_BOOTSTRAP = """
+            (() => {
+              let next = 0;
+              const pending = new Map();
+              globalThis.__settle = (id, response) => {
+                const task = pending.get(id); if (!task) return;
+                pending.delete(id); response.ok ? task.resolve(response.value) : task.reject({code:'PERMISSION_DENIED'});
+              };
+              globalThis.__invoke = (method, args, enabled) => {
+                const guest = {apiVersion:2, platform:'android'};
+                if (enabled === true) guest.catalogRead = (id, args) => new Promise((resolve, reject) => {
+                  const call = ++next; pending.set(call, {resolve,reject});
+                  __http(call, JSON.stringify({operation:'catalogRead',id,args}));
+                });
+                Object.freeze(guest);
+                Promise.resolve().then(() => {
+                  const plugin = globalThis.meloxPlugin;
+                  if (!plugin || typeof plugin !== 'object') throw {code:'INVALID_PLUGIN'};
+                  if (method === '__validate') return Object.keys(plugin).filter(k => typeof Object.getOwnPropertyDescriptor(plugin,k)?.value === 'function');
+                  const entry = Object.getOwnPropertyDescriptor(plugin,method)?.value;
+                  if (typeof entry !== 'function') throw {code:'UNSUPPORTED_OPERATION'};
+                  return entry(...args, guest);
+                }).then(value => __finish(false, JSON.stringify(value ?? null)), () => __finish(true, '{"code":"PLUGIN_ERROR"}'));
+              };
+            })();
+        """.trimIndent()
         private val BOOTSTRAP = """
             (() => {
               let next = 0;
