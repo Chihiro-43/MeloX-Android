@@ -220,7 +220,28 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.collect
 
 private val Accent = Color(0xFFFF3147)
-private val Categories = listOf("推荐歌单", "排行榜", "精品歌单", "播客", "全部", "华语", "欧美", "流行", "摇滚", "民谣", "电子", "轻音乐", "影视原声", "ACG")
+// The keys are also used by the provider and cache. Translate only the visible labels.
+private val categoryLabels = linkedMapOf(
+    "推荐歌单" to R.string.home_cat_for_you_short,
+    "排行榜" to R.string.home_cat_charts,
+    "精品歌单" to R.string.home_cat_picks_short,
+    "播客" to R.string.home_cat_podcasts,
+    "全部" to R.string.home_cat_all,
+    "华语" to R.string.home_cat_chinese,
+    "欧美" to R.string.home_cat_western,
+    "流行" to R.string.home_cat_pop,
+    "摇滚" to R.string.home_cat_rock,
+    "民谣" to R.string.home_cat_folk,
+    "电子" to R.string.home_cat_electronic,
+    "轻音乐" to R.string.home_cat_easy,
+    "影视原声" to R.string.home_cat_soundtrack,
+    "ACG" to R.string.home_cat_acg,
+)
+private val Categories = categoryLabels.keys.toList()
+
+@Composable
+private fun exploreLabel(key: String): String =
+    categoryLabels[key]?.let { stringResource(it) } ?: key
 
 // 发现页可折叠头部：上滑时大标题缩小、整体压缩，标签行随头部高度收缩自然上移吸顶。
 // 防透出：背景恒为页面底色（不透明），内容滚动进入头部区域时始终被盖住，绝不透出。
@@ -541,7 +562,7 @@ private fun NeteaseHomeDataScreen(
                 when (section) {
                     "QuickActions" -> if (MeloXSettingsRuntime.homeQuickActionsEnabled) add(HomeBlock.QuickActions)
                     "Playlists" -> if (MeloXSettingsRuntime.homePlaylistsEnabled && value.playlists.isNotEmpty()) {
-                        add(HomeBlock.Collections("每日推荐", stringResource(R.string.home_pull_to_refresh), value.playlists.map { DiscoveryCollection.Netease(it) }))
+                        add(HomeBlock.Collections(stringResource(R.string.home_action_daily), stringResource(R.string.home_pull_to_refresh), value.playlists.map { DiscoveryCollection.Netease(it) }))
                     }
                     "NewSongs" -> if (MeloXSettingsRuntime.homeNewSongsEnabled && value.newSongs.isNotEmpty()) {
                         add(HomeBlock.Tracks(stringResource(R.string.home_for_you), stringResource(R.string.home_new_songs), value.newSongs.map { DiscoveryTrack.Netease(it) }))
@@ -550,8 +571,8 @@ private fun NeteaseHomeDataScreen(
             }
             if (value.recentlyTrending.isNotEmpty()) add(HomeBlock.Tracks(stringResource(R.string.home_recent_trending), stringResource(R.string.home_from_netease_home), value.recentlyTrending.map { DiscoveryTrack.Netease(it) }))
             if (value.tailoredSongs.isNotEmpty()) add(HomeBlock.Tracks(stringResource(R.string.home_based_on_taste), stringResource(R.string.home_personalized), value.tailoredSongs.map { DiscoveryTrack.Netease(it) }))
-            if (value.chartPlaylists.isNotEmpty()) add(HomeBlock.Collections("排行榜", stringResource(R.string.home_netease_charts), value.chartPlaylists.map { DiscoveryCollection.Netease(it) }))
-            if (value.radarPlaylists.isNotEmpty()) add(HomeBlock.Collections("私人雷达", stringResource(R.string.home_your_radar), value.radarPlaylists.map { DiscoveryCollection.Netease(it) }))
+            if (value.chartPlaylists.isNotEmpty()) add(HomeBlock.Collections(stringResource(R.string.home_action_charts), stringResource(R.string.home_netease_charts), value.chartPlaylists.map { DiscoveryCollection.Netease(it) }))
+            if (value.radarPlaylists.isNotEmpty()) add(HomeBlock.Collections(stringResource(R.string.home_action_radar), stringResource(R.string.home_your_radar), value.radarPlaylists.map { DiscoveryCollection.Netease(it) }))
             if (value.personalPlaylists.isNotEmpty()) add(HomeBlock.Collections(stringResource(R.string.home_my_playlists), stringResource(R.string.home_kept_for_you), value.personalPlaylists.map { DiscoveryCollection.Netease(it) }))
             if (value.regionalSongs.isNotEmpty()) add(HomeBlock.Tracks("${MeloXSettingsRuntime.musicArea}最近热门", stringResource(R.string.home_area_picks), value.regionalSongs.map { DiscoveryTrack.Netease(it) }))
             if (value.roamingSongs.isNotEmpty()) add(HomeBlock.Tracks("私人漫游", stringResource(R.string.home_explore_more), value.roamingSongs.map { DiscoveryTrack.Netease(it) }))
@@ -1384,13 +1405,13 @@ private fun ProviderHomeDataScreen(
     val blocks = feed?.let { value ->
         buildList<HomeBlock> {
             if (provider is PlaylistCapability && value.recommendedPlaylists.isNotEmpty()) {
-                add(HomeBlock.Collections("每日推荐", source.displayName, value.recommendedPlaylists.map { DiscoveryCollection.ProviderPlaylist(it) }))
+                add(HomeBlock.Collections(stringResource(R.string.home_action_daily), source.displayName, value.recommendedPlaylists.map { DiscoveryCollection.ProviderPlaylist(it) }))
             }
             if (value.newSongs.isNotEmpty()) {
                 add(HomeBlock.Tracks(stringResource(R.string.home_for_you), stringResource(R.string.home_new_songs), value.newSongs.map { DiscoveryTrack.Provider(it) }))
             }
             if (provider is RankingCapability && value.rankings.isNotEmpty()) {
-                add(HomeBlock.Collections("排行榜", source.displayName, value.rankings.map { DiscoveryCollection.ProviderRanking(it) }))
+                add(HomeBlock.Collections(stringResource(R.string.home_action_charts), source.displayName, value.rankings.map { DiscoveryCollection.ProviderRanking(it) }))
             }
         }
     }
@@ -1810,6 +1831,7 @@ private fun MeloXHomeLayout(
                 // 触顶/触底橡胶回弹触感。
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = MeloXBottomContentClearance)
                     .meloXEdgeOverscrollHaptic(exploreListState),
                 contentPadding = PaddingValues(
                     // 🔴 2026-12-13（用户：「横屏模式…是上移页面，跳到中间的小标题」）：
@@ -1817,7 +1839,7 @@ private fun MeloXHomeLayout(
                     //   （`meloXRootPageTopInset` 内部判横屏；竖屏仍 18dp / sonify 10dp 不变）。
                     top = com.lladlam.melox.ui.glass.meloXRootPageTopInset(statusBarTop) -
                         if (sonifyAppearance) 8.dp else 0.dp,
-                    bottom = 146.dp,
+                    bottom = 12.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(if (sonifyAppearance) 26.dp else 22.dp),
             ) {
@@ -2756,7 +2778,7 @@ private fun MeloXExploreLayout(
                                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                             ) {
                                                 Text(
-                                                    text = item.removeSuffix("歌单"),
+                                                    text = exploreLabel(item),
                                                     color = if (category == item) Color.White else MaterialTheme.colorScheme.onBackground,
                                                     fontSize = 14.sp,
                                                     fontWeight = FontWeight.Medium,
@@ -2982,7 +3004,7 @@ private fun ExploreCollapsingHeader(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = item.removeSuffix("歌单"),
+                        text = exploreLabel(item),
                         color = if (category == item) Color.White else MaterialTheme.colorScheme.onBackground,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -3243,7 +3265,8 @@ private fun CollectionGrid(
     LazyVerticalGrid(
         state = state,
         columns = GridCells.Fixed(window.gridColumns),
-        contentPadding = PaddingValues(start = window.gutter, end = window.gutter, top = contentTopPadding, bottom = 146.dp),
+        modifier = Modifier.padding(bottom = MeloXBottomContentClearance),
+        contentPadding = PaddingValues(start = window.gutter, end = window.gutter, top = contentTopPadding, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {

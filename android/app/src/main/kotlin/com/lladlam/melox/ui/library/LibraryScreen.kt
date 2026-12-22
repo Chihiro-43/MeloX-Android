@@ -3708,6 +3708,7 @@ private fun MeloXPlaylistDetailScreen(
                 columns = GridCells.Fixed(if (detailWindow.supportsTwoPane) 2 else 1),
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = MeloXBottomContentClearance)
                     .zIndex(0f)
                     .let {
                         if (MeloXSettingsRuntime.playlistSearchBarHidden) {
@@ -3753,7 +3754,7 @@ private fun MeloXPlaylistDetailScreen(
                     start = if (detailWindow.supportsTwoPane) detailWindow.gutter else 0.dp,
                     end = if (detailWindow.supportsTwoPane) detailWindow.gutter else 0.dp,
                     top = statusBarHeight + chromeHeight,
-                    bottom = MeloXBottomContentClearance + if (MeloXSettingsRuntime.playlistSearchBarHidden) 64.dp else 0.dp,
+                    bottom = if (MeloXSettingsRuntime.playlistSearchBarHidden) 64.dp else 12.dp,
                 ),
             ) {
                 // 🔴 2026-12-13（用户：「搜索框应该跟背后的页一样跟着上滑，而不是固定」）：
@@ -4801,7 +4802,8 @@ private fun MeloXStandardPlaylistHero(
         Color.Black
     }
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val artworkSize = minOf(maxWidth * 0.68f, 300.dp)
+        val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+        val artworkSize = minOf(maxWidth * .68f, screenHeight * .225f, 300.dp)
         var descriptionExpanded by remember(playlist.id) { mutableStateOf(false) }
         Column(
             modifier = Modifier
@@ -4886,11 +4888,12 @@ private fun MeloXStandardPlaylistHero(
                 overflow = TextOverflow.Ellipsis,
             )
 
+            val count = playlist.trackCount.takeIf { it > 0 } ?: tracks.size
+            val plays = if (MeloXSettingsRuntime.showPlaylistPlayCount && playlist.playCount > 0) {
+                stringResource(R.string.library_play_count_suffix, compactPlayCount(playlist.playCount))
+            } else ""
             Text(
-                text = buildString {
-                    append("${if (playlist.trackCount > 0) playlist.trackCount else tracks.size} 首歌曲")
-                    if (MeloXSettingsRuntime.showPlaylistPlayCount && playlist.playCount > 0) append(" · ${compactPlayCount(playlist.playCount)} 次播放")
-                },
+                text = stringResource(R.string.player_track_count, count) + plays,
                 modifier = Modifier.padding(top = 7.dp),
                 color = secondary,
                 fontSize = 15.sp,
@@ -5295,10 +5298,12 @@ private fun formatDuration(milliseconds: Long): String {
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
 
-private fun compactPlayCount(value: Long): String = when {
-    value >= 100_000_000L -> "%.1f 亿".format(value / 100_000_000.0)
-    value >= 10_000L -> "%.1f 万".format(value / 10_000.0)
-    else -> value.toString()
+@Composable
+private fun compactPlayCount(value: Long): String {
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    return android.icu.text.CompactDecimalFormat.getInstance(
+        locale, android.icu.text.CompactDecimalFormat.CompactStyle.SHORT
+    ).format(value)
 }
 
 internal fun sharePlaylistFromDetail(context: android.content.Context, playlist: NeteasePlaylistSummary, source: MusicSource? = null) {

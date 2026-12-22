@@ -1955,4 +1955,6 @@
     <string name="settings_rear_download">Download MeloX Rear 0.1.0 APK</string>
     <string name="settings_rear_release">View releases</string>
     <string name="settings_rear_error">Unable to open the download link</string>
+    <string name="queue_manual_title">Queue</string>
+    <string name="queue_continue_title">Up Next</string>
 </resources>

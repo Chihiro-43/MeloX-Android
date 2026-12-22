@@ -282,4 +282,6 @@
     <string name="settings_rear_download">下载 MeloX Rear 0.1.0 APK</string>
     <string name="settings_rear_release">查看背屏应用发布页</string>
     <string name="settings_rear_error">无法打开下载链接</string>
+    <string name="queue_manual_title">队列</string>
+    <string name="queue_continue_title">继续播放</string>
 </resources>

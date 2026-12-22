@@ -686,7 +686,7 @@ private fun MeloXQualityChipV3(
                     enabled = supported,
                     text = {
                         Text(
-                            if (quality == selected) "✓ ${quality.title}" else quality.title,
+                            if (quality == selected) "✓ ${quality.displayLabel()}" else quality.displayLabel(),
                         )
                     },
                     onClick = {
