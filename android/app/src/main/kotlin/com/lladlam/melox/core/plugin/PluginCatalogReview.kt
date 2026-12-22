@@ -18,14 +18,44 @@ internal class PluginCatalogReview private constructor(
     }
     internal fun selectedAdapters() = requested.grants.map(adapters::getValue)
     companion object {
-        fun open(archive: ByteArray, registry: Collection<CatalogReadAdapter>, expectedPublisher: String? = null): PluginCatalogReview {
+        /** Build adapter objects lazily only after a reviewer supplied an exact reviewed binary tuple.
+         * Merely opening a SAF/network/account proposal must not initialize its underlying data source. */
+        fun openRegistered(archive: ByteArray, registry: Collection<CatalogAdapterRegistration>,
+            expectedPublisher: String? = null): PluginCatalogReview {
+            val candidate = inspect(archive)
+            val policies = registry.associate { it.scope to it.forPackage(candidate) }
+            require(policies.size == registry.size)
+            return verified(candidate, policies, expectedPublisher)
+        }
+        private fun inspect(archive: ByteArray): PluginArchiveReader.Package {
             require(archive.size in 1..4*1024*1024)
-            val candidate = PluginArchiveReader.inspect(archive.copyOf())
-            require(candidate.integrityChecked && candidate.manifest.apiVersion == 2 && candidate.archiveSha256.matches(Regex("[0-9a-f]{64}")))
+            return PluginArchiveReader.inspect(archive.copyOf())
+        }
+        fun open(archive: ByteArray, registry: Collection<CatalogReadAdapter>, expectedPublisher: String? = null): PluginCatalogReview {
+            val candidate = inspect(archive)
             val policies = registry.associateBy { it.scope }
             require(policies.size == registry.size)
+            return verified(candidate, policies, expectedPublisher)
+        }
+        private fun verified(candidate: PluginArchiveReader.Package, policies: Map<CatalogScope,CatalogReadAdapter>, expectedPublisher: String?): PluginCatalogReview {
+            require(candidate.integrityChecked && candidate.manifest.apiVersion == 2 && candidate.archiveSha256.matches(Regex("[0-9a-f]{64}")))
             require(expectedPublisher == null || expectedPublisher.matches(Regex("[0-9a-f]{64}")))
             return PluginCatalogReview(candidate, policies, expectedPublisher)
         }
+    }
+}
+
+/** A host-declared implementation, not a grant. No factory may derive a trusted digest from the candidate. */
+internal class CatalogAdapterRegistration(val scope: CatalogScope,
+    private val factory: (PluginManifest, CatalogScope) -> CatalogReadAdapter) {
+    fun forPackage(pkg: PluginArchiveReader.Package): CatalogReadAdapter = object : CatalogReadAdapter {
+        override val scope = this@CatalogAdapterRegistration.scope
+        private val delegate by lazy {
+            require(pkg.manifest.sourceId.value == scope.source && pkg.archiveSha256 == scope.digest)
+            factory(pkg.manifest,scope).also { require(it.scope == scope) }
+        }
+        override val maxCalls get() = delegate.maxCalls
+        override val output get() = delegate.output
+        override fun bind(entryArguments: org.json.JSONArray) = delegate.bind(entryArguments)
     }
 }

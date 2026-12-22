@@ -74,7 +74,12 @@ class PluginCatalogReviewTest {
         }
         assertFalse(PluginCatalogReview.open(bytes,listOf(adapter)).readyForExplicitReview)
         assertFalse(PluginCatalogReview.open(bytes,listOf(adapter),"b".repeat(64)).readyForExplicitReview)
-        val reviewed = PluginCatalogReview.open(bytes,listOf(adapter),expectedPublisher)
+        var constructed = 0
+        val registration = CatalogAdapterRegistration(scope) { _,expected ->
+            check(expected == scope);constructed++;adapter
+        }
+        val reviewed = PluginCatalogReview.openRegistered(bytes,listOf(registration),expectedPublisher)
+        assertEquals(0,constructed)
         val pkg = reviewed.candidate
         assertTrue(reviewed.readyForExplicitReview)
         assertTrue(runCatching { reviewed.confirm("b".repeat(64),expectedPublisher,reviewed.requested) }.isFailure)
@@ -85,7 +90,9 @@ class PluginCatalogReviewTest {
         assertFalse(consent.matches(pkg.copy(script="different")))
         consent.claimTrial(pkg)
         assertTrue(runCatching { consent.claimTrial(pkg) }.isFailure)
+        assertEquals(0,constructed)
         val session = consent.open(pkg,dispatch)
+        assertEquals(1,constructed)
         val message = JSONObject().put("operation","catalogRead").put("id","album.info").put("args",JSONObject().put("id","18"))
         assertEquals("fixture",session.read(message).getJSONObject("data").getString("title"))
         val replacement = PluginArchiveReader.inspect(archive(manifest,signed=true,script="globalThis.meloxPlugin={albumDetail(){return false}}"))
