@@ -289,6 +289,9 @@ interface AccountProfileCapability {
  * because a provider can list playlists without exposing either collection.
  */
 interface LibraryCollectionCapability {
+    /** Legacy implementations continue to offer both collections unless they explicitly opt out. */
+    val offersSavedAlbums: Boolean get() = true
+    val offersFollowedArtists: Boolean get() = true
     suspend fun savedAlbums(page: Int = 1, pageSize: Int = 50): MusicPage<MusicAlbumSummary>
     suspend fun followedArtists(page: Int = 1, pageSize: Int = 50): MusicPage<MusicArtistSummary>
 }

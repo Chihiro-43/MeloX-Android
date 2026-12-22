@@ -15,6 +15,21 @@ class PluginCatalogProviderTest {
         PluginMusicProvider(PluginManifest(source, "Catalog", "1.0.0", 1, "index.js", capabilities, setOf("example.com")),
             PluginInvoker { method, _ -> invoke(method) })
 
+    @Test fun excludedLibraryReadNeverInvokesThePluginButItsSiblingStillWorks() = runBlocking {
+        val manifest = PluginManifest(source, "Test", "1.0.0", 1, "index.js", setOf(PluginCapability.UserLibrary),
+            emptySet(), unsupportedLibraryCollections = setOf("savedAlbums"))
+        val calls = mutableListOf<String>()
+        val plugin = PluginMusicProvider(manifest, PluginInvoker { method, _ ->
+            calls += method
+            """{"items":[],"page":1,"pageSize":50,"total":0,"hasMore":false}"""
+        })
+        assertFalse(plugin.offersSavedAlbums)
+        assertTrue(plugin.offersFollowedArtists)
+        assertEquals("UNSUPPORTED_OPERATION", runCatching { plugin.savedAlbums() }.exceptionOrNull()?.message)
+        assertTrue(plugin.followedArtists().items.isEmpty())
+        assertEquals(listOf("followedArtists"), calls)
+    }
+
     @Test fun catalogDetailsAndPagesKeepPluginIdentityAndTotals() = runBlocking {
         val playlist = """{"id":"p","title":"Playlist","trackCount":1}"""
         val album = """{"id":"a","title":"Album","artists":[{"id":"artist","name":"Author"}]}"""

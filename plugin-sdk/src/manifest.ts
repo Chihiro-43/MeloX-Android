@@ -12,6 +12,8 @@ export interface PluginManifest {
   /** Relative archive path to the JavaScript entry file. */
   entry: string;
   capabilities: PluginCapability[];
+  /** V1 opt-out only. The four userLibrary methods must still be exported for older hosts. */
+  unsupportedLibraryCollections?: ("savedAlbums" | "followedArtists")[];
   lanCookie?: string;
   lanTokenHeader?: string;
   contributions?: UiEntry[];

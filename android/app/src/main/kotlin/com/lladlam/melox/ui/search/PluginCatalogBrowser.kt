@@ -110,10 +110,8 @@ private fun PluginCatalogContent(
         if (library != null) put("library", "我的歌单")
         if (localMedia && search != null) put("localTracks", "本地歌曲")
         if (localMedia && playlists != null) put("localPlaylists", "本地歌单")
-        if (collections != null) {
-            put("savedAlbums", "收藏专辑")
-            put("followedArtists", "关注歌手")
-        }
+        if (collections?.offersSavedAlbums == true) put("savedAlbums", "收藏专辑")
+        if (collections?.offersFollowedArtists == true) put("followedArtists", "关注歌手")
     }
     val sections = surface.sections(labels.keys)
     LaunchedEffect(sections) {

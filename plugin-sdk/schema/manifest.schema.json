@@ -38,6 +38,7 @@
     "apiVersion": { "const": 1 },
     "entry": { "type": "string", "maxLength": 512, "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\\.js$" },
     "capabilities": { "type": "array", "uniqueItems": true, "items": { "enum": ["search", "playback", "lyrics", "playlists", "catalogSearch", "playlistWrite", "playlistCreate", "playlistRename", "playlistDelete", "playlistRemoveMember", "playlistReorder", "albums", "artists", "supplementalCatalog", "lyricLookup", "recognitionRanking", "mediaSelection", "privateMessageRead", "libraryMutation", "sessionAdapter", "libraryHistory", "subscriptionStatus", "community", "recommendations", "rankings", "homeFeed", "userLibrary", "favorites", "favoriteTracksRead", "authentication", "download", "resolver", "ui", "localMedia"] } },
+    "unsupportedLibraryCollections": { "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": { "enum": ["savedAlbums", "followedArtists"] } },
     "contributions": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "object", "required": ["id", "title", "slot"], "properties": { "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }, "title": { "type": "string", "maxLength": 120, "pattern": "\\S" }, "slot": { "enum": ["extensions", "pluginDetails", "services", "search", "home", "explore", "library", "songMenu", "playerMenu", "playlist", "album", "artist", "lyrics", "queue", "navigation", "playerPage"] } } } },
     "authentication": { "oneOf": [
       { "type": "object", "required": ["type"], "properties": { "type": { "const": "none" } } },
@@ -69,6 +70,7 @@
     "mediaDomainSuffixes": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 128 } }
   },
   "allOf": [
+    { "if": { "required": ["unsupportedLibraryCollections"] }, "then": { "properties": { "capabilities": { "type": "array", "contains": { "const": "userLibrary" } } } } },
     { "not": { "required": ["lanCookie", "lanTokenHeader"] } },
     { "if": { "anyOf": [{ "required": ["lanCookie"] }, { "required": ["lanTokenHeader"] }] }, "then": { "properties": { "networkDomains": { "type": "array", "maxItems": 0 }, "capabilities": { "type": "array", "contains": { "const": "ui" }, "not": { "contains": { "const": "resolver" } } } }, "not": { "required": ["authentication"] } } },
     { "if": { "properties": { "capabilities": { "type": "array", "contains": { "const": "ui" } } } }, "then": { "required": ["contributions"] }, "else": { "not": { "required": ["contributions"] } } },

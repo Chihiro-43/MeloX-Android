@@ -19,6 +19,8 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     FallbackPlaybackCapability, PlaylistWriteCapability, PlaylistCreateCapability, PlaylistRenameCapability, PlaylistDeleteCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     override val sourceId = manifest.sourceId
     override val displayName = manifest.name
+    override val offersSavedAlbums get() = PluginCapability.UserLibrary in manifest.capabilities && "savedAlbums" !in manifest.unsupportedLibraryCollections
+    override val offersFollowedArtists get() = PluginCapability.UserLibrary in manifest.capabilities && "followedArtists" !in manifest.unsupportedLibraryCollections
     override val capabilities = manifest.capabilities.mapNotNullTo(mutableSetOf()) {
         // A scoped read from a mixed V1 capability is not a playback, file or mutation grant.
         if (manifest.apiVersion == 2 && it in setOf(PluginCapability.LocalMedia, PluginCapability.Favorites, PluginCapability.PlaylistWrite))
@@ -82,7 +84,8 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         vararg args: Any,
         stillCurrent: (() -> Boolean)? = null,
     ): String {
-        require(capability in manifest.capabilities && method in capability.methods) { "UNSUPPORTED_OPERATION" }
+        require(capability in manifest.capabilities && method in capability.methods &&
+            (manifest.apiVersion != 1 || method !in manifest.unsupportedLibraryCollections)) { "UNSUPPORTED_OPERATION" }
         val arguments = JSONArray(args.toList())
         val result = if (runtime is PluginRuntime) runtime.invokeGuarded(method, arguments, stillCurrent, capability = capability)
         else {

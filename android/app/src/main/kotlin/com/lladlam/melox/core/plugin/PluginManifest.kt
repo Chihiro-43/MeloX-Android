@@ -24,6 +24,8 @@ data class PluginManifest(
     /** Isolated login jar only. Never a destination for an active credential. */
     val loginJarHost: String? = null,
     val catalogReads: List<PluginCatalogRequest> = emptyList(),
+    /** V1-only exclusions: never an independent capability or grant. */
+    val unsupportedLibraryCollections: Set<String> = emptySet(),
 ) {
     /**
      * Resolver-only plugins participate in the third-party playback stage and
@@ -140,6 +142,19 @@ object PluginManifestParser {
                 require(add(capability)) { "duplicate capability" }
             }
         }
+        val unsupportedLibraryCollections = if (value.has("unsupportedLibraryCollections")) {
+            require(!catalog && PluginCapability.UserLibrary in capabilities) { "userLibrary is required for collection exclusions" }
+            val entries = value.getJSONArray("unsupportedLibraryCollections")
+            require(entries.length() in 1..2) { "invalid library collection exclusions" }
+            buildSet {
+                for (index in 0 until entries.length()) {
+                    val method = entries.opt(index) as? String ?: error("invalid library collection exclusion")
+                    require(method in setOf("savedAlbums", "followedArtists") && add(method)) {
+                        "invalid or duplicate library collection exclusion"
+                    }
+                }
+            }
+        } else emptySet()
         val catalogReads = if (catalog) PluginCatalogRequest.parse(value, capabilities) else emptyList()
         val domains = value.optJSONArray("networkDomains")
         require(!value.has("networkDomains") || domains != null) { "networkDomains must be an array" }
@@ -309,6 +324,6 @@ object PluginManifestParser {
             host
         } else null
         return PluginManifest(sourceId, name, version, apiVersion, entry, capabilities, networkDomains,
-            authentication, author, homepage, contributions, lanCookie, lanTokenHeader, mediaDomainSuffixes, loginJarHost, catalogReads)
+            authentication, author, homepage, contributions, lanCookie, lanTokenHeader, mediaDomainSuffixes, loginJarHost, catalogReads, unsupportedLibraryCollections)
     }
 }

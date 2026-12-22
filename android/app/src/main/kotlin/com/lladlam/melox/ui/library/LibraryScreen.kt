@@ -360,7 +360,8 @@ private fun MeloXLibraryPage.isEnabled(source: MusicSource, provider: MusicProvi
     source == MusicSource.Local -> this == MeloXLibraryPage.Songs || this == MeloXLibraryPage.Playlists
     source != MusicSource.Netease -> when (this) {
         MeloXLibraryPage.Playlists -> true
-        MeloXLibraryPage.Albums, MeloXLibraryPage.Artists -> provider is LibraryCollectionCapability
+        MeloXLibraryPage.Albums -> (provider as? LibraryCollectionCapability)?.offersSavedAlbums == true
+        MeloXLibraryPage.Artists -> (provider as? LibraryCollectionCapability)?.offersFollowedArtists == true
         else -> false
     }
     this == MeloXLibraryPage.Albums || this == MeloXLibraryPage.Artists -> false
@@ -607,12 +608,12 @@ private fun LibraryScreenContent(
                     runCatching {
                         libraryRead.read {
                             withContext(Dispatchers.IO) {
-                                val albums = loadAllMusicPages(key = { it.id }) { page ->
+                                val albums = if (collections.offersSavedAlbums) loadAllMusicPages(key = { it.id }) { page ->
                                     libraryRead.read { collections.savedAlbums(page = page, pageSize = 100) }
-                                }
-                                val artists = loadAllMusicPages(key = { it.id }) { page ->
+                                } else emptyList()
+                                val artists = if (collections.offersFollowedArtists) loadAllMusicPages(key = { it.id }) { page ->
                                     libraryRead.read { collections.followedArtists(page = page, pageSize = 100) }
-                                }
+                                } else emptyList()
                                 albums to artists
                             }
                         }
