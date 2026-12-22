@@ -1,13 +1,11 @@
 package com.lladlam.melox.core.download
 
-import android.util.AtomicFile
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MeloXTrackJson
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.plugin.PluginErrors
 import java.io.File
-import java.io.FileNotFoundException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -15,10 +13,10 @@ import org.json.JSONObject
 internal class ProviderDownloadTaskStore(directory: File) {
     data class Task(val track: MusicTrack, val quality: AudioQualityTier, val revision: String, val errorCode: String? = null,
         val accountScope: String? = null)
-    private val file = AtomicFile(File(directory, "tasks-v1.json"))
+    private val files = ProviderDownloadFiles(directory)
 
-    fun load(): List<Task> = synchronized(lock) {
-        val rows = read()
+    fun load(): List<Task> = run {
+        val rows = files.rows(ProviderDownloadFiles.Part.Tasks)
         buildList {
             for (i in 0 until rows.length()) {
                 // An unknown/future row survives subsequent writes even if this build cannot display it.
@@ -40,7 +38,7 @@ internal class ProviderDownloadTaskStore(directory: File) {
         }
     }
 
-    fun save(task: Task) = synchronized(lock) {
+    fun save(task: Task) = run {
         require(task.revision.matches(REVISION))
         require(task.errorCode == null || PluginErrors.known(task.errorCode))
         require(task.accountScope == null || task.accountScope.matches(Regex("[a-f0-9]{64}")))
@@ -49,48 +47,24 @@ internal class ProviderDownloadTaskStore(directory: File) {
             .put("state", if (task.errorCode == null) "pending" else "failed")
             .put("errorCode", task.errorCode ?: JSONObject.NULL)
             .put("accountScope", task.accountScope ?: JSONObject.NULL)
-        write(ProviderDownloadIndexCodec.merge(read(), JSONArray().put(update), emptySet()))
+        files.update(ProviderDownloadFiles.Part.Tasks) { ProviderDownloadIndexCodec.merge(it, JSONArray().put(update), emptySet()) }
     }
 
     /** Old cancellation/dismissal must never delete a newer retry for the same resource. */
-    fun remove(id: MusicResourceId, revision: String) = synchronized(lock) {
-        val rows = read()
+    fun remove(id: MusicResourceId, revision: String) = run {
+        files.update(ProviderDownloadFiles.Part.Tasks) { rows ->
         val remaining = JSONArray()
         for (i in 0 until rows.length()) {
             val row = rows.opt(i)
             if (row is JSONObject && ProviderDownloadIndexCodec.identity(row) == key(id) && row.optString("revision") == revision) continue
             remaining.put(row)
         }
-        write(remaining)
-    }
-
-    private fun read(): JSONArray = try {
-        file.openRead().use { input ->
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (true) {
-                val n = input.read(buffer); if (n < 0) break
-                require(output.size() + n <= MAX_BYTES) { "download task index too large" }
-                output.write(buffer, 0, n)
-            }
-            val raw = output.toString("UTF-8")
-            com.lladlam.melox.core.plugin.PluginJson.check(raw, MAX_BYTES)
-            JSONArray(raw).also { require(it.length() <= MAX_TASKS) }
+        remaining
         }
-    } catch (_: FileNotFoundException) { JSONArray() }
-
-    private fun write(rows: JSONArray) {
-        require(rows.length() <= MAX_TASKS) { "download task quota exceeded" }
-        val bytes = rows.toString().toByteArray(Charsets.UTF_8)
-        require(bytes.size <= MAX_BYTES) { "download task index too large" }
-        val output = file.startWrite()
-        try { output.write(bytes); file.finishWrite(output) }
-        catch (error: Throwable) { file.failWrite(output); throw error }
     }
 
     private fun key(id: MusicResourceId) = "${id.sourceId.value}:${id.value}"
     private companion object {
-        val lock = Any()
         val REVISION = Regex("[a-f0-9-]{36}")
         const val MAX_TASKS = 100
         const val MAX_BYTES = 1024 * 1024

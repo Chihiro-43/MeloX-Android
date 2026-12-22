@@ -70,7 +70,7 @@ data class MeloXProviderActiveDownload(
 class MeloXProviderDownloadStore private constructor(context: Context) {
     private val app = context.applicationContext
     private val directory = File(app.filesDir, "melox_provider_downloads").apply { mkdirs() }
-    private val indexFile = File(directory, "index.json")
+    private val metadata = ProviderDownloadFiles(directory)
     private val taskStore = ProviderDownloadTaskStore(directory)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -610,25 +610,12 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 put("downloadedAt", record.downloadedAt)
             })
         }
-        val merged = ProviderDownloadIndexCodec.merge(readRawIndex(), array, removedIndexKeys.toSet())
-        val atomic = android.util.AtomicFile(indexFile)
-        val output = atomic.startWrite()
-        try { output.write(merged.toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(output) }
-        catch (error: Throwable) { atomic.failWrite(output); throw error }
+        metadata.update(ProviderDownloadFiles.Part.Index) { previous ->
+            ProviderDownloadIndexCodec.merge(previous, array, removedIndexKeys.toSet())
+        }
     }
 
-    private fun readRawIndex(): JSONArray = try {
-        android.util.AtomicFile(indexFile).openRead().use { input ->
-            val bytes = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer); if (count < 0) break
-                require(bytes.size() + count <= 16 * 1024 * 1024) { "download index too large" }
-                bytes.write(buffer, 0, count)
-            }
-            JSONArray(bytes.toString("UTF-8"))
-        }
-    } catch (_: java.io.FileNotFoundException) { JSONArray() }
+    private fun readRawIndex(): JSONArray = metadata.rows(ProviderDownloadFiles.Part.Index)
 
     private fun completedDownloadsBytes(): Long = recordsByKey.values.sumOf { it.byteCount }
 
