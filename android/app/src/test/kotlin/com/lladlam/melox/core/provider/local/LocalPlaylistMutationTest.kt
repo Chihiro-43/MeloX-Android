@@ -44,7 +44,7 @@ class LocalPlaylistMutationTest {
         assertEquals(listOf(a,a,b),repo.playlists().single().trackKeys)
         val s = LocalPlaylistMembers(repo.playlists().single()).stamp
         write("removePlaylistMember",listOf("list","$s:0"),intent("removePlaylistMember","playlistId" to "list","member" to JSONObject().put("stamp",s).put("position",0)))
-        write("addTrackToPlaylist",listOf(JSONObject().put("id",c),"list"),intent("addTrackToPlaylist","playlistId" to "list","fileKey" to c))
+        write("addTrackToPlaylist",listOf(JSONObject().put("id",c).put("source","plugin:org.melox.local"),"list"),intent("addTrackToPlaylist","playlistId" to "list","fileKey" to c))
         write("renamePlaylist",listOf("list"," New "),intent("renamePlaylist","playlistId" to "list","name" to "New"))
         assertEquals(LocalPlaylist("list","New",listOf(a,b,c)),repo.playlists().single())
         val created = write("createPlaylist",listOf("Empty"),intent("createPlaylist","name" to "Empty")).getJSONObject("created")
@@ -81,6 +81,7 @@ class LocalPlaylistMutationTest {
         visible=false;assertTrue(runCatching { p2.exchange(commit(add,report2)) }.isFailure)
         visible=true;assertTrue(runCatching { p2.exchange(commit(add,report2)) }.isFailure)
         assertTrue(runCatching { bind("deletePlaylist",listOf("melox_unified_favorites")) }.isFailure)
+        assertTrue(runCatching { bind("addTrackToPlaylist",listOf(JSONObject().put("id",c).put("source","plugin:org.other.local"),"list")) }.isFailure)
         val dup=bind("removePlaylistMember",listOf("list",a))
         assertTrue(runCatching { dup.exchange(prep(intent("removePlaylistMember","playlistId" to "list","member" to JSONObject().put("fileKey",a)))) }.isFailure)
     }

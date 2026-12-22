@@ -135,7 +135,7 @@ internal class LocalPlaylistMutation(
                 })
                 if (method == "addTrackToPlaylist") {
                     val track = args.getJSONObject(0)
-                    require(listOf("source","sourceId").all { !track.has(it) || track.opt(it) in setOf("local","org.melox.local") })
+                    require(listOf("source","sourceId").all { !track.has(it) || track.opt(it) in setOf("local","org.melox.local","plugin:org.melox.local") })
                     put("fileKey",(track.opt("id") as? String)?.takeIf(hash::matches) ?: error("INVALID_ARGUMENT"))
                 }
                 if (method in setOf("removePlaylistMember","movePlaylistMember")) put("member",member(str(1)))
