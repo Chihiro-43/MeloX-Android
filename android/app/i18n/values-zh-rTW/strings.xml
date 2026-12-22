@@ -1786,4 +1786,5 @@
     <string name="settings_rear_error">無法開啟下載連結</string>
     <string name="queue_manual_title">佇列</string>
     <string name="queue_continue_title">接著播放</string>
+    <string name="album_release_date_label">發行日期：%1$s</string>
 </resources>

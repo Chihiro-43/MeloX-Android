@@ -1957,4 +1957,5 @@
     <string name="settings_rear_error">Unable to open the download link</string>
     <string name="queue_manual_title">Queue</string>
     <string name="queue_continue_title">Up Next</string>
+    <string name="album_release_date_label">Released %1$s</string>
 </resources>

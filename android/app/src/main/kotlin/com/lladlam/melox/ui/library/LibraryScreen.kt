@@ -3006,7 +3006,7 @@ private fun MeloXPlaylistDetailScreen(
                             trackCount = album.songs.size,
                             creatorName = album.album.artistText,
                             description = listOfNotNull(
-                                album.album.releaseDate?.let { "发行日期：$it" },
+                                album.album.releaseDate?.let { context.getString(R.string.album_release_date_label, it) },
                                 album.description,
                             ).joinToString("\n").takeIf(String::isNotBlank),
                         ),
@@ -3764,6 +3764,7 @@ private fun MeloXPlaylistDetailScreen(
                 if (!MeloXSettingsRuntime.playlistSearchBarHidden) {
                     item(key = "playlist-search", span = { GridItemSpan(maxLineSpan) }) {
                         MeloXPlaylistSearchField(
+                            isAlbum = isAlbum,
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             foreground = foreground,
@@ -4180,6 +4181,7 @@ private fun MeloXPlaylistDetailScreen(
                         contentAlignment = Alignment.BottomCenter
                     ) {
                         MeloXPlaylistSearchField(
+                            isAlbum = isAlbum,
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             foreground = foreground,
@@ -4707,6 +4709,7 @@ private fun MeloXMoreGlyph(tint: Color) {
 
 @Composable
 private fun MeloXPlaylistSearchField(
+    isAlbum: Boolean,
     value: String,
     onValueChange: (String) -> Unit,
     foreground: Color,
@@ -4734,7 +4737,7 @@ private fun MeloXPlaylistSearchField(
         ) {
             if (value.isEmpty()) {
                 Text(
-                    stringResource(R.string.library_search_in_playlist),
+                    stringResource(if (isAlbum) R.string.artist_search_in_album else R.string.library_search_in_playlist),
                     color = foreground.copy(alpha = 0.46f),
                     fontSize = 17.sp,
                 )

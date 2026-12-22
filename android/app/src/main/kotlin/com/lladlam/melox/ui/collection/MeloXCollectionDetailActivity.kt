@@ -84,7 +84,7 @@ class MeloXCollectionDetailActivity : ComponentActivity() {
         private const val EXTRA_COVER = "cover"
         private const val EXTRA_COUNT = "count"
         private const val EXTRA_CREATOR = "creator"
-        fun launch(context: Context, item: MeloXSearchMediaItem) = launch(context, item.id, item.kind)
+        fun launch(context: Context, item: MeloXSearchMediaItem) = launch(context, item.id, item.kind, item)
         fun launchAlbum(context: Context, a: MeloXAlbumSummary) = launch(context, a.id, MeloXSearchKind.Albums)
         fun launchAlbum(context: Context, id: Long) = launch(context, id, MeloXSearchKind.Albums)
         fun launchArtist(context: Context, id: Long) = launch(context, id, MeloXSearchKind.Artists)
@@ -93,10 +93,16 @@ class MeloXCollectionDetailActivity : ComponentActivity() {
             val intent = Intent(context, MeloXCollectionDetailActivity::class.java).putExtra(EXTRA_ID, id).putExtra(EXTRA_PROGRAM, true).apply { if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             context.startMeloXPage(intent)
         }
-        private fun launch(context: Context, id: Long, kind: MeloXSearchKind) {
+        private fun launch(context: Context, id: Long, kind: MeloXSearchKind, item: MeloXSearchMediaItem? = null) {
             val intent = Intent(context, MeloXCollectionDetailActivity::class.java)
                 .putExtra(EXTRA_ID, id)
                 .putExtra(EXTRA_KIND, kind.name)
+                .apply {
+                    if (item != null && kind == MeloXSearchKind.Artists) {
+                        putExtra(EXTRA_NAME, item.title)
+                        putExtra(EXTRA_COVER, item.artworkUrl)
+                    }
+                }
                 .apply { if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             context.startMeloXPage(intent)
         }
@@ -111,7 +117,8 @@ internal fun MeloXCollectionDetailPage(intent: Intent, onBack: () -> Unit) {
     when {
         intent.getBooleanExtra("program", false) -> PodcastProgramScreen(id, onBack)
         kind == MeloXSearchKind.Albums -> MeloXUnifiedAlbumDetailScreen(id, onBack)
-        kind == MeloXSearchKind.Artists -> MeloXArtistDetailScreen(id, onBack)
+        kind == MeloXSearchKind.Artists -> MeloXArtistDetailScreen(id, onBack,
+            intent.getStringExtra("name"), intent.getStringExtra("cover"))
         kind == MeloXSearchKind.Playlists -> MeloXUnifiedPlaylistDetailScreen(
             playlist = NeteasePlaylistSummary(
                 id = id,
