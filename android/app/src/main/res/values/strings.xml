@@ -1557,9 +1557,10 @@
     <string name="settings_eva_up_next_eyebrow">UP NEXT</string>
     <string name="settings_lyrics_style_text_pv">Text PV</string>
     <string name="settings_lyrics_rendering">Lyrics rendering quality</string>
-    <string name="settings_lyrics_quality_low">Low · saves battery</string>
+    <string name="settings_lyrics_quality_low">Low</string>
     <string name="settings_lyrics_quality_balanced">Balanced</string>
-    <string name="settings_lyrics_quality_high">High · recommended / full iOS effect</string>
+    <string name="settings_lyrics_quality_high">High</string>
+    <string name="settings_lyrics_quality_note">High is recommended for full iOS effects. Low saves battery.</string>
     <string name="settings_lyrics_auto_select">Choose the best lyrics automatically</string>
     <string name="settings_lyrics_word_by_word">Word-by-word lyrics (YRC)</string>
     <string name="settings_lyrics_pseudo_timing">Generate word timing from plain LRC</string>

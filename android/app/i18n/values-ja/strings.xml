@@ -1371,9 +1371,10 @@
     <string name="settings_eva_up_next_eyebrow">次の歌詞</string>
     <string name="settings_lyrics_style_text_pv">テキスト PV</string>
     <string name="settings_lyrics_rendering">歌詞の描画品質</string>
-    <string name="settings_lyrics_quality_low">低 · バッテリーを節約</string>
+    <string name="settings_lyrics_quality_low">低</string>
     <string name="settings_lyrics_quality_balanced">バランス</string>
-    <string name="settings_lyrics_quality_high">高 · おすすめ / iOS の完全な効果</string>
+    <string name="settings_lyrics_quality_high">高</string>
+    <string name="settings_lyrics_quality_note">iOS の効果をすべて表示するには「高」がおすすめです。「低」はバッテリーを節約します。</string>
     <string name="settings_lyrics_auto_select">最適な歌詞を自動で選ぶ</string>
     <string name="settings_lyrics_word_by_word">文字単位の歌詞（YRC）</string>
     <string name="settings_lyrics_pseudo_timing">通常の LRC から文字タイミングを作る</string>

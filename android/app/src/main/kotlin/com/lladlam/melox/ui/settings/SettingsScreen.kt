@@ -2,6 +2,7 @@ package com.lladlam.melox.ui.settings
 
 import com.lladlam.melox.core.lyrics.MeloXSharedLyrics
 import com.lladlam.melox.ui.player.MeloXProviderLyricsLoader
+import com.lladlam.melox.ui.player.displayLabel
 import com.lladlam.melox.core.network.MeloXNetworkCategory
 import com.lladlam.melox.core.network.MeloXNetworkUsage
 import com.lladlam.melox.core.plugin.PluginUiSlot
@@ -2122,12 +2123,13 @@ private fun StatusBarLyricsColorRow(context: android.content.Context) {
 @Composable
 private fun PlaybackSettings(context: android.content.Context) {
     var quality by remember { mutableStateOf(MusicQualityPreferences.read(context)) }
+    val qualityOptions = MusicQuality.entries.map { it to it.displayLabel() }
     var volumeMode by remember { mutableStateOf(MeloXSettingsRuntime.volumeControlMode) }
     SettingsGlassGroup {
         MeloXSettingsDropdown(
             title = stringResource(R.string.settings_playback_quality),
             selected = quality,
-            items = MusicQuality.entries.map { it to it.title },
+            items = qualityOptions,
             onSelected = { quality = it; PlaybackCommands.changeQuality(context, it) },
             grouped = true,
         )
@@ -2154,7 +2156,7 @@ private fun PlaybackSettings(context: android.content.Context) {
             MeloXSettingsDropdown(
                 title = stringResource(R.string.settings_network_quality_wifi),
                 selected = wifiQuality,
-                items = MusicQuality.entries.map { it to it.title },
+                items = qualityOptions,
                 onSelected = {
                     wifiQuality = it
                     com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.setWifiQuality(context, it)
@@ -2165,7 +2167,7 @@ private fun PlaybackSettings(context: android.content.Context) {
             MeloXSettingsDropdown(
                 title = stringResource(R.string.settings_network_quality_mobile),
                 selected = mobileQuality,
-                items = MusicQuality.entries.map { it to it.title },
+                items = qualityOptions,
                 onSelected = {
                     mobileQuality = it
                     com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.setMobileQuality(context, it)
@@ -2945,6 +2947,7 @@ private fun LyricsSettings(context: android.content.Context, source: MusicSource
             onSelected = { MeloXSettingsPreferences.setString(context, "lyrics_rendering_quality", it.name) },
             grouped = true,
         )
+        SettingsRowNote(stringResource(R.string.settings_lyrics_quality_note))
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_auto_select), "lyrics_auto_select", true, grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_word_by_word), "lyrics_word_by_word", true, grouped = true)
         SettingsToggleRow(
@@ -3494,7 +3497,13 @@ private fun ContentSettings(context: android.content.Context) {
         MeloXSettingsDropdown(
             title = stringResource(R.string.settings_content_area),
             selected = area,
-            items = listOf("全部" to "全部", "华语" to "华语", "欧美" to "欧美", "日本" to "日本", "韩国" to "韩国"),
+            items = listOf(
+                "全部" to stringResource(R.string.settings_content_area_all),
+                "华语" to stringResource(R.string.settings_content_area_chinese),
+                "欧美" to stringResource(R.string.settings_content_area_western),
+                "日本" to stringResource(R.string.settings_content_area_japan),
+                "韩国" to stringResource(R.string.settings_content_area_korea),
+            ),
             onSelected = { area = it; MeloXSettingsPreferences.setString(context, "music_area", it) },
             grouped = true,
         )
@@ -3929,7 +3938,7 @@ private fun StorageSettings(context: android.content.Context) {
         Spacer(Modifier.height(8.dp))
         SettingsGlassGroup {
             MusicQuality.entries.forEach { value ->
-                SettingsChoiceRow(value.title, cacheQuality == value.name) {
+                SettingsChoiceRow(value.displayLabel(), cacheQuality == value.name) {
                     cacheQuality = value.name
                     MeloXSettingsPreferences.setString(context, "downloads_auto_cache_quality", value.name)
                 }
@@ -3947,7 +3956,7 @@ private fun StorageSettings(context: android.content.Context) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(active.song.name, maxLines=1, overflow=TextOverflow.Ellipsis)
-                        Text(active.fractionCompleted?.let { "${(it*100).toInt()}% · ${active.quality.title}" } ?: active.quality.title, color=MaterialTheme.colorScheme.onSurface.copy(alpha=.5f), fontSize=11.sp)
+                        DownloadQualityLabel(active.quality, active.fractionCompleted?.let { (it * 100).toInt() })
                     }
                     Text(stringResource(R.string.action_pause), color=MaterialTheme.colorScheme.primary, modifier=Modifier.clickable { downloads.pause(active.song.id) }.padding(8.dp))
                     Text(stringResource(R.string.action_cancel), color=MaterialTheme.colorScheme.error, modifier=Modifier.clickable { downloads.cancel(active.song.id) }.padding(8.dp))
@@ -3957,7 +3966,7 @@ private fun StorageSettings(context: android.content.Context) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(paused.song.name, maxLines=1, overflow=TextOverflow.Ellipsis)
-                        Text("${paused.fractionCompleted?.let { "${(it*100).toInt()}%" } ?: ""} · ${paused.quality.title}".trim(), color=MaterialTheme.colorScheme.onSurface.copy(alpha=.5f), fontSize=11.sp)
+                        DownloadQualityLabel(paused.quality, paused.fractionCompleted?.let { (it * 100).toInt() })
                     }
                     Text(stringResource(R.string.action_resume), color=MaterialTheme.colorScheme.primary, modifier=Modifier.clickable { downloads.resume(paused.song.id) }.padding(8.dp))
                     Text(stringResource(R.string.action_cancel), color=MaterialTheme.colorScheme.error, modifier=Modifier.clickable { downloads.cancel(paused.song.id) }.padding(8.dp))
@@ -5363,6 +5372,27 @@ private val LocalSettingsGroupedRows = staticCompositionLocalOf { false }
 internal val LocalSettingsGroupRowIndex = staticCompositionLocalOf { mutableIntStateOf(0) }
 
 @Composable
+private fun DownloadQualityLabel(quality: MusicQuality, percent: Int?) {
+    val label = quality.displayLabel()
+    Text(
+        text = if (percent == null) label else "$percent% · $label",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+@Composable
+private fun SettingsRowNote(note: String?) {
+    if (note.isNullOrBlank()) return
+    Text(
+        note,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
 private fun SettingsToggleRow(
     context: android.content.Context,
     title: String,
@@ -5392,6 +5422,7 @@ private fun SettingsToggleRow(
             },
             showTopSeparator = effectiveShowTopSeparator,
         )
+        SettingsRowNote(note)
     }
     if (grouped || LocalSettingsGroupedRows.current) row() else {
         SettingsGlassGroup { row() }
@@ -5415,6 +5446,7 @@ private fun SettingsExternalToggleRow(
             trailing = { MeloXGlassToggle(checked = value, onCheckedChange = onValueChange) },
             showTopSeparator = effectiveShowTopSeparator,
         )
+        SettingsRowNote(note)
     }
     if (grouped) {
         row()

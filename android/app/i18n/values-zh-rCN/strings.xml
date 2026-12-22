@@ -1440,9 +1440,10 @@
     <string name="settings_eva_up_next_eyebrow">下一句</string>
     <string name="settings_lyrics_style_text_pv">文字 PV</string>
     <string name="settings_lyrics_rendering">歌词渲染质量</string>
-    <string name="settings_lyrics_quality_low">低 · 更省电</string>
+    <string name="settings_lyrics_quality_low">低</string>
     <string name="settings_lyrics_quality_balanced">均衡</string>
-    <string name="settings_lyrics_quality_high">高 · 推荐 / 完整 iOS 效果</string>
+    <string name="settings_lyrics_quality_high">高</string>
+    <string name="settings_lyrics_quality_note">推荐选择高，呈现完整的 iOS 效果。选择低可节省电量。</string>
     <string name="settings_lyrics_auto_select">自动选择最合适的歌词</string>
     <string name="settings_lyrics_word_by_word">逐字歌词（YRC）</string>
     <string name="settings_lyrics_pseudo_timing">普通 LRC 生成逐字时间</string>
