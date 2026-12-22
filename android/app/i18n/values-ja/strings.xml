@@ -1046,7 +1046,9 @@
     <string name="settings_storage_repair_failed">ストレージを修復できませんでした</string>
     <string name="settings_storage_clear_temp">一時キャッシュを削除</string>
     <string name="settings_storage_confirm_all_title">再作成できるキャッシュをすべて削除しますか？</string>
-    <string name="settings_storage_confirm_all_body">ネットワークキャッシュと再生キャッシュを削除します。お気に入り、アカウントデータ、ダウンロードした曲は残します。</string>
+    <string name="settings_storage_confirm_all_body">ネットワーク、画像、再生のキャッシュと一時解析ファイルを削除します。お気に入り、アカウントデータ、ダウンロードした曲は残ります。</string>
+    <string name="storage_remove_downloads_body">選択したフォルダのファイルを含むダウンロード済みの曲と自動保存した曲を削除し、進行中と一時停止中のダウンロードをキャンセルします。この操作は取り消せません。</string>
+    <string name="storage_cleanup_failed">一部のファイルを削除できませんでした。もう一度お試しください。</string>
     <string name="settings_storage_confirm_network_title">ネットワークと画像のキャッシュを削除しますか？</string>
     <string name="settings_storage_confirm_network_body">応答とアートワークは、次に必要になったとき再取得します。</string>
     <string name="settings_storage_confirm_playback_title">再生キャッシュを削除しますか？</string>
@@ -1675,4 +1677,6 @@
     <string name="settings_accent_default">既定に戻す</string>
     <string name="settings_accent_apply">適用</string>
     <string name="library_locate_playing">再生中の曲へ</string>
+    <string name="settings_file_picker_unavailable">システムのファイル選択画面を開けません。</string>
+    <string name="storage_repair_wait">ダウンロードを一時停止するか、完了してから修復してください。</string>
 </resources>

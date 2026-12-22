@@ -127,8 +127,15 @@ internal fun PlaylistMigrationScreen(onBack: () -> Unit) {
                     anchorEnabled = !running && sources.isNotEmpty(),
                     legacyHideAnchor = false,
                 ) { open ->
-                    MeloXGlassButton(onClick = open, enabled = !running && sources.isNotEmpty()) {
-                        Text(sources.firstOrNull { it.id == source }?.name ?: stringResource(R.string.playlist_migration_source))
+                    val signedIn = sources.any { it.signedIn }
+                    MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
+                        MeloXIosListRow(
+                            title = sources.firstOrNull { it.id == source }?.name
+                                ?: stringResource(R.string.playlist_migration_source),
+                            subtitle = if (signedIn) null else stringResource(R.string.playlist_migration_login_required),
+                            onClick = if (signedIn && !running) open else null,
+                            showTopSeparator = false,
+                        )
                     }
                 }
                 if (source != null) {

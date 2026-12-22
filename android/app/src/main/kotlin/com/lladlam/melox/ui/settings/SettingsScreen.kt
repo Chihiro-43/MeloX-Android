@@ -264,13 +264,11 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
     Material("材质", R.string.settings_route_material),
     Lyrics("歌词", R.string.settings_route_lyrics),
     SystemPlayback("系统歌词显示", R.string.settings_route_system_playback),
-    SkylineLyrics("全屏天际歌词", R.string.settings_route_skyline),
     FloatingLyrics("悬浮窗歌词", R.string.settings_route_floating),
     StatusBarLyrics("状态栏歌词", R.string.settings_route_status_bar),
     RearDisplay("背屏控制", R.string.settings_route_rear),
     Plugins("音乐源插件", R.string.settings_ui_plugins),
     ContentFeatures("功能模块", R.string.settings_route_features),
-    Blocklist("屏蔽管理", R.string.settings_route_blocklist),
     Recognition("听歌识曲", R.string.settings_route_recognition),
     Messages("私信与站内分享", R.string.settings_route_messages),
     ListenTogether("一起听", R.string.settings_route_listen_together),
@@ -878,7 +876,15 @@ private fun SettingsSectionCard(section: SettingsSection, onOpen: (SettingsRoute
                 title = item.route.title,
                 leading = {
                     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-                        MeloXActionIcon(item.symbol, Modifier.size(22.dp), accent)
+                        val symbol = when (item.route) {
+                            SettingsRoute.NetworkUsage -> MeloXSymbol.RadioWaves
+                            SettingsRoute.Plugins -> MeloXSymbol.Apps
+                            SettingsRoute.PlaylistMigration -> MeloXSymbol.Switch
+                            SettingsRoute.RearDisplay -> MeloXSymbol.Devices
+                            else -> null
+                        }
+                        if (symbol == null) MeloXActionIcon(item.symbol, Modifier.size(22.dp), accent)
+                        else MeloXSymbolIcon(symbol, Modifier.size(22.dp), accent, iconSize = 22.sp)
                     }
                 },
                 chevronTint = accent,
@@ -2950,14 +2956,35 @@ private fun LyricsSettings(context: android.content.Context, source: MusicSource
         SettingsRowNote(stringResource(R.string.settings_lyrics_quality_note))
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_auto_select), "lyrics_auto_select", true, grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_word_by_word), "lyrics_word_by_word", true, grouped = true)
-        SettingsToggleRow(
-            context,
-            stringResource(R.string.settings_lyrics_recognition_fallback),
-            "lyrics_recognition_fallback",
-            false,
-            stringResource(R.string.settings_lyrics_recognition_fallback_note),
+        var recognitionEnabled by remember {
+            mutableStateOf(MeloXSettingsPreferences.boolean(context, "lyrics_recognition_fallback", false))
+        }
+        var confirmRecognition by remember { mutableStateOf(false) }
+        fun updateRecognition(enabled: Boolean) {
+            MeloXSettingsPreferences.setBoolean(context, "lyrics_recognition_fallback", enabled)
+            recognitionEnabled = enabled
+        }
+        SettingsExternalToggleRow(
+            title = stringResource(R.string.settings_lyrics_recognition_fallback),
+            value = recognitionEnabled,
             grouped = true,
-        )
+        ) { enabled ->
+            if (enabled) confirmRecognition = true else updateRecognition(false)
+        }
+        MeloXAlertDialog(
+            visible = confirmRecognition,
+            onDismiss = { confirmRecognition = false },
+            title = stringResource(R.string.settings_lyrics_recognition_fallback),
+        ) {
+            Text(stringResource(R.string.settings_lyrics_recognition_fallback_note))
+            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { confirmRecognition = false }
+                SettingsActionButton(stringResource(R.string.settings_action_enable), Modifier.weight(1f)) {
+                    confirmRecognition = false
+                    updateRecognition(true)
+                }
+            }
+        }
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_pseudo_timing), "lyrics_pseudo_timing", false, stringResource(R.string.settings_lyrics_pseudo_timing_note), grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_qq_bracket_backing), "lyrics_qq_bracket_backing", false, stringResource(R.string.settings_lyrics_qq_bracket_backing_note), grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_tap_seek), "lyrics_tap_seek", true, grouped = true)
@@ -3831,7 +3858,7 @@ private fun StorageSettings(context: android.content.Context) {
         }
         loading = false
     }
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(downloads.totalByteCount) { refresh() }
 
     var autoCache by remember { mutableStateOf(MeloXSettingsPreferences.boolean(context, "downloads_auto_cache", false)) }
     var selectedDownloadFolder by remember { mutableStateOf(MeloXSettingsPreferences.string(context, DownloadFolderStorage.preferenceKey)) }
@@ -3910,7 +3937,11 @@ private fun StorageSettings(context: android.content.Context) {
 
     SettingsGlassGroup {
         StorageActionRow(MeloXSymbol.Storage, stringResource(R.string.settings_download_folder), true) {
-            downloadFolderLauncher.launch(selectedDownloadFolder.takeIf(String::isNotBlank)?.let(Uri::parse))
+            try {
+                downloadFolderLauncher.launch(selectedDownloadFolder.takeIf(String::isNotBlank)?.let(Uri::parse))
+            } catch (_: android.content.ActivityNotFoundException) {
+                maintenanceMessage = context.getString(R.string.settings_file_picker_unavailable)
+            }
         }
         Text(
             selectedDownloadFolder.takeIf(String::isNotBlank)?.let { uri ->
@@ -3975,21 +4006,27 @@ private fun StorageSettings(context: android.content.Context) {
         }
     }
 
-    if (downloads.downloads.isNotEmpty()) {
+    if (downloads.downloads.isNotEmpty() || downloads.activeDownloads.isNotEmpty() || downloads.pausedDownloads.isNotEmpty()) {
         Spacer(Modifier.height(12.dp))
-        SettingsDangerButton(stringResource(R.string.settings_storage_delete_all)) { downloads.removeAll() }
+        SettingsDangerButton(stringResource(R.string.settings_storage_delete_all)) { confirmation = "downloads" }
     }
     downloads.errorMessage?.let { Text(it, color=MaterialTheme.colorScheme.error, fontSize=12.sp, modifier=Modifier.padding(top=10.dp)) }
     maintenanceMessage?.let { Text(it, color=MaterialTheme.colorScheme.primary, fontSize=12.sp, modifier=Modifier.padding(top=10.dp)) }
     Spacer(Modifier.height(14.dp))
     SettingsActionButton(stringResource(R.string.settings_storage_repair)) {
+        if (downloads.activeDownloads.isNotEmpty()) {
+            maintenanceMessage = context.getString(R.string.storage_repair_wait)
+            return@SettingsActionButton
+        }
         downloads.repairStorage { result ->
             maintenanceMessage = result.fold(
                 onSuccess = {
-                    "已移除 ${it.missingRecordsRemoved} 条缺失记录、${it.orphanFilesRemoved} 个孤立文件，回收 ${formatBytes(it.recoveredBytes)}；索引已压缩。"
+                    context.getString(R.string.settings_storage_repair_done, it.missingRecordsRemoved,
+                        it.orphanFilesRemoved, formatBytes(it.recoveredBytes))
                 },
-                onFailure = { it.message ?: "修复失败" },
+                onFailure = { context.getString(R.string.settings_storage_repair_failed) },
             )
+            scope.launch { refresh() }
         }
     }
     Spacer(Modifier.height(10.dp))
@@ -3998,6 +4035,7 @@ private fun StorageSettings(context: android.content.Context) {
     }
     confirmation?.let { action ->
         val (title, message) = when (action) {
+            "downloads" -> stringResource(R.string.settings_storage_delete_all) to stringResource(R.string.storage_remove_downloads_body)
             "all_cache" -> stringResource(R.string.settings_storage_confirm_all_title) to stringResource(R.string.settings_storage_confirm_all_body)
             "network_cache" -> stringResource(R.string.settings_storage_confirm_network_title) to stringResource(R.string.settings_storage_confirm_network_body)
             "playback_cache" -> stringResource(R.string.settings_storage_confirm_playback_title) to stringResource(R.string.settings_storage_confirm_playback_body)
@@ -4007,19 +4045,38 @@ private fun StorageSettings(context: android.content.Context) {
             Text(message, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { close { confirmation = null } }
-                SettingsActionButton(stringResource(R.string.settings_storage_clear), Modifier.weight(1f)) {
+                if (action == "downloads") {
+                    SettingsDangerButton(stringResource(R.string.provider_delete), Modifier.weight(1f)) {
+                        close {
+                            confirmation = null
+                            downloads.removeAll()
+                            maintenanceMessage = null
+                        }
+                    }
+                } else SettingsActionButton(stringResource(R.string.settings_storage_clear), Modifier.weight(1f)) {
                     close {
                         confirmation = null
                         scope.launch {
-                            withContext(Dispatchers.IO) {
-                                when (action) {
-                                    "all_cache" -> { MeloXHttpClient.clearCache(); MeloXMediaCache.clear(context) }
-                                    "network_cache" -> MeloXHttpClient.clearCache()
-                                    "playback_cache" -> MeloXMediaCache.clear(context)
-                                    else -> context.cacheDir.resolve("automix_analysis").deleteRecursively()
+                            maintenanceMessage = try {
+                                withContext(Dispatchers.IO) {
+                                    if (action == "all_cache" || action == "network_cache") {
+                                        MeloXHttpClient.clearCache()
+                                        val images = coil3.SingletonImageLoader.get(context.applicationContext)
+                                        images.diskCache?.clear()
+                                        images.memoryCache?.clear()
+                                    }
+                                    if (action == "all_cache" || action == "playback_cache") MeloXMediaCache.clear(context)
+                                    if (action == "temporary" || action == "all_cache") {
+                                        val temp = context.cacheDir.resolve("automix_analysis")
+                                        check(!temp.exists() || temp.deleteRecursively())
+                                    }
                                 }
+                                context.getString(R.string.settings_storage_cleared)
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                context.getString(R.string.storage_cleanup_failed)
                             }
-                            maintenanceMessage = "清理完成"
                             refresh()
                         }
                     }
@@ -5422,7 +5479,6 @@ private fun SettingsToggleRow(
             },
             showTopSeparator = effectiveShowTopSeparator,
         )
-        SettingsRowNote(note)
     }
     if (grouped || LocalSettingsGroupedRows.current) row() else {
         SettingsGlassGroup { row() }
@@ -5446,7 +5502,6 @@ private fun SettingsExternalToggleRow(
             trailing = { MeloXGlassToggle(checked = value, onCheckedChange = onValueChange) },
             showTopSeparator = effectiveShowTopSeparator,
         )
-        SettingsRowNote(note)
     }
     if (grouped) {
         row()

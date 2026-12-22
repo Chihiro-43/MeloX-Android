@@ -1145,7 +1145,9 @@
     <string name="settings_storage_repair_failed">修复失败</string>
     <string name="settings_storage_clear_temp">清理临时缓存</string>
     <string name="settings_storage_confirm_all_title">清理所有可重建缓存？</string>
-    <string name="settings_storage_confirm_all_body">将清除网络缓存和播放缓存，不会影响收藏、账号数据或已下载歌曲。</string>
+    <string name="settings_storage_confirm_all_body">将清除网络、图片、播放缓存和临时分析文件，保留收藏、账号数据和已下载歌曲。</string>
+    <string name="storage_remove_downloads_body">将删除已下载和自动缓存的歌曲，包括保存在自选文件夹中的文件，同时取消进行中和已暂停的下载。此操作无法撤销。</string>
+    <string name="storage_cleanup_failed">部分文件未能清除，请重试。</string>
     <string name="settings_storage_confirm_network_title">清理网络与图片缓存？</string>
     <string name="settings_storage_confirm_network_body">网络响应和封面会在下次使用时重新获取。</string>
     <string name="settings_storage_confirm_playback_title">清理播放缓存？</string>
@@ -1852,4 +1854,6 @@
     <string name="profile_top_albums">热门专辑</string>
     <string name="profile_top_tracks">常听曲目</string>
     <string name="profile_tap_to_play">点击播放</string>
+    <string name="settings_file_picker_unavailable">系统文件选择器不可用。</string>
+    <string name="storage_repair_wait">请先暂停下载或等待下载完成，再修复存储。</string>
 </resources>

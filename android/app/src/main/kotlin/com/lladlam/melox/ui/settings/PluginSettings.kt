@@ -351,7 +351,13 @@ internal fun PluginSettings() {
             MeloXIosListRow(
                 title = stringResource(R.string.settings_ui_import),
                 detail = if (busy) stringResource(R.string.settings_ui_busy) else stringResource(R.string.settings_ui_choose),
-                onClick = if (busy) null else ({ importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }),
+                onClick = if (busy) null else ({
+                    try {
+                        importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        error = context.getString(R.string.settings_file_picker_unavailable)
+                    }
+                }),
                 showTopSeparator = false,
             )
             if (plugins.isEmpty()) {

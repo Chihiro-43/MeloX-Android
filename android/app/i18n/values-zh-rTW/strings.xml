@@ -1056,7 +1056,9 @@
     <string name="settings_storage_repair_failed">修復失敗</string>
     <string name="settings_storage_clear_temp">清理臨時快取</string>
     <string name="settings_storage_confirm_all_title">清理所有可重建快取？</string>
-    <string name="settings_storage_confirm_all_body">將清除網路快取和播放快取，不會影響收藏、帳號資料或已下載歌曲。</string>
+    <string name="settings_storage_confirm_all_body">將清除網路、圖片、播放快取和暫存分析檔案，保留收藏、帳號資料與已下載歌曲。</string>
+    <string name="storage_remove_downloads_body">將刪除已下載及自動快取的歌曲，包括自選資料夾中的檔案，並取消進行中和已暫停的下載。此操作無法復原。</string>
+    <string name="storage_cleanup_failed">部分檔案未能清除，請重試。</string>
     <string name="settings_storage_confirm_network_title">清理網路與圖片快取？</string>
     <string name="settings_storage_confirm_network_body">網路響應和封面會在下次使用時重新取得。</string>
     <string name="settings_storage_confirm_playback_title">清理播放快取？</string>
@@ -1794,4 +1796,6 @@
     <string name="profile_top_albums">熱門專輯</string>
     <string name="profile_top_tracks">常聽曲目</string>
     <string name="profile_tap_to_play">點按播放</string>
+    <string name="settings_file_picker_unavailable">系統檔案選擇器無法使用。</string>
+    <string name="storage_repair_wait">請先暫停下載或等候下載完成，再修復儲存空間。</string>
 </resources>

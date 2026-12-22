@@ -1205,7 +1205,9 @@
     <string name="settings_storage_repair_failed">Couldn\'t repair storage</string>
     <string name="settings_storage_clear_temp">Clear temporary cache</string>
     <string name="settings_storage_confirm_all_title">Clear all rebuildable cache?</string>
-    <string name="settings_storage_confirm_all_body">This clears the network cache and playback cache. Favorites, account data, and downloaded songs are kept.</string>
+    <string name="settings_storage_confirm_all_body">This clears network, image and playback caches and temporary analysis files. Favorites, account data and downloaded songs are kept.</string>
+    <string name="storage_remove_downloads_body">This removes downloaded songs and automatic downloads, including files in your selected folder. Active and paused downloads will be canceled. This cannot be undone.</string>
+    <string name="storage_cleanup_failed">Could not clear all selected files. Try again.</string>
     <string name="settings_storage_confirm_network_title">Clear network and image cache?</string>
     <string name="settings_storage_confirm_network_body">Responses and artwork will be fetched again the next time you need them.</string>
     <string name="settings_storage_confirm_playback_title">Clear playback cache?</string>
@@ -1965,4 +1967,6 @@
     <string name="profile_top_albums">Top albums</string>
     <string name="profile_top_tracks">Top songs</string>
     <string name="profile_tap_to_play">Tap to play</string>
+    <string name="settings_file_picker_unavailable">No system file picker is available.</string>
+    <string name="storage_repair_wait">Pause or finish downloads before repairing storage.</string>
 </resources>
