@@ -175,6 +175,7 @@ class PluginManager(
         }
         try {
             require(candidate.provider.sourceId == source) { "provider identity mismatch" }
+            val next = preparePublication(plugin, candidate)
             registry.registerDynamic(candidate.provider, enabled = false)
             try {
                 store.setEnabledSources(store.enabledSources() + source)
@@ -184,7 +185,7 @@ class PluginManager(
             }
             loaded[source] = candidate
             registry.setDynamicEnabled(source, true)
-            publish(State(plugin.manifest, Status.Enabled))
+            state.value = state.value + (source to next)
         } catch (error: Throwable) {
             runCatching { candidate.resources.close() }
             publish(State(plugin.manifest, Status.Failed, PluginErrors.code(error)))
@@ -209,6 +210,7 @@ class PluginManager(
         PluginOAuth.cancel(source)
         val previous = loaded[source]
         var candidate: LoadedProvider? = null
+        var next: State? = null
         try {
             val manifest = store.update(source, archive) { plugin ->
                 val priorPackage = store.read(source) ?: error("plugin is not installed")
@@ -222,14 +224,15 @@ class PluginManager(
                 require(candidate!!.provider.sourceId == source) { "provider identity mismatch" }
                 val validation = com.lladlam.melox.core.music.provider.DynamicMusicProviders()
                 validation.register(candidate!!.provider)
+                if (previous != null) next = preparePublication(plugin, candidate!!)
             }
             if (previous != null) {
                 registry.replaceDynamic(candidate!!.provider)
                 loaded[source] = candidate!!
+                state.value = state.value + (source to checkNotNull(next))
                 candidate = null
                 runCatching { previous.resources.close() }
-            }
-            publish(State(manifest, if (previous != null) Status.Enabled else Status.Disabled))
+            } else publish(State(manifest, Status.Disabled))
             manifest
         } finally {
             candidate?.let { runCatching { it.resources.close() } }
@@ -331,17 +334,22 @@ class PluginManager(
         state.value = emptyMap()
     }
 
+    /** Bind the candidate while it is still invisible. Failure cannot strand a registered closed runtime
+     * or replace the recoverable archive; the exact object is made current only after the store commits. */
+    private fun preparePublication(pkg: PluginArchiveReader.Package, target: LoadedProvider): State {
+        val source = pkg.manifest.sourceId
+        val next = State(pkg.manifest, Status.Enabled, publisher = pkg.publisher, archiveSha256 = pkg.archiveSha256,
+            integrityChecked = pkg.integrityChecked, revision = ++revision)
+        (target.resources as? PluginRuntime)?.publishInstallation(next.archiveSha256) { state.value[source] === next }
+        return next
+    }
+
     private fun publish(value: State) {
-        val installed = store.read(value.manifest.sourceId)
+        check(value.status != Status.Enabled)
         val source = value.manifest.sourceId
-        val next = value.copy(publisher = installed?.publisher,
-            archiveSha256 = installed?.archiveSha256.orEmpty(), integrityChecked = installed?.integrityChecked == true, revision = ++revision)
-        if (next.status == Status.Enabled) {
-            (loaded[source]?.resources as? PluginRuntime)?.publishInstallation(next.archiveSha256) {
-                state.value[source] === next
-            }
-        }
-        state.value = state.value + (source to next)
+        val installed = store.read(source)
+        state.value = state.value + (source to value.copy(publisher = installed?.publisher,
+            archiveSha256 = installed?.archiveSha256.orEmpty(), integrityChecked = installed?.integrityChecked == true, revision = ++revision))
     }
     private fun checkOpen() { check(!closed) { "plugin manager is closed" } }
 }
