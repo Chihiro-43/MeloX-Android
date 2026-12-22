@@ -1787,4 +1787,10 @@
     <string name="queue_manual_title">佇列</string>
     <string name="queue_continue_title">接著播放</string>
     <string name="album_release_date_label">發行日期：%1$s</string>
+    <string name="podcast_sign_in_action">登入</string>
+    <string name="profile_overview_title">聆聽概覽</string>
+    <string name="profile_top_artists">熱門藝人</string>
+    <string name="profile_top_albums">熱門專輯</string>
+    <string name="profile_top_tracks">常聽曲目</string>
+    <string name="profile_tap_to_play">點按播放</string>
 </resources>

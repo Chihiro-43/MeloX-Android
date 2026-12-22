@@ -285,4 +285,10 @@
     <string name="queue_manual_title">队列</string>
     <string name="queue_continue_title">继续播放</string>
     <string name="album_release_date_label">发行日期：%1$s</string>
+    <string name="podcast_sign_in_action">登录</string>
+    <string name="profile_overview_title">听歌概览</string>
+    <string name="profile_top_artists">热门艺人</string>
+    <string name="profile_top_albums">热门专辑</string>
+    <string name="profile_top_tracks">常听曲目</string>
+    <string name="profile_tap_to_play">点击播放</string>
 </resources>

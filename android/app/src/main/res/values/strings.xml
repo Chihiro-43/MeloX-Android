@@ -1958,4 +1958,10 @@
     <string name="queue_manual_title">Queue</string>
     <string name="queue_continue_title">Up Next</string>
     <string name="album_release_date_label">Released %1$s</string>
+    <string name="podcast_sign_in_action">Sign in</string>
+    <string name="profile_overview_title">Overview</string>
+    <string name="profile_top_artists">Top artists</string>
+    <string name="profile_top_albums">Top albums</string>
+    <string name="profile_top_tracks">Top songs</string>
+    <string name="profile_tap_to_play">Tap to play</string>
 </resources>
