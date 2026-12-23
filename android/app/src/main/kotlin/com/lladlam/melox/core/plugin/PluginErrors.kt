@@ -10,6 +10,7 @@ object PluginErrors {
         "LOGIN_REQUIRED" to "请先选择或登录插件账号",
         "AUTH_EXPIRED" to "账号授权已失效，请重新授权",
         "PERMISSION_DENIED" to "插件没有访问此资源的权限",
+        "VERIFICATION_REQUIRED" to "平台要求验证，请在官方应用或网站完成验证后重试",
         "RATE_LIMITED" to "请求过于频繁，请稍后重试",
         "NETWORK_REQUEST_FAILED" to "网络请求失败，请检查网络后重试",
         "NOT_FOUND" to "资源不存在或已移除",

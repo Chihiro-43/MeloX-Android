@@ -5,6 +5,8 @@ import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
 import androidx.compose.ui.res.stringResource
 import com.lladlam.melox.R
 
+import com.lladlam.melox.core.plugin.PluginMarket
+import com.lladlam.melox.core.plugin.PluginVersion
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -98,6 +100,23 @@ internal fun PluginSettings() {
         }
     }
 
+    var market by remember { mutableStateOf<List<PluginMarket.Entry>?>(null) }
+    suspend fun reviewArchive(archive: ByteArray) {
+        val parsed = PluginArchiveReader.inspect(archive)
+        if (parsed.manifest.apiVersion == 2) {
+            withContext(Dispatchers.Main.immediate) { catalogArchive=archive;catalogOpen=true }
+            return
+        }
+        val remembered = manager.publisherFingerprint(parsed.manifest.sourceId)
+        withContext(Dispatchers.Main.immediate) {
+            pendingArchive = archive
+            pendingManifest = parsed.manifest
+            pendingPackage = parsed
+            publisherChangeApproved = false
+            rememberedPublisher = remembered
+        }
+    }
+
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) perform {
             val archive = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -111,19 +130,7 @@ internal fun PluginSettings() {
                 }
                 output.toByteArray()
             } ?: error("无法读取插件包")
-            val parsed = PluginArchiveReader.inspect(archive)
-            if (parsed.manifest.apiVersion == 2) {
-                withContext(Dispatchers.Main.immediate) { catalogArchive=archive;catalogOpen=true }
-                return@perform
-            }
-            val remembered = manager.publisherFingerprint(parsed.manifest.sourceId)
-            withContext(Dispatchers.Main.immediate) {
-                pendingArchive = archive
-                pendingManifest = parsed.manifest
-                pendingPackage = parsed
-                publisherChangeApproved = false
-                rememberedPublisher = remembered
-            }
+            reviewArchive(archive)
         }
     }
 
@@ -356,6 +363,40 @@ internal fun PluginSettings() {
     Column(Modifier.fillMaxWidth()) {
         MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
             MeloXIosListRow(
+                title = "插件市场",
+                subtitle = "从 MeloX-Third 下载音源插件",
+                detail = if (market == null) "浏览" else "收起",
+                onClick = if (busy) null else ({
+                    if (market != null) market = null else perform {
+                        val entries = PluginMarket.list()
+                        withContext(Dispatchers.Main.immediate) { market = entries }
+                    }
+                }),
+                showTopSeparator = false,
+            )
+            market?.forEach { entry ->
+                val installed = plugins[entry.source]
+                val current = installed?.manifest?.version
+                val available = current == null || PluginVersion.compare(entry.version, current) > 0
+                val action = when {
+                    current == null -> "下载"
+                    available -> "更新"
+                    installed?.archiveSha256 == entry.sha256 -> "已安装"
+                    else -> "已装 $current"
+                }
+                MeloXIosListRow(
+                    title = entry.name,
+                    subtitle = listOf(entry.version, "${(entry.bytes + 1023) / 1024} KB", entry.note)
+                        .filter { it.isNotBlank() }.joinToString(" · "),
+                    subtitleMaxLines = 2,
+                    detail = action,
+                    onClick = if (busy || !available) null else ({
+                        perform { reviewArchive(PluginMarket.download(entry)) }
+                    }),
+                    showTopSeparator = true,
+                )
+            }
+            MeloXIosListRow(
                 title = stringResource(R.string.settings_ui_import),
                 detail = if (busy) stringResource(R.string.settings_ui_busy) else stringResource(R.string.settings_ui_choose),
                 onClick = if (busy) null else ({
@@ -365,7 +406,7 @@ internal fun PluginSettings() {
                         error = context.getString(R.string.settings_file_picker_unavailable)
                     }
                 }),
-                showTopSeparator = false,
+                showTopSeparator = true,
             )
             MeloXIosListRow(title="管理只读音源（V2）", detail="审核 / 会话 / 已保存的禁用包",
                 onClick=if(busy)null else ({catalogArchive=null;catalogOpen=true}),showTopSeparator=true)

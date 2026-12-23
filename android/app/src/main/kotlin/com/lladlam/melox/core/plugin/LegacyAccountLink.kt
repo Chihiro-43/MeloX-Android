@@ -53,7 +53,7 @@ internal object LegacyAccountLink {
     // Explicit account links only. Media, native login and host writes use their own review gates.
     private val linkArchives = mapOf(
         MusicSource.Netease to setOf("847ec40f719abcd0f81d8221445e926a200196020a41eab2e7a5301bfdf3794b", "35377be08a2f6133c96e4b3097b5ae0cced89c585f888f2e3941c9906a093a5d"),
-        MusicSource.Bilibili to setOf("112ea8c78f451a7cbea231c0acde4d7c1a395167891a4c7765bcb49aa2369d04", "837cd064cc7368b8a16e908f9cd62b191693aa20c702b61251a66891cf6a5763"),
+        MusicSource.Bilibili to setOf("112ea8c78f451a7cbea231c0acde4d7c1a395167891a4c7765bcb49aa2369d04", "3c7313099b6b984e98488bed3a362975d8b31983d4952ad6d3c50d44feb060ff"),
         MusicSource.Qishui to setOf("886571c3e4c58e0a90865afa65a8c4f31b833c437e69df5eedbcf797c59dd7f9", "850e65e20bfde1267bbf71114e7aea816ac1c124469aeda0dcd68ec46d3397b7"),
         MusicSource.Spotify to setOf("49081a4f8b95350ab78d006d1c39a2a8dc83ff710ec46d317f7da8f6f2ceec5e"),
         MusicSource.QQMusic to setOf("104ab83d46397028a228e525219e343c7c786fbd37a7bb3af9e96e6d0af796ce"),
