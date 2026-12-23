@@ -17,7 +17,7 @@ internal object LegacyQishuiFavorite {
         val binding = LegacyCarAdapter.favorites
         binding.initialize(app)
         if (!binding.enabled.value || !binding.accepts(track.id.value)) return null
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[binding.source] as? PluginMusicProvider ?: return null
         if (!binding.approved(plugin.archiveDigest) || !ReviewedQishuiMedia.authorized(plugin.manifest, plugin.archiveDigest) ||
             PluginCapability.Favorites !in plugin.manifest.capabilities) return null

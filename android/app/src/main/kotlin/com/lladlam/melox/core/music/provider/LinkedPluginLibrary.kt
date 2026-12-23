@@ -25,7 +25,7 @@ internal object LinkedPluginLibrary {
         if (!binding.enabled.value) return null
         return withContext(Dispatchers.IO) {
             val account = user()?.takeIf { it.isNotBlank() } ?: return@withContext null
-            val registry = MeloXMusicProviders.create(app)
+            val registry = MeloXMusicProviders.pluginsOnly
             val plugin = registry[binding.source] as? PluginMusicProvider ?: return@withContext null
             if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Library)) return@withContext null
             val vault = PluginAccountVault(app, binding.source)

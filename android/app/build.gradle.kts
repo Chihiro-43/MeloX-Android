@@ -161,7 +161,11 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            if (providers.gradleProperty("meloxEmulator").orNull == "true") {
+                include("x86_64")
+            } else {
+                include("arm64-v8a", "armeabi-v7a")
+            }
             isUniversalApk = false
         }
     }
@@ -369,6 +373,9 @@ android {
         //    实打实占位。改用 legacy packaging 让 AGP 压缩原生库，安装时解压；
         //    代价是启动不再 mmap，冷启略慢。
         jniLibs.useLegacyPackaging = true
+        if (providers.gradleProperty("meloxEmulator").orNull == "true") {
+            dex.useLegacyPackaging = false
+        }
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         resources.excludes += "/google/protobuf/**"
         // Build-time profile source. ART consumes the compiled
@@ -513,6 +520,7 @@ dependencies {
 
     implementation("io.coil-kt.coil3:coil-compose:3.5.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.5.0")
+    implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:5.3.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.0")
     // LX Music-compatible user source scripts run in an isolated QuickJS context.
@@ -536,6 +544,7 @@ dependencies {
     // real hidden interfaces at runtime; this module is never packaged in the APK.
     compileOnly(project(":hidden-api"))
 
+    androidTestImplementation("junit:junit:4.13.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
@@ -547,4 +556,12 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     baselineProfile(project(":baselineprofile"))
+}
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    System.getenv("MELOX_MIGRATION_FIXTURES")?.let { root ->
+        inputs.files(fileTree(root) {
+            include("bundles/*.melox-plugin", "older/*.melox-plugin")
+        })
+    }
 }

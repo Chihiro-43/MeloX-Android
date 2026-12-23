@@ -21,7 +21,7 @@ internal class LegacyKugouWriter(private val context: Context?, private val sour
         val route = routes.single { it.legacy == source }
         route.initialize(app)
         if (!route.enabled.value) return null
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[route.source] as? PluginMusicProvider ?: return null
         if (!route.approved(plugin.archiveDigest)) return null
         check(plugin.supports(MusicCapability.PlaylistWrite) && before.isLoggedIn &&

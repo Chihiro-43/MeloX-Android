@@ -371,9 +371,9 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      */
     val heartModeAvailable: Boolean
         get() {
-            val src = controller?.currentMediaItem?.let { PlaybackTrackIdentity.fromMediaItem(it)?.source }
-            val effective = src ?: MusicProviderSelectionStore.selectedSource(appContext)
-            return effective == MusicSource.Netease
+            val item = controller?.currentMediaItem
+            return if (item == null) MusicProviderSelectionStore.selectedSourceId(appContext).builtIn == MusicSource.Netease
+            else PlaybackTrackIdentity.fromMediaItem(item)?.sourceId?.builtIn == MusicSource.Netease
         }
     var smartQueueEnabled by mutableStateOf(MeloXPlaybackModePreferences.smartQueue(appContext))
         private set
@@ -1077,9 +1077,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      */
     private fun launchHeartModeQueue() {
         val item = controller?.currentMediaItem
-        val source = item?.let { PlaybackTrackIdentity.fromMediaItem(it)?.source }
-        val seedId = item?.mediaId?.toLongOrNull()
-            ?.takeIf { source == null || source == MusicSource.Netease }
+        val seedId = PlaybackTrackIdentity.neteaseNumericId(item)
         val resumePositionMs = positionMs
         heartModeLoading = true
         heartModeScope.launch {
@@ -1094,7 +1092,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             loaded.onSuccess { songs ->
                 // 请求飞行期间用户已经点去别的歌单（PlaybackCommands.exitHeartMode 会把档位
                 // 清零并铺上他自己点的队列）⇒ 别把那份队列再抢回心动队列。
-                if (!heartModeEnabled) return@onSuccess
+                if (!heartModeEnabled || !heartModeAvailable) return@onSuccess
                 if (songs.isEmpty()) {
                     rollbackHeartMode("网易云没有可用的心动模式歌曲")
                     return@onSuccess

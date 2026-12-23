@@ -16,6 +16,7 @@ import org.json.JSONArray
 /** No user credentials or external API. Invoke using the documented runner Gradle property. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PluginRcDeviceRunner : Instrumentation() {
+    private var migration = false
     private var mutationTrial = false
     private var online = false
     private var catalog = false
@@ -31,6 +32,7 @@ class PluginRcDeviceRunner : Instrumentation() {
     private var wireFields = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        migration = arguments?.getString("migration") == "true"
         mutationTrial = arguments?.getString("manualMutationTrial")=="true"
         online = arguments?.getString("online") == "true"
         catalogTrial = arguments?.getString("catalogTrial") == "true"
@@ -62,6 +64,14 @@ class PluginRcDeviceRunner : Instrumentation() {
             // Restoring an enabled package validates it in the same isolated service.
             // Raw Binder probes must wait for that invocation before bypassing the host gate.
             MeloXPlugins.awaitRestored()
+            if (migration) {
+                PluginMigrationChecks.run(this, evidence)
+                finish(Activity.RESULT_OK, Bundle().apply {
+                    putString("result", evidence.joinToString("\n"))
+                    putString("rcStatus", "PASS")
+                })
+                return
+            }
             PluginRuntime.withWorkerGate { messengerIdentity(evidence) }
             packageLifecycle(evidence)
             queuePersistence(evidence)

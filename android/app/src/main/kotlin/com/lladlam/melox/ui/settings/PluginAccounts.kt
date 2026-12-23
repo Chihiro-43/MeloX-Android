@@ -55,7 +55,7 @@ private fun PluginAccountContent(expected: PluginManager.State, manager: PluginM
     val context = LocalContext.current
     val vault = remember(manifest.sourceId) { PluginAccountVault(context, manifest.sourceId) }
     val scope = rememberCoroutineScope()
-    val registry = remember(context) { com.lladlam.melox.core.music.provider.MeloXMusicProviders.create(context) }
+    val registry = remember(context) { com.lladlam.melox.core.music.provider.MeloXMusicProviders.pluginsOnly }
     val generation by registry.changes.collectAsState()
     val oauthStatus by PluginOAuth.status.collectAsState()
     var accounts by remember { mutableStateOf(emptyList<PluginAccountVault.Account>()) }

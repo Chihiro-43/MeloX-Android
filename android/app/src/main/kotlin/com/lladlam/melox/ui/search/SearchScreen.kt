@@ -387,11 +387,13 @@ fun SearchScreen(
     }
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
-    val songClient = remember(appContext) { NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) }
-    val universal = remember(appContext) { NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext) }
-    val library = remember(appContext) { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
-    val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
-    val providerRegistry = remember(appContext) { MeloXMusicProviders.create(appContext) }
+    val songClient by remember(appContext) { lazy { NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }) } }
+    val universal by remember(appContext) { lazy { NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext) } }
+    val library by remember(appContext) { lazy { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) } }
+    val operations by remember(appContext) { lazy { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) } }
+    val providerRegistry = remember(appContext, pluginSourceId) {
+        if (pluginSourceId == null) MeloXMusicProviders.create(appContext) else MeloXMusicProviders.pluginsOnly
+    }
     val selectedPlugin = pluginSourceId
     val pluginGeneration by providerRegistry.changes.collectAsState()
     val pluginProvider = remember(selectedPlugin, pluginGeneration, providerRegistry) {
@@ -583,9 +585,13 @@ fun SearchScreen(
         if (kind !in availableKinds) kind = MeloXSearchKind.Songs
     }
 
-    LaunchedEffect(launchRequest, source) {
+    LaunchedEffect(launchRequest, source, selectedPlugin) {
         launchRequest?.let { request ->
             query = request.query
+            queryField = TextFieldValue(request.query)
+            searchActive = false
+            skipSearchDebounce = selectedPlugin == null
+            searchTrigger += 1
             kind = request.kind.takeIf { it in availableKinds } ?: MeloXSearchKind.Songs
             MeloXSearchLaunchBus.consume(request)
         }
@@ -2470,7 +2476,7 @@ private fun SearchCollectionDetail(
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
-    val operations = remember(appContext) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) }
+    val operations by remember(appContext) { lazy { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(appContext) }, context = appContext.applicationContext) } }
     var songs by remember(destination.key) { mutableStateOf<List<SearchSong>>(emptyList()) }
     var providerTracks by remember(destination.key) { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var loading by remember(destination.key) { mutableStateOf(true) }

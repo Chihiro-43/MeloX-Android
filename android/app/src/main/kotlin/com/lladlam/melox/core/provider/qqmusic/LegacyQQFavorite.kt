@@ -31,7 +31,7 @@ internal object LegacyQQFavorite {
         val app = context ?: return null
         binding.initialize(app)
         if (!binding.enabled.value) return null
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[binding.source] as? PluginMusicProvider ?: return null
         if (!binding.approved(plugin.archiveDigest)) return null
         require(binding.accepts(mid) && song.songId > 0 && song.songType >= 0)

@@ -39,7 +39,7 @@ internal object LegacyYouTubeMutation {
     suspend fun <T> dispatch(app: Context, before: YouTubeSession, input: JSONObject,
         send: suspend (JSONObject) -> T): T = YouTubeSessionStore.mutate(app, before) {
         route.initialize(app)
-        val registry = if (route.enabled.value) MeloXMusicProviders.create(app) else null
+        val registry = if (route.enabled.value) MeloXMusicProviders.pluginsOnly else null
         val plugin = (registry?.get(route.source) as? PluginMusicProvider)?.takeIf { route.approved(it.archiveDigest) }
         fun current() = YouTubeSessionStore.read(app) == before && (plugin == null ||
             registry?.get(route.source) === plugin && route.approved(plugin.archiveDigest))

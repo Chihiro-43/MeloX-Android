@@ -30,7 +30,7 @@ internal object LegacyLocalPlugin {
     fun provider(context: Context, binding: LegacyPluginPlayback.Binding, capability: MusicCapability): PluginMusicProvider? {
         binding.initialize(context)
         if (!binding.enabled.value) return null
-        val provider = MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider ?: return null
+        val provider = MeloXMusicProviders.pluginsOnly[binding.source] as? PluginMusicProvider ?: return null
         return provider.takeIf { binding.approved(it.archiveDigest) && it.supports(capability) }
     }
 

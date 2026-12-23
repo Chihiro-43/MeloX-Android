@@ -28,7 +28,7 @@ internal object LegacyYouTubeLibrary {
     fun selected(context: Context, pin: YouTubeSessionStore.CatalogPin): PluginMusicProvider? {
         binding.initialize(context)
         if (!pin.session.isLoggedIn || pin.expired || !binding.enabled.value) return null
-        val plugin = MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider ?: return null
+        val plugin = MeloXMusicProviders.pluginsOnly[binding.source] as? PluginMusicProvider ?: return null
         return plugin.takeIf { binding.approved(it.archiveDigest) && PluginCapability.UserLibrary in it.manifest.capabilities }
     }
 
@@ -36,7 +36,7 @@ internal object LegacyYouTubeLibrary {
         expected: PluginMusicProvider? = null, action: suspend PluginMusicProvider.(() -> Boolean) -> T?): T? {
         val plugin = selected(context, pin) ?: return null
         if (expected != null && expected !== plugin) return null
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         fun current() = registry[binding.source] === plugin && binding.approved(plugin.archiveDigest) &&
             YouTubeSessionStore.current(context, pin)
         check(current()) { "YouTube Music 频道已切换，请刷新" }

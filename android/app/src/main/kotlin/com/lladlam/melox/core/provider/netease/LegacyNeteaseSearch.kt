@@ -28,7 +28,7 @@ internal object LegacyNeteaseSearch {
     internal fun selection(context: Context): Selection? {
         binding.initialize(context)
         if (!binding.enabled.value) return null
-        val plugin = MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider ?: return null
+        val plugin = MeloXMusicProviders.pluginsOnly[binding.source] as? PluginMusicProvider ?: return null
         if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Search)) return null
         return Selection(plugin, PluginAccountVault(context, binding.source).sessionStamp())
     }

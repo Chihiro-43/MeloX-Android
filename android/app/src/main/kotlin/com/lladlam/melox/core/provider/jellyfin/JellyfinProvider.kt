@@ -443,7 +443,7 @@ class JellyfinProvider(
             val app = context ?: return false
             deleteRoute.initialize(app)
             if (!deleteRoute.enabled.value) return false
-            val plugin = com.lladlam.melox.core.music.provider.MeloXMusicProviders.create(app)[deleteRoute.source]
+            val plugin = com.lladlam.melox.core.music.provider.MeloXMusicProviders.pluginsOnly[deleteRoute.source]
                 as? com.lladlam.melox.core.plugin.PluginMusicProvider ?: return false
             return deleteRoute.approved(plugin.archiveDigest) && plugin.supports(MusicCapability.PlaylistDelete)
         }

@@ -125,7 +125,7 @@ class KuwoProvider(
         if (!expected.isLoggedIn) return null
         val route = LinkedPluginLibrary.routes.single { it.legacy == source }
         route.initialize(appContext)
-        val plugin = (MeloXMusicProviders.create(appContext)[route.source] as? PluginMusicProvider)?.takeIf {
+        val plugin = (MeloXMusicProviders.pluginsOnly[route.source] as? PluginMusicProvider)?.takeIf {
             route.approved(it.archiveDigest) && it.supports(MusicCapability.Library)
         } ?: return null
         val vault = PluginAccountVault(appContext, route.source)

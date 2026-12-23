@@ -506,7 +506,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         digest(id.sourceId.value + "\n" + JellyfinSessionStore.snapshot(app).orEmpty())
     } else if (id.sourceId.builtIn != null) ReviewedMediaRoutes.taskScope(app, requireNotNull(id.sourceId.builtIn)) else {
         val selected = com.lladlam.melox.core.plugin.PluginAccountVault(app, id.sourceId).selected()
-        val plugin = MeloXMusicProviders.create(app)[id.sourceId] as? PluginMusicProvider
+        val plugin = MeloXMusicProviders.pluginsOnly[id.sourceId] as? PluginMusicProvider
         val nativeScope = plugin?.let { com.lladlam.melox.core.plugin.ReviewedQishuiMedia.taskIdentity(
             app, it.manifest, it.archiveDigest, selected) }
         val spotifyScope = if (plugin != null && plugin.sourceId == com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.binding.source) {
@@ -528,7 +528,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     ) {
         val uri = Uri.parse(resolution.url)
         val plugin = provider as? PluginMusicProvider
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val generation = registry.generation
         val active = {
             isActive() && (plugin == null || (registry.generation == generation && registry[provider.sourceId] === provider))

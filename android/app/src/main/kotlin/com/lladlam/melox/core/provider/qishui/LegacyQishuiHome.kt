@@ -18,7 +18,7 @@ internal class LegacyQishuiHome(private val context: Context, private val sessio
         if (!binding.enabled.value || limit !in 1..50) return@withContext null
         val snapshot = session()
         if (snapshot.isLoggedIn) return@withContext null
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[binding.source] as? PluginMusicProvider ?: return@withContext null
         fun current() = binding.approved(plugin.archiveDigest) && registry[binding.source] === plugin && session() == snapshot
         if (!plugin.supports(MusicCapability.HomeRecommendations) || !current()) return@withContext null

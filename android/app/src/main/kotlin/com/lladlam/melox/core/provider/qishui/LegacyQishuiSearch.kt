@@ -114,7 +114,7 @@ internal class LegacyQishuiSearch<P : Any>(
                     selected.initialize(context)
                     carBinding.initialize(context)
                     if (!selected.enabled.value) null
-                    else (MeloXMusicProviders.create(context)[selected.source] as? PluginMusicProvider)?.takeIf {
+                    else (MeloXMusicProviders.pluginsOnly[selected.source] as? PluginMusicProvider)?.takeIf {
                         selected.approved(it.archiveDigest) && it.supports(MusicCapability.Search) &&
                             (car || !carBinding.approved(it.archiveDigest))
                     }

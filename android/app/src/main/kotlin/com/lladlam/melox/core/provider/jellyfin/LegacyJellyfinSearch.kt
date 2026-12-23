@@ -83,7 +83,7 @@ internal object LegacyJellyfinSearch {
         val legacyStamp = if (builtIn) JellyfinSessionStore.snapshot(context) else null
         if (builtIn) lyrics.initialize(context)
         val plugin = if (!builtIn || (lyrics.enabled.value && lyrics.accepts(id.value))) {
-            (MeloXMusicProviders.create(context)[lyrics.source] as? PluginMusicProvider)?.takeIf {
+            (MeloXMusicProviders.pluginsOnly[lyrics.source] as? PluginMusicProvider)?.takeIf {
                 it.supports(MusicCapability.Lyrics) && (!builtIn || lyrics.approved(it.archiveDigest))
             }
         } else null
@@ -145,7 +145,7 @@ internal object LegacyJellyfinSearch {
         if (context == null) return false
         route.initialize(context)
         if (!route.enabled.value) return false
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[route.source] as? PluginMusicProvider ?: return false
         if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability)) return false
         val lan = PluginLan(context, plugin.manifest)
@@ -217,7 +217,7 @@ internal object LegacyJellyfinSearch {
         route.initialize(context)
         if (!route.enabled.value) return null
         val legacy = session().takeIf { it.isLoggedIn } ?: return null
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[route.source] as? PluginMusicProvider ?: return null
         if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability)) return null
         val lan = PluginLan(context, plugin.manifest)

@@ -29,7 +29,7 @@ internal class LegacyQishuiCarCatalog(private val context: Context, private val 
     private suspend fun <T : Any> load(key: Key, page: Int, before: QishuiSession, native: suspend () -> T,
         reviewed: suspend PluginMusicProvider.(() -> Boolean) -> T): T = withContext(Dispatchers.IO) {
         lock.withLock {
-            val registry = MeloXMusicProviders.create(context)
+            val registry = MeloXMusicProviders.pluginsOnly
             gate.initialize(context)
             val revision = QishuiSessionStore.carRevision()
             fun approved(): PluginMusicProvider? {

@@ -33,7 +33,7 @@ internal class LegacyYouTubeSearch(private val context: Context) {
                     throw IOException("YouTube Music 搜索分页已失效，请从第一页重新搜索", cause)
                 fun approved(): PluginMusicProvider? {
                     if (!binding.enabled.value || YouTubeSessionStore.read(context).isLoggedIn) return null
-                    return (MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider)?.takeIf {
+                    return (MeloXMusicProviders.pluginsOnly[binding.source] as? PluginMusicProvider)?.takeIf {
                         binding.approved(it.archiveDigest) && it.supports(MusicCapability.Search)
                     }
                 }

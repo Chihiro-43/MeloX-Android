@@ -33,7 +33,7 @@ internal object LegacyQQMusicCatalog {
         if (context == null) return null
         binding.initialize(context)
         if (!binding.enabled.value) return null
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[binding.source] as? PluginMusicProvider ?: return null
         fun isCurrent() = registry[binding.source] === plugin && binding.approved(plugin.archiveDigest)
         if (!isCurrent() || !plugin.supports(capability)) return null

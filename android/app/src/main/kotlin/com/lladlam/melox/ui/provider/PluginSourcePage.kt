@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PluginSourcePage(source: SourceId, surface: PluginCatalogSurface) {
     val context = LocalContext.current
-    val registry = remember(context) { MeloXMusicProviders.create(context) }
+    val registry = remember(context) { MeloXMusicProviders.pluginsOnly }
     val generation by registry.changes.collectAsState()
     var error by remember(source, generation) { mutableStateOf<String?>(null) }
     var localPage by rememberSaveable(source.value, surface.name) { mutableStateOf<PluginLibraryUtility?>(null) }

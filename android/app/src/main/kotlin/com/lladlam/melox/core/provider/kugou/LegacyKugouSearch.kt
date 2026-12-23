@@ -44,7 +44,7 @@ internal object LegacyKugouSearch {
             return withContext(Dispatchers.IO) {
                 fun selected(): PluginMusicProvider? {
                     if (!binding.enabled.value || session().token.isNotBlank()) return null
-                    val plugin = MeloXMusicProviders.create(app)[binding.source] as? PluginMusicProvider ?: return null
+                    val plugin = MeloXMusicProviders.pluginsOnly[binding.source] as? PluginMusicProvider ?: return null
                     return plugin.takeIf { binding.approved(it.archiveDigest) && it.supports(MusicCapability.Search) }
                 }
                 pages.read(keyword, safePage, size, ::selected, native) { plugin, sessionCurrent ->

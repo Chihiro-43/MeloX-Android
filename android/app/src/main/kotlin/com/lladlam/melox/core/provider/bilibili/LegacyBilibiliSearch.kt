@@ -44,7 +44,7 @@ internal object LegacyBilibiliSearch {
     fun librarySelection(context: Context, detail: Boolean): LibrarySelection? {
         library.initialize(context)
         if (!library.enabled.value) return null
-        val plugin = MeloXMusicProviders.create(context)[library.source] as? PluginMusicProvider ?: return null
+        val plugin = MeloXMusicProviders.pluginsOnly[library.source] as? PluginMusicProvider ?: return null
         if (!library.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Library)) return null
         if (detail && (!plugin.supports(MusicCapability.Playlists) || (plugin.archiveDigest != DETAIL_RELEASE &&
             plugin.archiveDigest !in com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)))) return null
@@ -147,7 +147,7 @@ internal object LegacyBilibiliSearch {
         if (expected != null && expected != selection) return@withContext null
         val plugin = selection.plugin
         val vault = PluginAccountVault(context, plugin.sourceId)
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         try {
             fun stillCurrent() = legacyIsCurrent() && vault.sessionStamp() == selection.stamp &&
                 registry[library.source] === plugin && library.approved(plugin.archiveDigest)
@@ -190,7 +190,7 @@ internal object LegacyBilibiliSearch {
     ): T? = withContext(Dispatchers.IO) {
         route.initialize(context)
         if (!route.enabled.value || !legacyIsGuest()) return@withContext null
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[route.source] as? PluginMusicProvider ?: return@withContext null
         if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability)) return@withContext null
         val vault = PluginAccountVault(context, plugin.sourceId)

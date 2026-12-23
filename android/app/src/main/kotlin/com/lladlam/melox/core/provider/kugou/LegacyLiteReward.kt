@@ -25,7 +25,7 @@ internal object LegacyLiteReward {
         return withContext(Dispatchers.IO) {
             val before = session()
             check(before.isLoggedIn && before.platform.isLite) { "请先登录酷狗概念版" }
-            val registry = MeloXMusicProviders.create(app)
+            val registry = MeloXMusicProviders.pluginsOnly
             val plugin = registry[route.source] as? PluginMusicProvider ?: return@withContext null
             if (!route.approved(plugin.archiveDigest)) return@withContext null
             val vault = PluginAccountVault(app, route.source)

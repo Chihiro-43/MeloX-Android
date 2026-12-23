@@ -19,7 +19,7 @@ internal object LegacyNeteaseRecognition {
         if (rows.size !in 2..32) return rows
         route.initialize(context)
         if (!route.enabled.value) return rows
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[route.source] as? PluginMusicProvider ?: return rows
         if (!route.approved(plugin.archiveDigest) || PluginCapability.RecognitionRanking !in plugin.manifest.capabilities) return rows
         fun current() = registry[route.source] === plugin && route.approved(plugin.archiveDigest)

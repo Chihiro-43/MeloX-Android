@@ -7,6 +7,13 @@ import okhttp3.OkHttpClient
 /** Creates provider instances that all read their authentication state locally. */
 object MeloXMusicProviders {
     private val dynamicProviders = DynamicMusicProviders()
+    // Share live registrations without exposing any legacy provider factories.
+    val pluginsOnly = MusicProviderRegistry(
+        providers = emptyList(),
+        dynamic = dynamicProviders,
+        awaitDynamicReady = { com.lladlam.melox.core.plugin.MeloXPlugins.awaitRestored() },
+    )
+
     @Volatile
     private var sharedRegistry: MusicProviderRegistry? = null
 

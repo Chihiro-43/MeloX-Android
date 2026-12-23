@@ -20,7 +20,7 @@ internal class LegacyQQPlaylistWrite(private val context: Context?, private val 
         val expected = before ?: session()
         check(session() == expected) { "CANCELLED" }
         if (!expected.isLoggedIn) return@withContext null
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[route.source] as? PluginMusicProvider ?: return@withContext null
         if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability)) return@withContext null
         val vault = PluginAccountVault(app, route.source)

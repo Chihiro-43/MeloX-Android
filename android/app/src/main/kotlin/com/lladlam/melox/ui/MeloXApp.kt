@@ -850,8 +850,8 @@ fun MeloXApp(
     //   任何一起转场都能在任意帧从 sheet 读到确定方向。
     // ⚠ 必须在**每个**主状态变更点都写（openPlayer / closePlayer / intent 打开 /
     //     手势 seek 收起 / 手势释放 settle），漏一处就会留一条漏回弹的路径。
-    val clipboardTarget = remember(clipboardLinkRequest, selectedSource) {
-        if (selectedSource == MusicSource.Netease) {
+    val clipboardTarget = remember(clipboardLinkRequest, selectedSourceId) {
+        if (selectedSourceId.builtIn == MusicSource.Netease) {
             clipboardLinkRequest?.let(NeteaseClipboardLink::parse)
         } else {
             null
@@ -1114,7 +1114,7 @@ fun MeloXApp(
         }
     }
 
-    LaunchedEffect(clipboardLinkRequest, clipboardTarget, selectedSource) {
+    LaunchedEffect(clipboardLinkRequest, clipboardTarget, selectedSourceId) {
         if (clipboardLinkRequest != null && clipboardTarget == null) onClipboardLinkConsumed()
     }
 
@@ -1161,14 +1161,14 @@ fun MeloXApp(
         }
     }
 
-    LaunchedEffect(neteaseSession.cookie, playbackConnectionEnabled) {
-        if (playbackConnectionEnabled && neteaseSession.isLoggedIn) {
+    LaunchedEffect(neteaseSession.cookie, playbackConnectionEnabled, selectedSourceId) {
+        if (selectedSourceId.builtIn == MusicSource.Netease && playbackConnectionEnabled && neteaseSession.isLoggedIn) {
             neteaseSession.refreshProfile()
         }
     }
 
     LaunchedEffect(
-        selectedSource,
+        selectedSourceId,
         neteaseSession.cookie,
         onboardingPage,
         MeloXSettingsRuntime.startsHeartModeOnLaunch,
@@ -1178,7 +1178,7 @@ fun MeloXApp(
     ) {
         // 等控制器同步完恢复的曲目，再决定是否自动开启心动模式。
         if (!playbackConnectionEnabled || !playbackState.controllerReady ||
-            selectedSource != MusicSource.Netease || heartModeLaunchAttempted ||
+            selectedSourceId.builtIn != MusicSource.Netease || heartModeLaunchAttempted ||
             onboardingPage >= 0 || playbackState.hasMedia ||
             !MeloXSettingsRuntime.startsHeartModeOnLaunch || !neteaseSession.isLoggedIn
         ) return@LaunchedEffect
@@ -1193,7 +1193,8 @@ fun MeloXApp(
             client.intelligenceModeSongs(seed.id, playlistId)
         }.getOrNull().orEmpty()
         // 等待推荐结果期间，用户可能已经开始播放，避免覆盖刚建立的队列。
-        if (playbackState.controllerReady && !playbackState.hasMedia && songs.isNotEmpty()) {
+        if (MusicProviderSelectionStore.selectedSourceId(context).builtIn == MusicSource.Netease &&
+            playbackState.controllerReady && !playbackState.hasMedia && songs.isNotEmpty()) {
             PlaybackCommands.playAll(context, songs, heartMode = true)
         }
     }
@@ -2926,11 +2927,11 @@ fun MeloXApp(
                         //   ⇒ 整棵宿主（主函数 1278 行）每帧重组（实测 anim 3~5ms/帧）。
                         val stableNavigateSearch: (String, MeloXSearchKind) -> Unit =
                             androidx.compose.runtime.remember(
-                                selectedSource, selectedTab, detailPaneState, closePlayer,
+                                selectedSourceId, selectedTab, detailPaneState, closePlayer,
                             ) {
                                 { query, kind ->
                                     detailPaneState.clearPages()
-                                    if (selectedSource == MusicSource.Netease) {
+                                    if (selectedSourceId.builtIn == null || selectedSourceId.builtIn == MusicSource.Netease) {
                                         MeloXSearchLaunchBus.post(query, kind)
                                     }
                                     selectedTab = AppTab.Search

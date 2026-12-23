@@ -101,8 +101,8 @@ class PluginManagerTest {
             assertEquals(nativeId, MeloXTrackJson.decode(JSONObject(favorite))?.id)
             assertEquals(nativeId, PlaybackTrackIdentity.decodeWithExtras(mediaId, null, null))
             assertEquals(1 to 1200L, selectSavedQueueEntry(queue, 0, mediaId, "second", 1200L))
-            assertEquals("jellyfin:audio-fixture", ProviderDownloadIndexCodec.identity(downloadIndex.getJSONObject(0)))
-            assertEquals("${source.value}:audio-fixture", ProviderDownloadIndexCodec.identity(downloadIndex.getJSONObject(1)))
+            assertEquals("download/v2/8:jellyfinaudio-fixture", ProviderDownloadIndexCodec.identity(downloadIndex.getJSONObject(0)))
+            assertEquals("download/v2/${source.value.length}:${source.value}audio-fixture", ProviderDownloadIndexCodec.identity(downloadIndex.getJSONObject(1)))
             assertSame(native, registry[nativeId.sourceId])
         }
         try {
@@ -275,6 +275,72 @@ class PluginManagerTest {
         manager.close()
     }
 
+    /** Supply the two directories of independently built release archives for a cross-repo run. */
+    @Test fun migrationArchivesPreserveLegacyRowsAndStayIndependentOfNativeFactories() {
+        val root = System.getenv("MELOX_MIGRATION_FIXTURES")?.let { java.io.File(it) }
+        org.junit.Assume.assumeNotNull(root)
+        requireNotNull(root)
+        val sources = listOf("bilibili", "jellyfin", "kugou", "kugou-lite", "kuwo", "local",
+            "netease", "qishui", "qqmusic", "spotify", "youtube-music")
+        val failures = mutableListOf<String>()
+        for (slug in sources) runCatching {
+            fun bytes(dir: String) = root.resolve(dir).listFiles()!!
+                .single { it.name.matches(Regex("melox-$slug-[0-9.]+\\.melox-plugin")) }.readBytes()
+            val old = bytes("older")
+            val next = bytes("bundles")
+            val candidate = PluginArchiveReader.read(next)
+            val source = requireNotNull(SourceId.parse("plugin:org.melox.$slug"))
+            val legacy = MusicSource.values().single {
+                it.storageValue.replace("_", "") == slug.replace("-", "")
+            }
+            val ids = listOf(MusicResourceId(legacy, "123"), MusicResourceId(source, "123"))
+            val favorites = ids.map { MeloXTrackJson.encode(MusicTrack(it, "Favorite", emptyList())).toString() }
+            val queue = listOf("melox:${legacy.storageValue}:123", PlaybackTrackIdentity.encode(ids.last()))
+            val downloads = ids.map { JSONObject().put("source", it.sourceId.value).put("id", it.value) }
+            fun verifyRows() {
+                assertEquals(ids, favorites.map { MeloXTrackJson.decode(JSONObject(it))?.id })
+                assertEquals(ids, queue.map { PlaybackTrackIdentity.decode(it) })
+                assertEquals(2, downloads.map { requireNotNull(ProviderDownloadIndexCodec.identity(it)) }.distinct().size)
+            }
+            assertEquals(source, candidate.manifest.sourceId)
+            val repository = MemoryRepository()
+            val shared = DynamicMusicProviders()
+            val ui = MusicProviderRegistry(emptyList(), shared)
+            val playback = MusicProviderRegistry(emptyList(), shared)
+            fun owner() = PluginManager(repository, ui, PluginManager.ProviderFactory { pkg ->
+                val provider = PluginMusicProvider(pkg.manifest, PluginInvoker { _, _ -> error("unexpected request") }, pkg.archiveSha256)
+                PluginManager.LoadedProvider(provider, Closeable {})
+            })
+            fun verify() {
+                verifyRows()
+                assertNull(ui[legacy])
+                assertSame(ui[source], playback[source])
+                assertEquals(candidate.archiveSha256, (ui[source] as PluginMusicProvider).archiveDigest)
+            }
+            owner().use { manager ->
+                manager.install(old)
+                assertNull(playback[source])
+                manager.enable(source)
+                assertNotNull(playback[source])
+                manager.update(source, next, approvedManifest = candidate.manifest)
+                verify()
+            }
+            owner().use { manager ->
+                manager.restore()
+                verify()
+                manager.disable(source)
+                assertNull(playback[source])
+                manager.uninstall(source)
+                assertNull(repository.read(source))
+                verifyRows()
+                manager.install(next)
+                assertNull(playback[source])
+                manager.enable(source)
+                verify()
+            }
+        }.onFailure { failures += "$slug: $it" }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
     private fun archive(version: String, domains: Set<String> = emptySet(), packageId: String = "org.example.test"): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->

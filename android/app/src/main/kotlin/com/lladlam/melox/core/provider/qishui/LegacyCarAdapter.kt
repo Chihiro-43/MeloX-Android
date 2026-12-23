@@ -48,7 +48,7 @@ internal class LegacyCarAdapter(private val context: Context?, private val sessi
         val app = context ?: return null
         binding.initialize(app)
         if (!binding.enabled.value) return null
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[binding.source] as? PluginMusicProvider ?: return null
         if (!binding.approved(plugin.archiveDigest) || PluginCapability.SessionAdapter !in plugin.manifest.capabilities) return null
         val before = session()

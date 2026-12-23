@@ -1,7 +1,8 @@
 package com.lladlam.melox.core.provider.local
 
-import android.util.JsonReader
-import android.util.JsonToken
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.StringReader
@@ -14,7 +15,7 @@ internal object StrictLocalIndexRows {
     fun objectRows(raw: String?, table: String): List<JSONObject> {
         if (raw == null) return emptyList()
         JsonReader(StringReader(raw)).use {
-            it.isLenient = false
+            it.strictness = Strictness.STRICT
             require(it.peek() == JsonToken.BEGIN_ARRAY)
             validate(it, 0)
             require(it.peek() == JsonToken.END_DOCUMENT)

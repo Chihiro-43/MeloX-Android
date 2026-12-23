@@ -84,7 +84,7 @@ internal object LegacyPluginLyrics {
         if (!binding.accepts(resource.value)) return null
         binding.initialize(context)
         if (!binding.enabled.value) return null
-        val provider = MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider ?: return null
+        val provider = MeloXMusicProviders.pluginsOnly[binding.source] as? PluginMusicProvider ?: return null
         if (!binding.approved(provider.archiveDigest) || !provider.supports(MusicCapability.Lyrics)) return null
         if (binding.legacy == MusicSource.Qishui && QishuiSessionStore.read(context).isLoggedIn) return null
         return provider

@@ -37,7 +37,7 @@ internal class LegacyNeteaseCommunity(private val context: Context?, private val
         if (app == null) return native
         edits.initialize(app)
         if (!edits.enabled.value) return native
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[edits.source] as? PluginMusicProvider ?: return native
         if (!edits.approved(plugin.archiveDigest)) return native
         require(com.lladlam.melox.core.plugin.PluginCapability.LibraryMutation in plugin.manifest.capabilities)
@@ -61,7 +61,7 @@ internal class LegacyNeteaseCommunity(private val context: Context?, private val
         val native = LegacyNeteaseMutation(spec.payload, ::same)
         val app = context ?: return native
         messages.initialize(app)
-        val registry = MeloXMusicProviders.create(app)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = (registry[messages.source] as? PluginMusicProvider)?.takeIf {
             messages.approved(it.archiveDigest) && com.lladlam.melox.core.plugin.PluginCapability.PrivateMessageRead in it.manifest.capabilities
         } ?: return native
@@ -112,7 +112,7 @@ internal class LegacyNeteaseCommunity(private val context: Context?, private val
                 if (prior.plugin == null) return@withLock null
             }
             if (!route.enabled.value || (route !== community && route !== charts && route !== supplemental && auth.isBlank())) return@withLock native()
-            val registry = MeloXMusicProviders.create(app)
+            val registry = MeloXMusicProviders.pluginsOnly
             val plugin = registry[route.source] as? PluginMusicProvider ?: return@withLock native()
             if (!route.approved(plugin.archiveDigest) || capability != null && !plugin.supports(capability)) return@withLock native()
             val vault = PluginAccountVault(app, route.source)

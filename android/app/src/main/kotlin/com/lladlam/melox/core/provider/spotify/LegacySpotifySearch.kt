@@ -65,7 +65,7 @@ internal object LegacySpotifySearch {
         return try {
             val initial = SpotifySessionStore.read(context)
             if (!initial.isLoggedIn || initial.accountId.isBlank()) return null
-            val registry = MeloXMusicProviders.create(context)
+            val registry = MeloXMusicProviders.pluginsOnly
             val plugin = registry[route.source] as? PluginMusicProvider ?: return null
             if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability) ||
                 !plugin.supports(MusicCapability.Library)) return null
@@ -92,7 +92,7 @@ internal object LegacySpotifySearch {
         val route = LegacySpotifyLibrary.favoriteImport
         route.initialize(context)
         if (!route.enabled.value) return FavoriteImportRead.NotSelected
-        val registry = MeloXMusicProviders.create(context)
+        val registry = MeloXMusicProviders.pluginsOnly
         val plugin = registry[route.source] as? PluginMusicProvider
             ?: return FavoriteImportRead.Failed("已选收藏插件不可用")
         if (!route.approved(plugin.archiveDigest) || PluginCapability.FavoriteTracksRead !in plugin.manifest.capabilities ||

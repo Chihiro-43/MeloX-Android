@@ -36,7 +36,7 @@ object MeloXPlugins {
     }
 
     private fun create(app: Context): PluginManager = PluginManager(
-        PluginPackageStore(app), MeloXMusicProviders.create(app),
+        PluginPackageStore(app), MeloXMusicProviders.pluginsOnly,
         PluginManager.ProviderFactory { plugin ->
             val runtime = PluginRuntime(app, plugin)
             try {

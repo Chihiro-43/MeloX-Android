@@ -24,7 +24,7 @@ internal object LegacyQishuiLibrary {
             // This switch only governs PC sessions. A car ticket retains its own route.
             if (legacy.ticket.isNotBlank()) return@withContext SelectedCatalogRead.NotSelected
             if (!eligible(legacy)) return@withContext SelectedCatalogRead.Failed
-            val registry = MeloXMusicProviders.create(app)
+            val registry = MeloXMusicProviders.pluginsOnly
             val plugin = registry[binding.source] as? PluginMusicProvider ?: return@withContext SelectedCatalogRead.Failed
             if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Library))
                 return@withContext SelectedCatalogRead.Failed
