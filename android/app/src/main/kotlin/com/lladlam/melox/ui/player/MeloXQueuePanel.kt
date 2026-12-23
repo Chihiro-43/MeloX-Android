@@ -1,5 +1,8 @@
 package com.lladlam.melox.ui.player
 
+import androidx.compose.ui.res.stringResource
+import com.lladlam.melox.R
+
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -314,20 +317,20 @@ fun MeloXQueuePanel(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (history.isNotEmpty()) {
-                        item(key = "history-title") { QueueSectionTitle("历史记录", subdued = true) }
+                        item(key = "history-title") { QueueSectionTitle(stringResource(R.string.settings_section_history), subdued = true) }
                         items(history, key = { "history-${it.entryId}" }) { entry ->
                             QueueRow(entry, state, interactive, onInteract)
                         }
                     }
 
                     if (manualQueue.isNotEmpty()) {
-                        item(key = "manual-title") { QueueSectionTitle("队列") }
+                        item(key = "manual-title") { QueueSectionTitle(stringResource(R.string.queue_manual_title)) }
                         items(manualQueue, key = { "manual-${it.entryId}" }) { entry ->
                             QueueRow(entry, state, interactive, onInteract)
                         }
                     }
 
-                    item(key = "continue-title") { QueueSectionTitle("继续播放") }
+                    item(key = "continue-title") { QueueSectionTitle(stringResource(R.string.queue_continue_title)) }
                     if (continuing.isEmpty()) {
                         item(key = "continue-empty") {
                             Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {

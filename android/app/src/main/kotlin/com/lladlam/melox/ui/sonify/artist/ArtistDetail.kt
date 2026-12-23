@@ -172,6 +172,8 @@ private val HeroBakeGate = Mutex()
 @Composable
 fun ArtistDetail(
     artist: MeloXArtistDetail?,
+    initialName: String? = null,
+    initialArtwork: String? = null,
     followed: Boolean?,
     allSongs: List<SearchSong>,
     loading: Boolean,
@@ -206,9 +208,12 @@ fun ArtistDetail(
         else -> screenWidthDp / (screenHeightDp * HeroPhoneHeightFraction).coerceAtLeast(200f)
     }
 
-    val artistName = artist?.name?.takeIf { it.isNotBlank() } ?: "未知歌手"
+    val artistName = artist?.name?.takeIf { it.isNotBlank() }
+        ?: initialName?.takeIf { it.isNotBlank() }
+        ?: androidx.compose.ui.res.stringResource(R.string.player_unknown_artist)
     val avatarUrl = artist?.artworkUrl?.takeIf { it.isNotBlank() }
         ?: artist?.coverUrl?.takeIf { it.isNotBlank() }
+        ?: initialArtwork?.takeIf { it.isNotBlank() }
     var heroImageFailed by remember(avatarUrl) { mutableStateOf(false) }
     val heroDecodeFailed = remember(avatarUrl) { mutableStateOf(false) }
     val avatarAbsent = artist != null && avatarUrl == null

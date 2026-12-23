@@ -49,6 +49,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -102,6 +104,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -224,7 +227,33 @@ private const val OverlayTransitionSettleMillis = 60L
 // ≈0.27~0.34s、标称 350ms；再留 80ms 确保「组合真页面」发生在动画**完全落定之后**，
 // 不会和最后几帧抢 UI 线程。⚠ 走 `meloXSettledMillis` ⇒ 自动跟随系统动画缩放。
 private const val SubPageComposeSettleMillis = 80L
-private val SearchCategories = listOf("排行榜", "播客", "华语", "欧美", "日语", "韩语", "粤语", "流行", "摇滚", "民谣", "电子", "说唱", "R&B/Soul", "古典", "ACG", "影视原声", "学习", "工作", "放松", "夜晚")
+// Preserve provider query keys when the display language changes.
+private val SearchCategories = linkedMapOf(
+    "排行榜" to R.string.browse_music_charts,
+    "播客" to R.string.browse_music_podcasts,
+    "华语" to R.string.browse_music_mandarin,
+    "欧美" to R.string.browse_music_western,
+    "日语" to R.string.browse_music_japanese,
+    "韩语" to R.string.browse_music_korean,
+    "粤语" to R.string.browse_music_cantonese,
+    "流行" to R.string.browse_music_pop,
+    "摇滚" to R.string.browse_music_rock,
+    "民谣" to R.string.browse_music_folk,
+    "电子" to R.string.browse_music_electronic,
+    "说唱" to R.string.browse_music_rap,
+    "R&B/Soul" to R.string.browse_music_rbsoul,
+    "古典" to R.string.browse_music_classical,
+    "ACG" to R.string.browse_music_acg,
+    "影视原声" to R.string.browse_music_scores,
+    "学习" to R.string.browse_music_study,
+    "工作" to R.string.browse_music_work,
+    "放松" to R.string.browse_music_relax,
+    "夜晚" to R.string.browse_music_night,
+)
+
+@Composable
+private fun categoryLabel(key: String): String =
+    SearchCategories[key]?.let { stringResource(it) } ?: key
 
 private sealed interface ProviderSearchDestination {
     val source: com.lladlam.melox.core.music.model.SourceId
@@ -1284,15 +1313,15 @@ fun SearchScreen(
                                         providerSearchPage--
                                         scope.launch { resultListState.scrollToItem(0) }
                                     },
-                                ) { Text("上一页") }
-                                Text("第 $providerSearchPage 页", style = MaterialTheme.typography.labelLarge)
+                                ) { Text(stringResource(R.string.search_previous_page)) }
+                                Text(stringResource(R.string.search_page_number, providerSearchPage), style = MaterialTheme.typography.labelLarge)
                                 TextButton(
                                     enabled = providerSearchHasMore,
                                     onClick = {
                                         providerSearchPage++
                                         scope.launch { resultListState.scrollToItem(0) }
                                     },
-                                ) { Text("下一页") }
+                                ) { Text(stringResource(R.string.search_next_page)) }
                             }
                         }
                     },
@@ -1719,6 +1748,16 @@ private fun SearchCardVisibility(
 }
 
 @Composable
+private fun MeloXSearchKind.localizedTitle() = stringResource(when (this) {
+    MeloXSearchKind.Songs -> R.string.library_page_songs
+    MeloXSearchKind.Albums -> R.string.library_browse_albums
+    MeloXSearchKind.Artists -> R.string.library_browse_artists
+    MeloXSearchKind.Playlists -> R.string.library_page_playlists
+    MeloXSearchKind.Podcasts -> R.string.library_page_podcasts
+    MeloXSearchKind.Users -> R.string.search_users
+})
+
+@Composable
 private fun SearchScopes(
     kind: MeloXSearchKind,
     availableKinds: List<MeloXSearchKind>,
@@ -1731,15 +1770,27 @@ private fun SearchScopes(
     //   🔴 背板**必须显式传**页面 contentBackdrop：库的参数默认值读 `LocalGlassBackdrop`，
     //      宿主没 provide 时拿到空背板 ⇒ 长按指示块按色彩矩阵算出异常黑/白
     //      （设置页 2026-12-12 踩过，见 MeloXMaterialSettingsPage 的注释）。
-    val items = remember(availableKinds) { availableKinds.map { it to it.title } }
-    GlasmioSegmentedControl(
-        items = items,
-        selected = kind,
-        onSelected = onKind,
-        backdrop = backdrop,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        height = 36.dp,
-    )
+    val items = availableKinds.map { it to it.localizedTitle() }
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val widest = items.maxOfOrNull { (_, label) ->
+        measurer.measure(label, style = androidx.compose.ui.text.TextStyle(
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+        )).size.width
+    } ?: 0
+    val cellWidth = with(LocalDensity.current) { widest.toDp() + 18.dp }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        val controlWidth = maxOf(maxWidth, cellWidth * items.size)
+        Box(Modifier.horizontalScroll(rememberScrollState())) {
+            GlasmioSegmentedControl(
+                items = items,
+                selected = kind,
+                onSelected = onKind,
+                backdrop = backdrop,
+                modifier = Modifier.width(controlWidth),
+                height = 36.dp,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1802,7 +1853,7 @@ private fun SearchDiscovery(
             }
         }
         item { Text(stringResource(R.string.search_browse), modifier = Modifier.padding(start = 20.dp, top = 26.dp, bottom = 12.dp), fontSize = 24.sp, fontWeight = FontWeight.Bold) }
-        items(SearchCategories.filter { it != "播客" || MeloXSettingsRuntime.podcastsEnabled }.chunked(categoryColumns)) { pair ->
+        items(SearchCategories.keys.filter { it != "播客" || MeloXSettingsRuntime.podcastsEnabled }.chunked(categoryColumns)) { pair ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 pair.forEach { category -> SearchCategoryCard(category, Modifier.weight(1f)) { onCategory(category) } }
                 repeat(categoryColumns - pair.size) { Spacer(Modifier.weight(1f)) }
@@ -1862,7 +1913,7 @@ private fun ProviderSearchDiscovery(
         }
         item {
             Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp), contentAlignment = Alignment.Center) {
-                Text("搜索 ${source.displayName} 的歌曲、歌单、专辑或歌手", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
+                Text(stringResource(R.string.search_source_hint, source.displayName), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .48f))
             }
         }
     }
@@ -1871,17 +1922,17 @@ private fun ProviderSearchDiscovery(
 @Composable
 private fun SearchCategoryCard(title: String, modifier: Modifier, onClick: () -> Unit) {
     val tint = when (title.hashCode().mod(5)) {
-        0 -> Color(0xFFE76F51); 1 -> Color(0xFF7B61FF); 2 -> Color(0xFF2A9D8F); 3 -> Color(0xFFE84A8A); else -> Color(0xFF3A86FF)
+        0 -> Color(0xFFB84029); 1 -> Color(0xFF6543D9); 2 -> Color(0xFF08786D); 3 -> Color(0xFFC42565); else -> Color(0xFF2463C9)
     }
     Box(
         modifier
-            .height(96.dp)
+            .heightIn(min = 96.dp)
             .clip(MeloXShapes.compact)
             .background(tint)
             .clickable(onClick = onClick)
             .padding(14.dp),
         contentAlignment = Alignment.BottomStart,
-    ) { Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+    ) { Text(categoryLabel(title), color = Color.White, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold) }
 }
 
 /**
@@ -2112,7 +2163,7 @@ private fun ProviderSearchMediaResults(
                     Column(Modifier.weight(1f)) {
                         Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp)
                         Text(
-                            item.subtitle.ifBlank { item.kind.title },
+                            item.subtitle.ifBlank { item.kind.localizedTitle() },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f),
@@ -2269,7 +2320,7 @@ private fun SearchMediaResults(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp)
-                        Text(item.subtitle.ifBlank { if (item.trackCount > 0) "${item.trackCount} 首" else item.kind.title }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f), fontSize = 13.sp)
+                        Text(item.subtitle.ifBlank { if (item.trackCount > 0) stringResource(R.string.search_song_count_short, item.trackCount) else item.kind.localizedTitle() }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f), fontSize = 13.sp)
                     }
                     MeloXActionIcon("›", Modifier.size(18.dp), MaterialTheme.colorScheme.onSurface.copy(alpha = .3f))
                 }
@@ -2310,11 +2361,11 @@ private fun SearchCategoryPage(
     selectedKey: String? = null,
 ) {
     Column(Modifier.fillMaxSize().padding(top = rememberMeloXStableStatusBarHeight()).padding(top = 16.dp)) {
-        SearchDetailHeader(title, onBack)
+        SearchDetailHeader(categoryLabel(title), onBack)
         when {
             title == "播客" -> SearchEmpty(stringResource(R.string.search_podcast_hint))
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            error != null -> SearchEmpty(error)
+            error != null -> SearchEmpty(stringResource(R.string.search_category_failed))
             values.isEmpty() -> SearchEmpty(stringResource(R.string.melox_state_empty))
             else -> LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = MeloXBottomContentClearance)) {
                 items(values, key = { it.id }) { p ->
@@ -2347,7 +2398,7 @@ private fun SearchCategoryPage(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                Text("${p.trackCount} 首歌曲", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f))
+                                Text(stringResource(R.string.search_song_count_short, p.trackCount), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f))
                             }
                         }
                     }

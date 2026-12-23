@@ -403,7 +403,9 @@ private fun MeloXArtworkPageV3(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = state.title.ifBlank { "正在播放" },
+                        text = state.title.ifBlank {
+                            stringResource(if (state.queue.isEmpty()) R.string.player_idle_title else R.string.player_now_playing)
+                        },
                         color = Color.White,
                         fontSize = 20.sp,
                         lineHeight = 24.sp,
@@ -684,7 +686,7 @@ private fun MeloXQualityChipV3(
                     enabled = supported,
                     text = {
                         Text(
-                            if (quality == selected) "✓ ${quality.title}" else quality.title,
+                            if (quality == selected) "✓ ${quality.displayLabel()}" else quality.displayLabel(),
                         )
                     },
                     onClick = {

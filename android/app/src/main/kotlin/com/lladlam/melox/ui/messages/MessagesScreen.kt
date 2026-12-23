@@ -85,6 +85,11 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+private fun android.content.Context.messageFailure(failure: Throwable, fallback: Int): String =
+    if (!NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie(this))) {
+        getString(R.string.home_login_required)
+    } else failure.message ?: getString(fallback)
+
 @Composable
 fun MessagesScreen(onBack: () -> Unit) {
     var selectedContact by rememberRetainedPageState { mutableStateOf<MeloXMessageContact?>(null) }
@@ -145,7 +150,7 @@ private fun MessagesConversationList(
             contacts = recent
                 .filter { it.id != profile.userId }
                 .distinctBy(MeloXMessageContact::id)
-        }.onFailure { error = it.message ?: context.getString(R.string.message_dm_failed) }
+        }.onFailure { error = context.messageFailure(it, R.string.message_dm_failed) }
         loading = false
     }
 
@@ -298,7 +303,7 @@ private fun MessageContactsScreen(
             contacts = ops.messageContacts(profile.userId, limit = 1_000)
                 .filter { it.id != profile.userId }
                 .distinctBy(MeloXMessageContact::id)
-        }.onFailure { error = it.message ?: context.getString(R.string.message_contacts_failed) }
+        }.onFailure { error = context.messageFailure(it, R.string.message_contacts_failed) }
         loading = false
     }
     val filtered = remember(query, contacts) {
@@ -470,7 +475,7 @@ private fun MessagesDetailScreen(
             val profile = account.accountProfile()
             currentUserId = profile.userId
             messages = ops.privateMessageHistory(contact.id, expectedOwner = contact.accountOwnerId ?: currentUserId)
-        }.onFailure { error = it.message ?: context.getString(R.string.message_dm_failed) }
+        }.onFailure { error = context.messageFailure(it, R.string.message_dm_failed) }
         loading = false
     }
     LaunchedEffect(messages.size, messages.lastOrNull()?.id) {

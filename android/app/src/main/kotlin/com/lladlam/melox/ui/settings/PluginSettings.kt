@@ -2,6 +2,9 @@ package com.lladlam.melox.ui.settings
 
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
+import androidx.compose.ui.res.stringResource
+import com.lladlam.melox.R
+
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -353,9 +356,15 @@ internal fun PluginSettings() {
     Column(Modifier.fillMaxWidth()) {
         MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
             MeloXIosListRow(
-                title = "导入 / 更新插件包",
-                detail = if (busy) "处理中…" else "选择文件",
-                onClick = if (busy) null else ({ importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }),
+                title = stringResource(R.string.settings_ui_import),
+                detail = if (busy) stringResource(R.string.settings_ui_busy) else stringResource(R.string.settings_ui_choose),
+                onClick = if (busy) null else ({
+                    try {
+                        importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        error = context.getString(R.string.settings_file_picker_unavailable)
+                    }
+                }),
                 showTopSeparator = false,
             )
             MeloXIosListRow(title="管理只读音源（V2）", detail="审核 / 会话 / 已保存的禁用包",
@@ -363,7 +372,7 @@ internal fun PluginSettings() {
             val legacy=plugins.values.filter{it.manifest.apiVersion!=2}
             if (legacy.isEmpty()) {
                 MeloXIosListRow(
-                    title = "还没有安装传统插件",
+                    title = stringResource(R.string.settings_ui_empty),
                     showTopSeparator = true,
                 )
             } else {

@@ -345,11 +345,10 @@ internal fun MeloXPlaybackTitleMenu(
                 if (showHeartModeLabel && MeloXPlaybackModeRuntime.heartModeEnabled) {
                     Text("心动模式", color = Color(0xFFFF7BA5), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
+                val trackTitle = if (state.isInTransition) state.incomingTitle.ifBlank { state.title } else state.title
                 Text(
-                    text = if (state.isInTransition) {
-                        state.incomingTitle.ifBlank { state.title.ifBlank { "正在播放" } }
-                    } else {
-                        state.title.ifBlank { "正在播放" }
+                    text = trackTitle.ifBlank {
+                        stringResource(if (state.queue.isEmpty()) R.string.player_idle_title else R.string.player_now_playing)
                     },
                     color = titleColor,
                     fontSize = titleSize,

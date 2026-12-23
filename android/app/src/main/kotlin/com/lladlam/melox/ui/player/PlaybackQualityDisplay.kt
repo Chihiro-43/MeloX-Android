@@ -103,7 +103,19 @@ internal fun playbackQualityDisplay(state: MeloXPlaybackUiState): PlaybackQualit
         downloaded?.format ?: report?.format ?: provider?.format,
         downloaded?.bitrate ?: report?.bitrate ?: provider?.bitrate,
     )
-    val label = actual?.title ?: details.format ?: stringResource(R.string.player_quality_title)
+    val label = actual?.displayLabel() ?: details.format ?: stringResource(R.string.player_quality_title)
     val chip = report?.fallbackSource?.let { "${it.displayName} · $label" } ?: label
     return PlaybackQualityDisplay(runtime.selected, actual, source, report?.fallbackSource, local, details, chip)
+}
+
+@Composable
+internal fun MusicQuality.displayLabel(): String = when (this) {
+    MusicQuality.Standard -> stringResource(R.string.settings_quality_standard)
+    MusicQuality.High -> stringResource(R.string.settings_quality_high)
+    MusicQuality.Lossless -> stringResource(R.string.settings_quality_lossless)
+    MusicQuality.HiResolution -> stringResource(R.string.settings_quality_hires)
+    MusicQuality.HighDefinitionSurround -> stringResource(R.string.settings_quality_surround)
+    MusicQuality.ImmersiveSurround -> stringResource(R.string.settings_quality_immersive)
+    MusicQuality.UltraClearMaster -> stringResource(R.string.settings_quality_master)
+    MusicQuality.Dolby -> "Dolby Atmos"
 }
