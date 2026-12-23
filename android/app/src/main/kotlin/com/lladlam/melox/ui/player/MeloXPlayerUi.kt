@@ -1147,6 +1147,8 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     //   binder IPC ⇒ 阻塞主线程、丢帧 ⇒ 音量条「偶尔闪烁」。
     private var cachedMaxVolume: Int = 0
     private var cachedStep: Int = -1
+    // 独占输出模式下我们刚把滑块值写进系统媒体音量时的时间戳，用来忽略写后短窗口内的旧回读。
+    private var usbStreamWriteNanos: Long = 0L
 
     /** 取 STREAM_MUSIC 最大档位（带缓存；缓存无效时才真正问一次 AudioManager）。 */
     private fun maxVolumeCached(audioManager: AudioManager): Int {
@@ -1164,7 +1166,23 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     }
 
     fun changeVolume(value: Float) {
-        if (MeloXUsbAudioSession.active) { MeloXUsbAudioSession.changeVolume(value); return }
+        if (MeloXUsbAudioSession.active) {
+            // 独占输出不走系统音频通路，软件增益才是真正的音量。
+            val target = value.coerceIn(0f, 1f)
+            MeloXUsbAudioSession.changeVolume(target)
+            volume = target
+            // 同步把档位写进系统媒体音量：这样实体音量键 / 系统音量条是从同一个起点继续调，
+            // 不会一按就跳回系统里原来的旧档位。
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val maxVolume = maxVolumeCached(audioManager)
+            val step = (target * maxVolume).toInt().coerceIn(0, maxVolume)
+            if (cachedStep != step) {
+                cachedStep = step
+                usbStreamWriteNanos = System.nanoTime()
+                artworkScope.launch { runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) } }
+            }
+            return
+        }
         if (MiPlaySession.active) { MiPlaySession.changeVolume(value); return }
         if (DlnaSession.active) { DlnaSession.changeVolume(value); return }
         if (MeloXSettingsRuntime.volumeControlMode == MeloXVolumeControlMode.Player) {
@@ -1252,8 +1270,11 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      *   调用方（音量条）必须先自行排除前两种，才能把 `false` 当成越界。
      */
     internal fun syncSystemVolumeNow(): Boolean {
-        if (MiPlaySession.active || DlnaSession.active || MeloXUsbAudioSession.active) return false
-        if (MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System) return false
+        if (MiPlaySession.active || DlnaSession.active) return false
+        val usbExclusive = MeloXUsbAudioSession.active
+        // 独占输出时系统媒体音量只当"音量键档位"用（实际衰减靠 USB 软件增益），
+        // 所以不受 Player/System 音量模式限制，两种模式下音量键都要能调它。
+        if (!usbExclusive && MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System) return false
         // ⚠⚠ 拖拽标记**自愈**（2026-10-18 用户报障「横屏按音量键条完全没反应」的真根因）：
         //   [volumeDragging] 只由 `onValueChangeFinished` 复位，手势被取消时它永不复位
         //   ⇒ 这一行会把「60ms 轮询」与「实体按键即时读」**两条路一起堵死**，`volume` 从此
@@ -1288,6 +1309,14 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         //   异常读数（个别 ROM 音频服务未就绪），直接除会写出 <0 或 >1 的 volume
         //   ⇒ 音量条抽搐。统一钳到 0..1。
         val fresh = (current.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f)
+        if (usbExclusive) {
+            // 刚由滑块写入系统音量后的 300ms 内，回读可能还是旧档位 ⇒ 跳过，避免把增益拽回去。
+            if (System.nanoTime() - usbStreamWriteNanos < 300_000_000L) return false
+            if (fresh == volume) return false
+            volume = fresh
+            MeloXUsbAudioSession.changeVolume(fresh)
+            return true
+        }
         // ⚠ 值没变就**不写**（2026-10-06 用户连续报「不丝滑」）：
         //   150ms 轮询每拍都会读回同一个值；若无条件写 `volume`，UI 侧跟随动画的
         //   target 每拍被"重新赋值" ⇒ 动画被反复重启 ⇒ 顿挫。音量没变就跳过写入。
@@ -1298,7 +1327,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     /** 注册系统音量变化监听（仅 System 模式、且尚未注册时）。 */
     internal fun registerSystemVolumeSync() {
-        if (MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System) return
+        if (MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System && !MeloXUsbAudioSession.active) return
         if (systemVolumeReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -1461,7 +1490,8 @@ fun rememberMeloXPlaybackUiState(
     // ★ 系统音量实时同步（2026-10-06）：注册系统音量变化监听，播放页滑块实时跟随
     //   硬件音量键 / 系统音量条调节。仅 System 模式真正注册（register 内部按 mode 判），
     //   随 volumeControlMode 与连接状态重建 —— 设置里切到 System 立即生效，切走则注销。
-    DisposableEffect(context, connectionEnabled, MeloXSettingsRuntime.volumeControlMode) {
+    val usbExclusiveVolume = MeloXUsbAudioSession.active
+    DisposableEffect(context, connectionEnabled, MeloXSettingsRuntime.volumeControlMode, usbExclusiveVolume) {
         if (!connectionEnabled) return@DisposableEffect onDispose {}
         state.registerSystemVolumeSync()
         onDispose { state.unregisterSystemVolumeSync() }
@@ -1480,9 +1510,9 @@ fun rememberMeloXPlaybackUiState(
     //   ⚠ `state.playerVisible` **只在这个协程体里读**，不当 key、不进组合体：
     //     否则它一变就要重启 effect + 重组调用方作用域（本项目铁律：逐帧/易变状态只在
     //     消费点读）。协程里读快照状态是安全的，读到最新值即可。
-    LaunchedEffect(context, connectionEnabled, MeloXSettingsRuntime.volumeControlMode) {
+    LaunchedEffect(context, connectionEnabled, MeloXSettingsRuntime.volumeControlMode, usbExclusiveVolume) {
         if (!connectionEnabled) return@LaunchedEffect
-        if (MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System) return@LaunchedEffect
+        if (MeloXSettingsRuntime.volumeControlMode != MeloXVolumeControlMode.System && !usbExclusiveVolume) return@LaunchedEffect
         val foregroundState = MeloXAppVisibility.foregroundStateFlow
         while (true) {
             // 退后台：**零帧申请**地挂起等回前台（不 `delay` 空转、不打 binder）。
