@@ -312,7 +312,7 @@ private val SettingsSections = listOf(
         SettingsItem(SettingsRoute.NetworkUsage, "流量统计：播放、预下载、下载、歌词、封面", "⇅", "流量 网络 用量 下载 歌词 封面 预下载"),
     )),
     SettingsSection("扩展", listOf(
-        SettingsItem(SettingsRoute.Plugins, "导入和管理动态音乐源插件（开发中）", "⊞", "插件 plugin 音源 导入 SDK"),
+        SettingsItem(SettingsRoute.Plugins, "浏览插件市场、安装和管理音乐源", "⊞", "插件 plugin 音源 导入 SDK"),
         SettingsItem(SettingsRoute.PlaylistMigration, "批量复制歌单到其他音乐源", "⇄", "音乐库 导入 导出 歌单同步 playlist transfer migration"),
         SettingsItem(SettingsRoute.ContentFeatures, "播客、云盘、最近播放等模块", "☷", "播客 广播 云盘 最近播放 下载"),
         SettingsItem(SettingsRoute.Recognition, "麦克风音频指纹与持续识别", "⌁", "听歌识曲 麦克风 指纹 Shazam 持续识别"),
@@ -910,6 +910,11 @@ internal fun SettingsDetailScreen(route: SettingsRoute, source: MusicSource, ses
         PlaylistMigrationScreen(onBack)
         return
     }
+    var marketOpen by androidx.compose.runtime.saveable.rememberSaveable(route) { mutableStateOf(false) }
+    if (route == SettingsRoute.Plugins && marketOpen) {
+        PluginMarketScreen { marketOpen = false }
+        return
+    }
     MeloXPinnedListPage(
         title = route.title,
         onNavigateBack = onBack,
@@ -941,7 +946,7 @@ internal fun SettingsDetailScreen(route: SettingsRoute, source: MusicSource, ses
                     SettingsRoute.RemoteConfig -> RemoteConfigSettings()
                     SettingsRoute.About -> AboutSettings(context)
                     SettingsRoute.RearDisplay -> RearDisplaySettings(context)
-                    SettingsRoute.Plugins -> PluginSettings()
+                    SettingsRoute.Plugins -> PluginSettings { marketOpen = true }
                     SettingsRoute.Legal -> LegalSettings(context)
                     SettingsRoute.Privacy -> PrivacySettings(context)
                     SettingsRoute.Developer -> DeveloperSettings()
