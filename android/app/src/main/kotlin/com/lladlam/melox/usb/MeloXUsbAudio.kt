@@ -53,6 +53,7 @@ internal object MeloXUsbAudioSession {
     private var permission: CompletableDeferred<Boolean>? = null
     private var connection: UsbDeviceConnection? = null
     private var face: UsbInterface? = null
+    private var controlInterface: UsbInterface? = null
     @Volatile private var handle = 0L
     @Volatile private var sampleRate = 0
     @Volatile private var bytesPerSample = 2
@@ -116,6 +117,7 @@ internal object MeloXUsbAudioSession {
             UsbAudioDiagnostics.begin(target.vendorId, target.productId)
             var opened: UsbDeviceConnection? = null
             var claimed: UsbInterface? = null
+            var claimedControl: UsbInterface? = null
             var native = 0L
             var exclusiveLabel = "UAC1"
             try {
@@ -156,6 +158,14 @@ internal object MeloXUsbAudioSession {
                     check(conn.setInterface(selectedFace)) { "无法选择 USB 音频备用接口" }
                     if (selected.uacVersion == 2) {
                         check(selected.clockSourceId != 0) { "UAC2 设备缺少时钟源描述符，请导出日志" }
+                        // usbfs refuses class requests to an interface the process has not force-claimed;
+                        // the Clock Source entity lives on the AudioControl interface (0), which the kernel
+                        // audio driver may still hold, so take it over before touching the clock.
+                        val controlFace = (0 until target.interfaceCount).map(target::getInterface).firstOrNull {
+                            it.interfaceClass == UsbConstants.USB_CLASS_AUDIO && it.interfaceSubclass == 1 && it.alternateSetting == 0
+                        } ?: error("未找到 USB 音频控制接口，无法设置采样率，请导出日志")
+                        check(conn.claimInterface(controlFace, true)) { "无法占用 USB 音频控制接口，请导出日志" }
+                        claimedControl = controlFace
                         // UAC2 sampling frequency lives on the Clock Source entity (wIndex = ClockID << 8 | interface).
                         val clockIndex = (selected.clockSourceId shl 8) or (selected.clockControlInterface and 0xFF)
                         val frequency = byteArrayOf(
@@ -199,6 +209,7 @@ internal object MeloXUsbAudioSession {
                 handle = native; native = 0
                 connection = opened; opened = null
                 face = claimed; claimed = null
+                controlInterface = claimedControl; claimedControl = null
                 feedFailed = false
                 UsbAudioNative.setPaused(handle, !playing)
                 device = target; description = "${sampleRate}Hz · PCM16 → ${bytesPerSample * 8}位 · $exclusiveLabel 独占（实验性）"
@@ -236,6 +247,7 @@ internal object MeloXUsbAudioSession {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                     if (native != 0L) UsbAudioNative.stop(native)
                     claimed?.let { claimedFace -> opened?.let { releaseInterface(it, claimedFace, target) } }
+                    claimedControl?.let { control -> opened?.let { releaseControlInterface(it, control) } }
                     opened?.close()
                 }
                 busy = false; starting = null; startingDevice = null
@@ -255,14 +267,19 @@ internal object MeloXUsbAudioSession {
         if (wasActive) { MeloXCastAudioTap.detach(pcmListener); MeloXCastAudioTap.muteLocalOutput = false }
         val oldDevice = device
         device = null; description = ""
-        val conn = connection; val claimed = face; connection = null; face = null
+        val conn = connection; val claimed = face; val control = controlInterface; connection = null; face = null; controlInterface = null
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
             if (old != 0L) UsbAudioNative.stop(old)
             if (conn != null) {
                 if (claimed != null) releaseInterface(conn, claimed, oldDevice)
+                if (control != null) releaseControlInterface(conn, control)
                 conn.close()
             }
         }
+    }
+    private fun releaseControlInterface(conn: UsbDeviceConnection, control: UsbInterface) {
+        conn.releaseInterface(control)
+        UsbAudioNative.restore(conn.fileDescriptor, control.id)
     }
     private fun releaseInterface(conn: UsbDeviceConnection, claimed: UsbInterface, target: UsbDevice?) {
         target?.let { device ->
