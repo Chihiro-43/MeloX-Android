@@ -16,10 +16,10 @@ internal object PluginMarket {
     }
 
     data class Entry(val source: SourceId, val name: String, val version: String,
-        val sha256: String, val bytes: Int, val note: String)
+        val sha256: String, val bytes: Int, val note: String, val icon: String = "", val commit: String = "")
 
-    private fun fetch(path: String, limit: Int): ByteArray {
-        val request = Request.Builder().url(root + path).header("Cache-Control", "no-cache").build()
+    private fun fetch(path: String, limit: Int, base: String = root): ByteArray {
+        val request = Request.Builder().url(base + path).header("Cache-Control", "no-cache").build()
         return client.newCall(request).execute().use { response ->
             check(response.code == 200) { "HTTP ${response.code}" }
             response.body.byteStream().readBoundedBytes(limit)
@@ -49,7 +49,28 @@ internal object PluginMarket {
             require(digest.matches(hash) && size in 1..4 * 1024 * 1024)
             require(name.isNotBlank() && name.length <= 80 && note.length <= 160)
             require((name + note).none { it.isISOControl() })
-            Entry(source, name, version, hash, size, note)
+            val project = id.removePrefix("org.melox.")
+            val prefix = "https://github.com/MeloX-Third/melox-$project/tree/"
+            val commit = row.optString("source").takeIf { it.startsWith(prefix) }
+                ?.removePrefix(prefix)?.takeIf { Regex("[a-f0-9]{40}").matches(it) }.orEmpty()
+            val icon = row.optString("icon").takeIf {
+                it == "builtin:$project" || Regex("icons/[a-f0-9]{64}[.]png").matches(it)
+            }.orEmpty()
+            Entry(source, name, version, hash, size, note, icon, commit)
+        }
+    }
+
+    fun readme(entry: Entry): String {
+        val project = entry.source.value.removePrefix("plugin:org.melox.")
+        require(Regex("[a-z0-9-]{1,60}").matches(project) && Regex("[a-f0-9]{40}").matches(entry.commit))
+        return fetch("melox-$project/${entry.commit}/README.md", 128 * 1024,
+            "https://raw.githubusercontent.com/MeloX-Third/").decodeToString()
+    }
+
+    fun iconBytes(entry: Entry): ByteArray {
+        require(Regex("icons/[a-f0-9]{64}[.]png").matches(entry.icon))
+        return fetch(entry.icon, 262144).also {
+            require(PluginPackageTrust.sha256(it) == entry.icon.substringAfter('/').substringBefore('.'))
         }
     }
 

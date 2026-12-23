@@ -1,5 +1,12 @@
 package com.lladlam.melox.ui.settings
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -34,7 +41,28 @@ internal val PluginMarket.Entry.caption get() = art[slug]?.caption ?: "音乐源
 
 @Composable
 internal fun MarketArtwork(entry: PluginMarket.Entry, edge: Dp) {
-    val colors = art[entry.slug] ?: Artwork(0xff858bff, 0xff5548cc, "")
+    val preset = entry.icon.removePrefix("builtin:")
+    if (entry.icon.startsWith("icons/")) {
+        val bitmap by produceState<ImageBitmap?>(null, entry.icon) {
+            value = null
+            value = withContext(Dispatchers.IO) {
+                try {
+                    val bytes = PluginMarket.iconBytes(entry)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..1024 &&
+                        bounds.outWidth == bounds.outHeight)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
+        }
+        bitmap?.let {
+            Image(it, null, Modifier.size(edge).clip(RoundedCornerShape(23)))
+            return
+        }
+    }
+    val colors = art[preset] ?: Artwork(0xff858bff, 0xff5548cc, "")
     Box(Modifier.size(edge).background(Brush.verticalGradient(listOf(Color(colors.top), Color(colors.bottom))),
         RoundedCornerShape(23)), contentAlignment = Alignment.Center) {
         val white = Color.White
@@ -48,7 +76,7 @@ internal fun MarketArtwork(entry: PluginMarket.Entry, edge: Dp) {
                     line(49, 68, 49, 25, c, 8f)
                     line(49, 25, 71, 35, c, 10f)
                 }
-                when (entry.slug) {
+                when (preset) {
                     "bilibili" -> {
                         drawRoundRect(white, Offset(17f, 30f), Size(66f, 48f), CornerRadius(11f), style = stroke)
                         line(34, 20, 44, 30); line(66, 20, 56, 30)
@@ -81,9 +109,9 @@ internal fun MarketArtwork(entry: PluginMarket.Entry, edge: Dp) {
                     "kuwo" -> { line(25, 29, 35, 70, Color.Black, 9f); line(35,70,50,43,Color.Black,9f)
                         line(50,43,65,70,Color.Black,9f); line(65,70,76,29,Color.Black,9f) }
                     "kugou", "kugou-lite" -> {
-                        if (entry.slug == "kugou") drawCircle(white, 37f, Offset(50f, 50f), style = Stroke(4f))
+                        if (preset == "kugou") drawCircle(white, 37f, Offset(50f, 50f), style = Stroke(4f))
                         line(36, 28, 36, 72, w=9f); line(36, 53, 65, 28, w=9f); line(47, 45, 66, 72, w=9f)
-                        if (entry.slug == "kugou-lite") drawCircle(white, 6f, Offset(79f, 20f))
+                        if (preset == "kugou-lite") drawCircle(white, 6f, Offset(79f, 20f))
                     }
                     else -> note(white)
                 }
