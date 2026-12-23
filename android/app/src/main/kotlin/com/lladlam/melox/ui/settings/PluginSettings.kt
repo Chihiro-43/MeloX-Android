@@ -361,7 +361,7 @@ internal fun PluginSettings(openMarket: () -> Unit) {
         MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
             MeloXIosListRow(
                 title = "插件市场",
-                subtitle = "从 MeloX-Third 下载音源插件",
+                subtitle = "从 MeloX-Third 下载插件",
                 detail = "浏览",
                 onClick = if (busy) null else openMarket,
                 showTopSeparator = false,
@@ -378,7 +378,7 @@ internal fun PluginSettings(openMarket: () -> Unit) {
                 }),
                 showTopSeparator = true,
             )
-            MeloXIosListRow(title="管理只读音源（V2）", detail="审核 / 会话 / 已保存的禁用包",
+            MeloXIosListRow(title="管理只读插件（V2）", detail="审核 / 会话 / 已保存的禁用包",
                 onClick=if(busy)null else ({catalogArchive=null;catalogOpen=true}),showTopSeparator=true)
             val legacy=plugins.values.filter{it.manifest.apiVersion!=2}
             if (legacy.isEmpty()) {
@@ -541,7 +541,7 @@ private fun PluginDetailDialog(
                 title = "用途",
                 detail = when {
                     manifest.isMusicSource -> "音乐源"
-                    PluginCapability.Resolver in manifest.capabilities -> "第三方回退"
+                    PluginCapability.Resolver in manifest.capabilities -> "回退解析"
                     else -> "扩展"
                 },
                 showTopSeparator = true,

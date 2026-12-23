@@ -59,13 +59,17 @@ internal fun PluginMarketScreen(exit: () -> Unit) {
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val list = rememberLazyListState()
     val focus = LocalFocusManager.current
-    LaunchedEffect(attempt) {
-        failure = null
-        try {
-            entries = withContext(Dispatchers.IO) { PluginMarket.list() }
-            if (entries?.none { it.source.value == selected } == true) selected = null
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { failure = PluginErrors.describe(e) }
+    LaunchedEffect(attempt, selected == null) {
+        if (selected != null && entries != null) return@LaunchedEffect
+        while (isActive) {
+            try {
+                entries = withContext(Dispatchers.IO) { PluginMarket.list() }
+                failure = null
+                if (entries?.none { it.source.value == selected } == true) selected = null
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failure = PluginErrors.describe(e) }
+            delay(15 * 60_000L)
+        }
     }
     val current = entries?.find { it.source.value == selected }
     if (current != null) {
@@ -85,7 +89,7 @@ internal fun PluginMarketScreen(exit: () -> Unit) {
             MeloXGlasmioSearchField(query, {
                 query = it
                 scope.launch { list.scrollToItem(0) }
-            }, active, { active = it }, { finish() }, "搜索音乐源", "取消", Modifier.fillMaxWidth(),
+            }, active, { active = it }, { finish() }, "搜索插件", "取消", Modifier.fillMaxWidth(),
                 onSearch = { finish() })
         }
         item {
@@ -94,10 +98,10 @@ internal fun PluginMarketScreen(exit: () -> Unit) {
                     failure != null -> Retry("无法加载插件市场 · $failure") { attempt++ }
                     entries == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     results.isEmpty() -> {
-                        Heading("没有匹配的音乐源")
+                        Heading("没有匹配的插件")
                         TextButton(onClick = { query = TextFieldValue() }) { Text("清除搜索") }
                     }
-                    else -> Heading(if (term.isBlank()) "全部音乐源" else "搜索结果")
+                    else -> Heading(if (term.isBlank()) "全部插件" else "搜索结果")
                 }
             }
         }
@@ -137,6 +141,7 @@ private fun MarketProduct(entry: PluginMarket.Entry, manager: PluginManager,
     LaunchedEffect(attempt) {
         failure = null
         try {
+            review = null
             review = withContext(Dispatchers.IO) {
                 val bytes = PluginMarket.download(entry)
                 Review(bytes, PluginArchiveReader.inspect(bytes), manager.publisherFingerprint(entry.source))
@@ -150,8 +155,36 @@ private fun MarketProduct(entry: PluginMarket.Entry, manager: PluginManager,
     val publisher = data?.pkg?.publisher?.fingerprint ?: "unsigned"
     val changed = old != null && old != publisher
     var approved by remember(old, publisher) { mutableStateOf(false) }
-    val action = entry.action(installed)
-    val ready = data != null && !busy && (action == "更新" || action == "获取") && (!changed || approved)
+    val remove = installed != null && PluginVersion.compare(entry.version, installed.manifest.version) <= 0
+    val ready = !busy && (remove || (data != null && (!changed || approved)))
+    var confirming by remember(installed?.archiveSha256) { mutableStateOf(false) }
+    val buttonColor = if (remove) Color(0xffce2633) else Color(0xff0066d6)
+    if (confirming && remove) {
+        MeloXAlertDialog(visible = true, title = "卸载${entry.name}？", onDismiss = { confirming = false }) { close ->
+            Text("插件将停用并移除。账号、收藏、历史和已下载的音乐会保留。",
+                Modifier.padding(vertical = 16.dp), color = muted)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MeloXGlassButton(onClick = { close { confirming = false } }, modifier = Modifier.weight(1f)) {
+                    Text("取消")
+                }
+                MeloXGlassButton(onClick = {
+                    close {
+                        confirming = false
+                        busy = true
+                        failure = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { manager.uninstall(entry.source) }
+                                attempt++
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { failure = PluginErrors.describe(e) }
+                            finally { busy = false }
+                        }
+                    }
+                }, modifier = Modifier.weight(1f), style = MeloXGlassButtonStyle.Destructive) { Text("确认卸载") }
+            }
+        }
+    }
     MeloXPinnedListPage("插件详情", { if (!busy) back() }, MeloXBottomContentClearance) {
         item {
             Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -161,9 +194,13 @@ private fun MarketProduct(entry: PluginMarket.Entry, manager: PluginManager,
                     Text(entry.caption, color = muted, fontSize = 15.sp)
                     Spacer(Modifier.height(10.dp))
                     MeloXGlassButton(enabled = ready, style = MeloXGlassButtonStyle.Bordered,
-                        tint = Color(0xff0066d6), surfaceColor = Color(0xff0066d6),
+                        tint = buttonColor, surfaceColor = buttonColor,
                         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 6.dp),
                         onClick = {
+                            if (remove) {
+                                confirming = true
+                                return@MeloXGlassButton
+                            }
                             if (data == null || manifest == null || !ready) return@MeloXGlassButton
                             busy = true
                             failure = null
@@ -182,17 +219,16 @@ private fun MarketProduct(entry: PluginMarket.Entry, manager: PluginManager,
                         }) {
                         Text(when {
                             busy -> "处理中…"
-                            action == "获取" -> "确认安装"
-                            action == "更新" -> "确认更新"
-                            action.startsWith("已装 ") -> "已装其他版本"
-                            else -> action
+                            remove -> "卸载"
+                            installed == null -> "确认安装"
+                            else -> "确认更新"
                         }, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(vertical = 15.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("版本" to entry.version, "大小" to "${(entry.bytes+1023)/1024} KB", "类别" to "音乐源")
+                listOf("版本" to entry.version, "大小" to "${(entry.bytes+1023)/1024} KB", "类别" to "插件")
                     .forEach { (label, value) ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(label, color = muted, fontSize = 12.sp)
@@ -204,9 +240,10 @@ private fun MarketProduct(entry: PluginMarket.Entry, manager: PluginManager,
             if (failure != null && data == null) Retry("无法验证插件包 · $failure") { attempt++ }
             else if (failure != null) Text(failure.orEmpty(), color = MaterialTheme.colorScheme.error)
             else if (data == null || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (entry.note.isNotBlank()) Text(entry.note, Modifier.padding(top = 14.dp))
+            if (entry.note.isNotBlank() && entry.note != entry.caption) Text(entry.note, Modifier.padding(top = 14.dp))
             if (installed != null) Text("当前安装版本  ${installed.manifest.version}", Modifier.padding(top = 10.dp), color = muted)
         }
+        item { ProjectDescription(entry) }
         if (manifest != null) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Heading("插件隐私")
@@ -248,6 +285,7 @@ private fun PermissionSummary(manifest: PluginManifest) {
         when (it.wireName) {
             "authentication","sessionAdapter","subscriptionStatus","privateMessageRead","libraryHistory","userLibrary" -> "账号与个人数据"
             "playlistWrite","playlistCreate","playlistRename","playlistDelete","playlistRemoveMember","playlistReorder","favorites","libraryMutation" -> "修改音乐库"
+            "resolver" -> "解析服务"
             else -> "音乐服务"
         }
     }
@@ -277,3 +315,44 @@ private val capabilityLabels = mapOf(
     "libraryHistory" to "收藏与播放历史", "subscriptionStatus" to "会员状态", "community" to "评论与百科",
     "recommendations" to "个性推荐", "download" to "下载", "resolver" to "跨源解析",
 )
+
+@Composable
+private fun ProjectDescription(entry: PluginMarket.Entry) {
+    var description by remember(entry.commit) { mutableStateOf<String?>(null) }
+    var expanded by rememberSaveable(entry.commit) { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(entry.commit, retry) {
+        description = null
+        description = try {
+            withContext(Dispatchers.IO) {
+                PluginMarket.readme(entry).trim().removePrefix("# MeloX " + entry.name).removePrefix("# " + entry.name)
+                    .trim().replace("`", "").replace("**", "")
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "" }
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Heading("说明")
+        Spacer(Modifier.height(8.dp))
+        val body = description
+        when {
+            body == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            body.isBlank() -> Retry("暂时无法读取项目 README") { retry++ }
+            else -> {
+                var clipped by remember(body) { mutableStateOf(false) }
+                SelectionContainer {
+                    Text(body, fontSize = 15.sp, lineHeight = 22.sp,
+                        maxLines = if (expanded) Int.MAX_VALUE else 4,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        onTextLayout = { if (!expanded) clipped = it.hasVisualOverflow })
+                }
+                if (clipped || expanded) {
+                    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.align(Alignment.End)) {
+                        Text(if (expanded) "收起" else "更多", color = blue)
+                    }
+                }
+            }
+        }
+        HorizontalDivider()
+    }
+}

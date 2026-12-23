@@ -1909,7 +1909,7 @@
     <string name="provider_plugin_search_prompt">Enter a keyword to search this source.</string>
     <string name="library_downloaded_other_sources">Other music sources</string>
     <string name="settings_ui_network">Data usage</string>
-    <string name="settings_ui_plugins">Music source plugins</string>
+    <string name="settings_ui_plugins">Plugins</string>
     <string name="settings_ui_import">Install or update a plugin</string>
     <string name="settings_ui_busy">Working…</string>
     <string name="settings_ui_choose">Choose file</string>

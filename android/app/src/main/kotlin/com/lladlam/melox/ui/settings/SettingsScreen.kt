@@ -268,7 +268,7 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
     FloatingLyrics("悬浮窗歌词", R.string.settings_route_floating),
     StatusBarLyrics("状态栏歌词", R.string.settings_route_status_bar),
     RearDisplay("背屏控制", R.string.settings_route_rear),
-    Plugins("音乐源插件", R.string.settings_ui_plugins),
+    Plugins("插件", R.string.settings_ui_plugins),
     ContentFeatures("功能模块", R.string.settings_route_features),
     Recognition("听歌识曲", R.string.settings_route_recognition),
     Messages("私信与站内分享", R.string.settings_route_messages),
@@ -312,7 +312,7 @@ private val SettingsSections = listOf(
         SettingsItem(SettingsRoute.NetworkUsage, "流量统计：播放、预下载、下载、歌词、封面", "⇅", "流量 网络 用量 下载 歌词 封面 预下载"),
     )),
     SettingsSection("扩展", listOf(
-        SettingsItem(SettingsRoute.Plugins, "浏览插件市场、安装和管理音乐源", "⊞", "插件 plugin 音源 导入 SDK"),
+        SettingsItem(SettingsRoute.Plugins, "浏览插件市场、安装和管理插件", "⊞", "插件 plugin 音源 解析 扩展 导入 SDK"),
         SettingsItem(SettingsRoute.PlaylistMigration, "批量复制歌单到其他音乐源", "⇄", "音乐库 导入 导出 歌单同步 playlist transfer migration"),
         SettingsItem(SettingsRoute.ContentFeatures, "播客、云盘、最近播放等模块", "☷", "播客 广播 云盘 最近播放 下载"),
         SettingsItem(SettingsRoute.Recognition, "麦克风音频指纹与持续识别", "⌁", "听歌识曲 麦克风 指纹 Shazam 持续识别"),

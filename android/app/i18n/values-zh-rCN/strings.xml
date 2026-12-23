@@ -1784,7 +1784,7 @@
     <string name="settings_landscape_fullscreen_cover">横屏全屏封面</string>
     <string name="settings_landscape_fullscreen_cover_note">横屏播放页的封面会无缝放大成铺满全屏的封面，并带一条模糊延伸带，切歌时交叉淡入淡出。关闭后横屏回到普通封面样式。</string>
     <string name="settings_ui_network">网络用量</string>
-    <string name="settings_ui_plugins">音乐源插件</string>
+    <string name="settings_ui_plugins">插件</string>
     <string name="settings_ui_import">导入 / 更新插件包</string>
     <string name="settings_ui_busy">处理中…</string>
     <string name="settings_ui_choose">选择文件</string>
