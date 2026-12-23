@@ -30,7 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Experimental UAC1 output. Owns the USB interface; the native worker submits ISO usbfs URBs. */
+/** Experimental UAC1/UAC2 output. Owns the USB interface; the native worker submits ISO usbfs URBs. */
 internal object MeloXUsbAudioSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val operations = Mutex()
@@ -117,6 +117,7 @@ internal object MeloXUsbAudioSession {
             var opened: UsbDeviceConnection? = null
             var claimed: UsbInterface? = null
             var native = 0L
+            var exclusiveLabel = "UAC1"
             try {
                 refreshDevices(context)
                 val usb = manager(context)
@@ -146,14 +147,31 @@ internal object MeloXUsbAudioSession {
                     }
                     val selected = UsbAudioDescriptors.parse(raw).filter { it.canPlay(rate, speed.speed) }
                         .minByOrNull { it.bytesPerSample }
-                        ?: error("未找到匹配的 UAC1 双声道自适应/同步输出（${rate}Hz）；UAC2 和异步反馈暂不支持，请导出日志")
+                        ?: error("未找到匹配的 UAC1/UAC2 双声道自适应/同步输出（${rate}Hz）；异步反馈暂不支持，请导出日志")
                     val selectedFace = (0 until target.interfaceCount).map(target::getInterface).first {
                         it.id == selected.interfaceNumber && it.alternateSetting == selected.alternate
                     }
                     check(conn.claimInterface(selectedFace, true)) { "无法独占 USB 接口" }
                     claimed = selectedFace
                     check(conn.setInterface(selectedFace)) { "无法选择 USB 音频备用接口" }
-                    if (selected.frequencyControl) {
+                    if (selected.uacVersion == 2) {
+                        check(selected.clockSourceId != 0) { "UAC2 设备缺少时钟源描述符，请导出日志" }
+                        // UAC2 sampling frequency lives on the Clock Source entity (wIndex = ClockID << 8 | interface).
+                        val clockIndex = (selected.clockSourceId shl 8) or (selected.clockControlInterface and 0xFF)
+                        val frequency = byteArrayOf(
+                            rate.toByte(), (rate shr 8).toByte(), (rate shr 16).toByte(), (rate shr 24).toByte(),
+                        )
+                        val setResult = conn.controlTransfer(0x21, 1, 0x0100, clockIndex, frequency, 4, 1_000)
+                        val current = ByteArray(4)
+                        val getResult = conn.controlTransfer(0xA1, 1, 0x0100, clockIndex, current, 4, 1_000)
+                        val actual = if (getResult == 4) {
+                            (current[0].toInt() and 0xFF) or ((current[1].toInt() and 0xFF) shl 8) or
+                                ((current[2].toInt() and 0xFF) shl 16) or ((current[3].toInt() and 0xFF) shl 24)
+                        } else 0
+                        check(getResult == 4 && actual == rate) {
+                            "DAC 采样率设置失败（SET=$setResult，GET=$getResult，当前=${actual}Hz）"
+                        }
+                    } else if (selected.frequencyControl) {
                         val frequency = byteArrayOf(rate.toByte(), (rate shr 8).toByte(), (rate shr 16).toByte())
                         check(conn.controlTransfer(0x22, 1, 0x0100, selected.endpoint, frequency, 3, 1_000) == 3) { "DAC 采样率设置失败" }
                     } else check((selected.rates.size == 1 && selected.rates.single() == rate && selected.rateRange == null) ||
@@ -164,7 +182,8 @@ internal object MeloXUsbAudioSession {
                         checkNotNull(selected.packetsPerSecond(speed.speed)), selected.bytesPerSample * 2)
                     check(native != 0L) { "USB 等时传输初始化失败" }
                     sampleRate = rate; bytesPerSample = selected.bytesPerSample
-                    UsbAudioDiagnostics.result("Selected UAC1 interface=${selected.interfaceNumber} alt=${selected.alternate} " +
+                    exclusiveLabel = "UAC${selected.uacVersion}"
+                    UsbAudioDiagnostics.result("Selected UAC${selected.uacVersion} interface=${selected.interfaceNumber} alt=${selected.alternate} " +
                         "endpoint=${selected.endpoint} interval=${selected.interval} max=${selected.maxPacketSize} " +
                         "PCM${selected.bitResolution}/${selected.bytesPerSample * 8}, rate=$rate")
                 }
@@ -182,7 +201,7 @@ internal object MeloXUsbAudioSession {
                 face = claimed; claimed = null
                 feedFailed = false
                 UsbAudioNative.setPaused(handle, !playing)
-                device = target; description = "${sampleRate}Hz · PCM16 → ${bytesPerSample * 8}位 · UAC1 独占（实验性）"
+                device = target; description = "${sampleRate}Hz · PCM16 → ${bytesPerSample * 8}位 · $exclusiveLabel 独占（实验性）"
                 MeloXCastAudioTap.attach(pcmListener)
                 MeloXCastAudioTap.muteLocalOutput = true
                 monitor = scope.launch {
