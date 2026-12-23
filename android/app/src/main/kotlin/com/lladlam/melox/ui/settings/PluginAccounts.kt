@@ -213,9 +213,9 @@ private fun PluginAccountContent(expected: PluginManager.State, manager: PluginM
             val state by manager.plugins.collectAsState()
             val installed = state[manifest.sourceId]
             val approved = installed?.takeIf { it.status == PluginManager.Status.Enabled && it.manifest == manifest }
-                ?.let { com.lladlam.melox.core.plugin.LegacyAccountLink.approved(manifest.sourceId, it.archiveSha256, authentication) }
+                ?.let { com.lladlam.melox.core.plugin.LegacyAccountLink.linkTarget(manifest.sourceId, it.archiveSha256, authentication) }
             if (approved != null && installed != null) {
-                Text("仅授权此插件通过宿主向 ${authentication.domains.joinToString()} 发送当前账号的登录凭据。插件不保存凭据副本，退出原账号后关联失效。")
+                Text("仅授权此插件通过宿主向 ${authentication.domains.joinToString()} 发送当前账号的登录凭据。插件不保存凭据副本，退出原账号后关联失效。更换插件包后需要重新关联，原账号仍保留。")
                 MeloXGlassButton(
                     onClick = {
                         action {

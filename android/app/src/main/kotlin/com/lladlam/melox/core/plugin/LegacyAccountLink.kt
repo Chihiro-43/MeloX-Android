@@ -50,8 +50,25 @@ internal object LegacyAccountLink {
         val (legacy, exact) = policy(source) ?: return null
         return legacy.takeIf { auth == exact && archive in ReviewedMigrationPackages.approved(legacy) }
     }
+    // Explicit account links only. Media, native login and host writes use their own review gates.
+    private val linkArchives = mapOf(
+        MusicSource.Netease to "847ec40f719abcd0f81d8221445e926a200196020a41eab2e7a5301bfdf3794b",
+        MusicSource.Bilibili to "112ea8c78f451a7cbea231c0acde4d7c1a395167891a4c7765bcb49aa2369d04",
+        MusicSource.Qishui to "886571c3e4c58e0a90865afa65a8c4f31b833c437e69df5eedbcf797c59dd7f9",
+        MusicSource.Spotify to "49081a4f8b95350ab78d006d1c39a2a8dc83ff710ec46d317f7da8f6f2ceec5e",
+        MusicSource.QQMusic to "104ab83d46397028a228e525219e343c7c786fbd37a7bb3af9e96e6d0af796ce",
+        MusicSource.Kuwo to "1fba793b02b57d61f1e2b6860825faf6b0c13c9e3cb484191e5ec6a4df3b4f15",
+        MusicSource.Kugou to "ec0800e293abfe26e8655e34460bdbef170751f48127f750e5a69b4cbefe8be6",
+        MusicSource.KugouLite to "c0402d412b7e996bfae9d53ef1557f7f303b6d9cdc927779086fee09f52cc2db",
+    )
+
+    fun linkTarget(source: SourceId, archive: String, auth: PluginAuthentication): MusicSource? {
+        val (legacy, expected) = policy(source) ?: return null
+        return legacy.takeIf { auth == expected && linkArchives[legacy] == archive }
+    }
+
     fun grant(app: Context, source: SourceId, archive: String, auth: PluginAuthentication): Grant? {
-        val legacy = approved(source, archive, auth) ?: return null
+        val legacy = linkTarget(source, archive, auth) ?: return null
         val grant = when (legacy) {
             MusicSource.QQMusic -> QQMusicSessionStore.read(app).let {
                 if (!it.isLoggedIn) return null
@@ -73,7 +90,10 @@ internal object LegacyAccountLink {
                 val token = cookie["MUSIC_U"] ?: return null
                 Grant(token, token)
             }
-            MusicSource.Bilibili -> BilibiliSessionStore.read(app).let { Grant(it.sessData, it.userId + ":" + it.sessData) }
+            MusicSource.Bilibili -> BilibiliSessionStore.read(app).let {
+                if (!it.isLoggedIn) return null
+                Grant(it.sessData, it.userId + ":" + it.sessData)
+            }
             MusicSource.Qishui -> QishuiSessionStore.read(app).let {
                 if (it.ticket.isNotBlank()) return null
                 Grant(it.sessionId, it.userId + ":" + it.sessionId)

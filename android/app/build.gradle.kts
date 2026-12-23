@@ -400,6 +400,9 @@ android {
 
     // Feed the authored profile into every variant that ships to a device.
     sourceSets {
+        providers.gradleProperty("meloxMigrationAssets").orNull?.let { root ->
+            getByName("androidTest").assets.srcDir(root)
+        }
         getByName("main") {
             resources.srcDir("src/main/baselineProfiles")
             // Translations live outside `res/` so a contributor can add one folder
@@ -545,6 +548,7 @@ dependencies {
     compileOnly(project(":hidden-api"))
 
     androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

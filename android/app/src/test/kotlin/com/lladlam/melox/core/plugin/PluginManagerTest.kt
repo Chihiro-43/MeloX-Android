@@ -293,6 +293,17 @@ class PluginManagerTest {
             val legacy = MusicSource.values().single {
                 it.storageValue.replace("_", "") == slug.replace("-", "")
             }
+            val auth = candidate.manifest.authentication
+            if (legacy !in setOf(MusicSource.Local, MusicSource.Jellyfin, MusicSource.YouTubeMusic)) {
+                requireNotNull(auth)
+                val digest = candidate.archiveSha256
+                assertEquals(legacy, LegacyAccountLink.linkTarget(source, digest, auth))
+                assertNull(LegacyAccountLink.linkTarget(source, PluginArchiveReader.read(old).archiveSha256, auth))
+                assertNull(LegacyAccountLink.linkTarget(source, digest, auth.copy(domains = setOf("example.org"))))
+                assertNull(LegacyAccountLink.approved(source, digest, auth))
+            } else {
+                assertNull(LegacyAccountLink.policy(source))
+            }
             val ids = listOf(MusicResourceId(legacy, "123"), MusicResourceId(source, "123"))
             val favorites = ids.map { MeloXTrackJson.encode(MusicTrack(it, "Favorite", emptyList())).toString() }
             val queue = listOf("melox:${legacy.storageValue}:123", PlaybackTrackIdentity.encode(ids.last()))

@@ -14,3 +14,15 @@ MELOX_MIGRATION_FIXTURES=/absolute/path/to/fixtures ./gradlew :app:testDebugUnit
 设备测试使用 `com.lladlam.melox.core.plugin.PluginRcDeviceRunner`，指定 `-e migration true`。先在调试应用的缓存目录放入 `migration/old/<slug>.melox-plugin` 和 `migration/new/<slug>.melox-plugin`。此路径会启动插件运行时，核对插件声明的方法。账号授权、在线播放与真实旧版应用覆盖升级仍需分别验证。
 
 测试通过不会自动授权插件访问旧账号、改写收藏或删除歌单。
+
+## APKSim 与真实隔离服务
+
+构建测试 APK 时可指定 `-PmeloxEmulator=true -PmeloxTestInstrumentationRunner=androidx.test.runner.AndroidJUnitRunner -PmeloxMigrationAssets=/absolute/path/to/test-fixtures`。只在该目录的 `migration/old`、`migration/new` 下放入受信的构建产物，文件名均为 `<slug>.melox-plugin`。这些文件仅打入测试 APK。
+
+- `PluginMigrationArchiveTest.bundledQuickJsUpgradeWithoutBinder` 在测试进程执行打包的 QuickJS 脚本，核对方法声明和持久化安装状态。它不调用宿主网络或账号接口。
+- `PluginMigrationArchiveTest.upgradePreservesLegacyAccountSlots` 使用独立的测试存储验证 Bilibili、QQ 音乐、酷我、网易云、酷狗、酷狗概念版、Spotify 和汽水的旧字段读取、保留和登出失效。不会读取真实用户的账号。
+- `PluginMigrationArchiveTest.upgradesAndRestoresInstalledArchives` 走正式隔离服务。必须在支持隔离 UID 的 Android 环境运行。APKSim 0.101.0 把服务和应用运行在同一个进程，无法验证该边界。
+
+## 账号保留范围
+
+宿主保留旧账号存储。关联时校验源、插件包摘要、认证方式与目标域名。凭据仍由宿主管理。更换插件包后需重新关联。关联权限不应当作原生媒体桥或歌单写入桥的审核凭据。未能打开加密存储时保留原文件及共享密钥，本次进程的临时更改不能保证跨重启保存。
