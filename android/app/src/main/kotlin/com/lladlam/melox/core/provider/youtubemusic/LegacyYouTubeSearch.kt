@@ -79,7 +79,7 @@ internal class LegacyYouTubeSearch(private val context: Context) {
     companion object {
         const val DIGEST = "f87e2b904c08389f3ff0f8fa9b8ad4e0493de088c82e903979eaa418c7403b92"
         val binding = Binding(MusicSource.YouTubeMusic, "org.melox.youtube-music", Regex("[A-Za-z0-9_-]{11}"),
-            setOf(DIGEST) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.YouTubeMusic), "legacy_guest_search")
+            setOf(DIGEST) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.catalogReads(MusicSource.YouTubeMusic), "legacy_guest_search")
         internal fun legacyTrack(track: MusicTrack): MusicTrack =
             legacyYouTubeCatalogTrack(track, binding.source, binding::accepts)
     }

@@ -78,7 +78,7 @@ internal class ReviewedGuestCatalog(
                     pin(null)
                     return@withLock null
                 }
-                val registry = MeloXMusicProviders.create(app)
+                val registry = MeloXMusicProviders.pluginsOnly
                 fun selected() = (registry[route.source] as? PluginMusicProvider)?.takeIf {
                     route.approved(it.archiveDigest) && (it.supports(capability) ||
                         searchCapability != null && it.supportsReviewedCatalogSearch(searchCapability))

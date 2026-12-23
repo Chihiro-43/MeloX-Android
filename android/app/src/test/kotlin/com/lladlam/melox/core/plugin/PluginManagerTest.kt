@@ -293,6 +293,26 @@ class PluginManagerTest {
             val legacy = MusicSource.values().single {
                 it.storageValue.replace("_", "") == slug.replace("-", "")
             }
+            val catalog = when (slug) {
+                "bilibili" -> com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch.binding
+                "qqmusic" -> com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog.binding
+                "netease" -> com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch.binding
+                "kugou" -> com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.standard
+                "kugou-lite" -> com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.lite
+                "kuwo" -> com.lladlam.melox.core.provider.kuwo.KuwoProvider.legacySearch
+                "qishui" -> com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch.binding
+                "jellyfin" -> com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.binding
+                "local" -> com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search
+                "youtube-music" -> com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeSearch.binding
+                "spotify" -> com.lladlam.melox.core.provider.spotify.LegacySpotifySearch.binding
+                else -> error(slug)
+            }
+            assertEquals(source, catalog.source)
+            assertEquals(legacy, catalog.legacy)
+            assertTrue(catalog.isTrusted(candidate.archiveSha256))
+            assertFalse(catalog.isTrusted("0".repeat(64)))
+            assertFalse(MusicSource.values().any { it != legacy &&
+                candidate.archiveSha256 in ReviewedMigrationPackages.catalogReads(it) })
             val auth = candidate.manifest.authentication
             if (legacy !in setOf(MusicSource.Local, MusicSource.Jellyfin, MusicSource.YouTubeMusic)) {
                 requireNotNull(auth)

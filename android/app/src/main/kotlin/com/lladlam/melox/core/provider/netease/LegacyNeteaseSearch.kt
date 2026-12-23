@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 internal object LegacyNeteaseSearch {
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Netease, "org.melox.netease", Regex("[1-9][0-9]{0,18}"),
-        setOf("ad43502e424a0c1218f22afb7a15fccef7d8ef8aad425cb3078d662a36210e19") + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Netease),
+        setOf("ad43502e424a0c1218f22afb7a15fccef7d8ef8aad425cb3078d662a36210e19") + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.catalogReads(MusicSource.Netease),
         preferenceSuffix = "legacy_search",
     )
 

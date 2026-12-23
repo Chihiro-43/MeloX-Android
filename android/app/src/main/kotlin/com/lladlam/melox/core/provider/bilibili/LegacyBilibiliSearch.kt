@@ -27,7 +27,7 @@ internal object LegacyBilibiliSearch {
     ) + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Bilibili)
     private val resourcePattern = BilibiliLegacyCatalogTrack.identity
     val binding = LegacyPluginPlayback.Binding(
-        MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests,
+        MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.catalogReads(MusicSource.Bilibili),
         preferenceSuffix = "legacy_guest_search",
     )
     val playback = LegacyPluginPlayback.Binding(

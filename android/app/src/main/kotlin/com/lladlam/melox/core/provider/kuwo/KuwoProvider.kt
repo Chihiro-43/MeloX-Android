@@ -162,7 +162,7 @@ class KuwoProvider(
     internal companion object {
         val legacySearch = LegacyPluginPlayback.Binding(
             MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,18}"),
-            setOf("b8f7c78b0201e88a9e2b85931286afe789e907bedb504862907d348067e44141") + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Kuwo), preferenceSuffix = "legacy_search",
+            setOf("b8f7c78b0201e88a9e2b85931286afe789e907bedb504862907d348067e44141") + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.catalogReads(MusicSource.Kuwo), preferenceSuffix = "legacy_search",
         )
     }
 }

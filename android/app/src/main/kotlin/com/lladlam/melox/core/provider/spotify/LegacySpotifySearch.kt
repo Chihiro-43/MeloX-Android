@@ -21,8 +21,9 @@ internal object LegacySpotifySearch {
     val reviewed = com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.approved(MusicSource.Spotify)
     val catalogArchives = setOf(CATALOG_DIGEST, RELEASE_020) + reviewed
     private val spotifyId = Regex("[A-Za-z0-9]{22}")
-    val binding = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, catalogArchives + DIGEST, "legacy_song_search")
-    val catalog = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, catalogArchives, "legacy_catalog_search")
+    private val searchArchives = catalogArchives + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.catalogReads(MusicSource.Spotify)
+    val binding = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, searchArchives + DIGEST, "legacy_song_search")
+    val catalog = Binding(MusicSource.Spotify, "org.melox.spotify", spotifyId, searchArchives, "legacy_catalog_search")
 
     suspend fun search(context: Context, query: String, page: Int, size: Int): MusicPage<MusicTrack>? =
         searchPage(context, binding, MusicCapability.Search, query, page, size,

@@ -27,7 +27,7 @@ internal object LegacyJellyfinSearch {
     private val trustedDigests = setOf(JELLYFIN_012_SHA, JELLYFIN_013_SHA, JELLYFIN_014_SHA) + reviewed
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Jellyfin, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        trustedDigests,
+        trustedDigests + com.lladlam.melox.core.music.provider.ReviewedMigrationPackages.catalogReads(MusicSource.Jellyfin),
         preferenceSuffix = "legacy_catalog_search",
     )
 

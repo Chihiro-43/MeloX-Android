@@ -11,11 +11,28 @@ internal object ReviewedMigrationPackages {
     )
     fun approved(source: MusicSource): Set<String> = archives[source].orEmpty()
 
+    // Read-only catalog routes. Do not use these pins to authorize account access,
+    // native media, mutations, or background jobs.
+    private val catalogArchives = mapOf(
+        MusicSource.Netease to "847ec40f719abcd0f81d8221445e926a200196020a41eab2e7a5301bfdf3794b",
+        MusicSource.Bilibili to "112ea8c78f451a7cbea231c0acde4d7c1a395167891a4c7765bcb49aa2369d04",
+        MusicSource.Qishui to "886571c3e4c58e0a90865afa65a8c4f31b833c437e69df5eedbcf797c59dd7f9",
+        MusicSource.Spotify to "49081a4f8b95350ab78d006d1c39a2a8dc83ff710ec46d317f7da8f6f2ceec5e",
+        MusicSource.QQMusic to "104ab83d46397028a228e525219e343c7c786fbd37a7bb3af9e96e6d0af796ce",
+        MusicSource.Kuwo to "1fba793b02b57d61f1e2b6860825faf6b0c13c9e3cb484191e5ec6a4df3b4f15",
+        MusicSource.Kugou to "ec0800e293abfe26e8655e34460bdbef170751f48127f750e5a69b4cbefe8be6",
+        MusicSource.KugouLite to "c0402d412b7e996bfae9d53ef1557f7f303b6d9cdc927779086fee09f52cc2db",
+        MusicSource.Jellyfin to "a6eebe1a0f43dacf8be666df99986ab011a436d13e1997921ac34349e5a41228",
+        MusicSource.YouTubeMusic to "bbb4edccbf3af8cff285e9d3cfd15adf2e984b5f5c99fd8688884ed50f4deba3",
+    )
+    fun catalogReads(source: MusicSource): Set<String> =
+        approved(source) + setOfNotNull(catalogArchives[source])
+
     // A general QQ archive review does not prove that DelSonglist honors dirId outside
     // the favorites directory. Only include an exact archive after that behavior is verified.
     val qqOrdinaryPlaylistRemoval: Set<String> = emptySet()
     private fun catalog(source: MusicSource, suffix: String) = Binding(source, "org.melox.$suffix",
-        Regex("[A-Za-z0-9_-]{1,128}"), approved(source), "legacy_guest_catalog")
+        Regex("[A-Za-z0-9_-]{1,128}"), catalogReads(source), "legacy_guest_catalog")
     val standard = catalog(MusicSource.Kugou, "kugou")
     val lite = catalog(MusicSource.KugouLite, "kugou-lite")
     val qq = catalog(MusicSource.QQMusic, "qqmusic")
