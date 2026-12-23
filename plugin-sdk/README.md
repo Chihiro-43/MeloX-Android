@@ -147,7 +147,7 @@ manifest fixtures, not generated classes. Full model conformance is still pendin
 
 ## Install, update and debug
 
-Android Settings → Extensions → Music source plugins has Import/Update, Enable,
+Android Settings → Plugins has Import/Update, Enable,
 Disable and Uninstall actions. New installs are disabled. Enabling first loads the
 entry and checks declared methods in the worker, then registers the Provider.
 Select an enabled source in the service center, plugin Settings or existing Search screen.

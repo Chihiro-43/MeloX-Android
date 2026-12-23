@@ -37,7 +37,7 @@ private val art = mapOf(
     "spotify" to Artwork(0xff46eb83, 0xff19c761, "连接 Spotify 账号"),
     "youtube-music" to Artwork(0xffff4435, 0xffe30017, "搜索音乐目录"),
 )
-internal val PluginMarket.Entry.caption get() = art[slug]?.caption ?: "音乐源插件"
+internal val PluginMarket.Entry.caption get() = art[slug]?.caption ?: note.ifBlank { "插件" }
 
 @Composable
 internal fun MarketArtwork(entry: PluginMarket.Entry, edge: Dp) {
@@ -113,7 +113,25 @@ internal fun MarketArtwork(entry: PluginMarket.Entry, edge: Dp) {
                         line(36, 28, 36, 72, w=9f); line(36, 53, 65, 28, w=9f); line(47, 45, 66, 72, w=9f)
                         if (preset == "kugou-lite") drawCircle(white, 6f, Offset(79f, 20f))
                     }
-                    else -> note(white)
+                    "local" -> note(white)
+                    else -> {
+                        val piece = Path().apply {
+                            moveTo(24f, 28f)
+                            lineTo(42f, 28f)
+                            cubicTo(34f, 8f, 66f, 8f, 58f, 28f)
+                            lineTo(76f, 28f)
+                            lineTo(76f, 44f)
+                            cubicTo(96f, 36f, 96f, 68f, 76f, 60f)
+                            lineTo(76f, 78f)
+                            lineTo(58f, 78f)
+                            cubicTo(66f, 58f, 34f, 58f, 42f, 78f)
+                            lineTo(24f, 78f)
+                            lineTo(24f, 60f)
+                            cubicTo(44f, 68f, 44f, 36f, 24f, 44f)
+                            close()
+                        }
+                        drawPath(piece, white)
+                    }
                 }
             }
         }
