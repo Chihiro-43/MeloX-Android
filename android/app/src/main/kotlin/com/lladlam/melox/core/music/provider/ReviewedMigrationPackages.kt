@@ -14,19 +14,19 @@ internal object ReviewedMigrationPackages {
     // Read-only catalog routes. Do not use these pins to authorize account access,
     // native media, mutations, or background jobs.
     private val catalogArchives = mapOf(
-        MusicSource.Netease to "847ec40f719abcd0f81d8221445e926a200196020a41eab2e7a5301bfdf3794b",
-        MusicSource.Bilibili to "112ea8c78f451a7cbea231c0acde4d7c1a395167891a4c7765bcb49aa2369d04",
-        MusicSource.Qishui to "886571c3e4c58e0a90865afa65a8c4f31b833c437e69df5eedbcf797c59dd7f9",
-        MusicSource.Spotify to "49081a4f8b95350ab78d006d1c39a2a8dc83ff710ec46d317f7da8f6f2ceec5e",
-        MusicSource.QQMusic to "104ab83d46397028a228e525219e343c7c786fbd37a7bb3af9e96e6d0af796ce",
-        MusicSource.Kuwo to "1fba793b02b57d61f1e2b6860825faf6b0c13c9e3cb484191e5ec6a4df3b4f15",
-        MusicSource.Kugou to "ec0800e293abfe26e8655e34460bdbef170751f48127f750e5a69b4cbefe8be6",
-        MusicSource.KugouLite to "c0402d412b7e996bfae9d53ef1557f7f303b6d9cdc927779086fee09f52cc2db",
-        MusicSource.Jellyfin to "a6eebe1a0f43dacf8be666df99986ab011a436d13e1997921ac34349e5a41228",
-        MusicSource.YouTubeMusic to "bbb4edccbf3af8cff285e9d3cfd15adf2e984b5f5c99fd8688884ed50f4deba3",
+        MusicSource.Netease to setOf("847ec40f719abcd0f81d8221445e926a200196020a41eab2e7a5301bfdf3794b", "35377be08a2f6133c96e4b3097b5ae0cced89c585f888f2e3941c9906a093a5d"),
+        MusicSource.Bilibili to setOf("112ea8c78f451a7cbea231c0acde4d7c1a395167891a4c7765bcb49aa2369d04", "837cd064cc7368b8a16e908f9cd62b191693aa20c702b61251a66891cf6a5763"),
+        MusicSource.Qishui to setOf("886571c3e4c58e0a90865afa65a8c4f31b833c437e69df5eedbcf797c59dd7f9", "850e65e20bfde1267bbf71114e7aea816ac1c124469aeda0dcd68ec46d3397b7"),
+        MusicSource.Spotify to setOf("49081a4f8b95350ab78d006d1c39a2a8dc83ff710ec46d317f7da8f6f2ceec5e"),
+        MusicSource.QQMusic to setOf("104ab83d46397028a228e525219e343c7c786fbd37a7bb3af9e96e6d0af796ce"),
+        MusicSource.Kuwo to setOf("1fba793b02b57d61f1e2b6860825faf6b0c13c9e3cb484191e5ec6a4df3b4f15"),
+        MusicSource.Kugou to setOf("ec0800e293abfe26e8655e34460bdbef170751f48127f750e5a69b4cbefe8be6", "1b7c16f4e8161b6beaa1f5c29e10ca45df8dde8c46f1815da7bac26e1c1326c6"),
+        MusicSource.KugouLite to setOf("c0402d412b7e996bfae9d53ef1557f7f303b6d9cdc927779086fee09f52cc2db"),
+        MusicSource.Jellyfin to setOf("a6eebe1a0f43dacf8be666df99986ab011a436d13e1997921ac34349e5a41228"),
+        MusicSource.YouTubeMusic to setOf("bbb4edccbf3af8cff285e9d3cfd15adf2e984b5f5c99fd8688884ed50f4deba3", "4c27b0187235127b1ebc72da5b5f113a8ea81f0f5fa3124efb522f15b9f088c5"),
     )
     fun catalogReads(source: MusicSource): Set<String> =
-        approved(source) + setOfNotNull(catalogArchives[source])
+        approved(source) + catalogArchives[source].orEmpty()
 
     // A general QQ archive review does not prove that DelSonglist honors dirId outside
     // the favorites directory. Only include an exact archive after that behavior is verified.

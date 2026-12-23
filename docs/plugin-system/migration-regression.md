@@ -26,3 +26,11 @@ MELOX_MIGRATION_FIXTURES=/absolute/path/to/fixtures ./gradlew :app:testDebugUnit
 ## 账号保留范围
 
 宿主保留旧账号存储。关联时校验源、插件包摘要、认证方式与目标域名。凭据仍由宿主管理。更换插件包后需重新关联。关联权限不应当作原生媒体桥或歌单写入桥的审核凭据。未能打开加密存储时保留原文件及共享密钥，本次进程的临时更改不能保证跨重启保存。
+
+## 无账号在线验收
+
+在带测试资源的 AndroidJUnitRunner 构建上运行 `-e guestOnline true -e class com.lladlam.melox.core.plugin.GuestSearchOnlineTest`。用例只执行与宿主目录审核记录匹配的测试包，通过 QuickJS、宿主 HTTP 代理和正式歌曲解析器检索“晴天”。每个音源应返回 1 至 5 首歌曲，且所有歌曲的音源标识必须匹配。仅允许匿名请求，禁止凭据和登录 Cookie，插件临时存储在每个用例后丢弃。此项不验证正式 Binder 隔离、播放、下载或真实登录。
+
+Spotify 搜索需要账号，Jellyfin 需要指定服务器，本地音源需要设备曲库。这三项不计入匿名在线搜索通过数。
+
+APKSim 0.101.0 可以用 `instrument.py --workers 2 --test-timeout 300` 并行运行不同测试单元。模拟器会让同一应用的隔离服务共享宿主 UID，因此正式回包会被拒绝。请勿为模拟器关闭宿主身份核验。

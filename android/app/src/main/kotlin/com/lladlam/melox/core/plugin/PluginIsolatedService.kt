@@ -234,7 +234,7 @@ class PluginIsolatedService : Service() {
               };
             })();
         """.trimIndent()
-        private val BOOTSTRAP = """
+        internal val BOOTSTRAP = """
             (() => {
               let next = 0;
               let account = null;
