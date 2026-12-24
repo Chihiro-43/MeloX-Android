@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: walkman-build
+  cancel-in-progress: true
+
 jobs:
   build-debug:
     runs-on: ubuntu-latest
@@ -35,11 +39,13 @@ jobs:
 
       - name: Reset tree to upstream 0.8.1 and apply walkman patch
         run: |
+          cp patches/vivo-walkman.patch /tmp/vivo-walkman.patch
+          cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt /tmp/VivoWalkmanMetadataBridge.kt
+          cp signing/walkman-keystore.b64 /tmp/walkman-keystore.b64
           curl -fsSL "https://codeload.github.com/MeloX-Third/MeloX-Android/tar.gz/refs/tags/0.8.1" -o /tmp/upstream_081.tar.gz
           find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           tar -xzf /tmp/upstream_081.tar.gz --strip-components=1 -C .
-          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/patches/vivo-walkman.patch?$(date +%s)" -o /tmp/vivo-walkman.patch
-          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt?$(date +%s)" -o android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
+          cp /tmp/VivoWalkmanMetadataBridge.kt android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
           git apply --verbose /tmp/vivo-walkman.patch
 
       - name: Keep support.service and allow legacy MediaBrowserCompat in onGetSession
@@ -61,7 +67,7 @@ jobs:
       - name: Install fixed debug keystore for consistent signature
         run: |
           mkdir -p "$HOME/.android"
-          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/signing/walkman-keystore.b64?$(date +%s)" | base64 -d > "$HOME/.android/debug.keystore"
+          base64 -d /tmp/walkman-keystore.b64 > "$HOME/.android/debug.keystore"
           ls -l "$HOME/.android/debug.keystore"
           keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>&1 | head -5
 
