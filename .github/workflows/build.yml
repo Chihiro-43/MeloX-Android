@@ -13,8 +13,10 @@ jobs:
   build-debug:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout clean 0.8.1
         uses: actions/checkout@v4
+        with:
+          ref: '0.8.1'
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -33,14 +35,11 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 
-      - name: Reset to clean 0.8.1 and apply vivo walkman patch
+      - name: Download bridge and apply vivo walkman patch
         run: |
-          cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt "$RUNNER_TEMP/"
-          cp patches/vivo-walkman.patch "$RUNNER_TEMP/"
-          git fetch --depth 1 origin tag 0.8.1
-          git reset --hard FETCH_HEAD
-          cp "$RUNNER_TEMP/VivoWalkmanMetadataBridge.kt" android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
-          git apply --verbose "$RUNNER_TEMP/vivo-walkman.patch"
+          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/patches/vivo-walkman.patch" -o /tmp/vivo-walkman.patch
+          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt" -o android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
+          git apply --verbose /tmp/vivo-walkman.patch
 
       - name: Build debug APK
         run: |
