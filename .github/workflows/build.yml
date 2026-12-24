@@ -42,16 +42,20 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt?$(date +%s)" -o android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
           git apply --verbose /tmp/vivo-walkman.patch
 
-      - name: Remove support.service filter to use MediaSessionController
+      - name: Keep support.service and allow legacy MediaBrowserCompat in onGetSession
         run: |
           python3 - <<'EOF'
-          import re
-          p = 'android/app/src/main/AndroidManifest.xml'
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt'
           s = open(p, encoding='utf-8').read()
-          s2, n = re.subn(r'\s*<intent-filter>\s*<action android:name="com\.vivo\.musicwidgetmix\.support\.service"\s*/>\s*</intent-filter>', '', s, count=1)
-          assert n == 1, 'support.service intent-filter not found in manifest'
-          open(p, 'w', encoding='utf-8').write(s2)
-          print('Removed support.service intent-filter from manifest')
+          old = "pkg == packageName ||\n                isSystemMediaController ||\n                isVivoSystem ||\n                uid in 1000 until 2000"
+          new = "pkg == packageName ||\n                isSystemMediaController ||\n                isVivoSystem ||\n                pkg == MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME ||\n                uid in 1000 until 2000"
+          n = s.count(old)
+          assert n == 1, f'onGetSession allowed block count={n}'
+          s = s.replace(old, new, 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          m = open('android/app/src/main/AndroidManifest.xml', encoding='utf-8').read()
+          assert 'com.vivo.musicwidgetmix.support.service' in m, 'support.service missing from manifest'
+          print('Patched onGetSession for legacy controller and verified support.service')
           EOF
 
       - name: Build debug APK
