@@ -26,19 +26,19 @@ jobs:
         run: |
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools" >/dev/null
-      - name: Compile
+      - name: Assemble
         run: |
           chmod +x android/gradlew
           cd android
           set +e
-          ./gradlew :app:compileDebugKotlin --no-daemon --console=plain > /tmp/compile.log 2>&1
+          ./gradlew :app:assembleDebug --no-daemon --console=plain > /tmp/compile.log 2>&1
           echo $? > /tmp/rc
           set -e
-          { echo "rc=$(cat /tmp/rc)"; grep -nE "^e: |error:|FAILED|What went wrong" /tmp/compile.log | head -60; echo ---TAIL---; tail -40 /tmp/compile.log; } > ../compile_errors.txt
+          { echo "rc=$(cat /tmp/rc)"; grep -nE "^e: |error:|FAILED|What went wrong|Execution failed|> Task.*FAILED|Caused by" /tmp/compile.log | head -80; echo ---TAIL---; tail -60 /tmp/compile.log; } > ../compile_errors.txt
       - name: Commit errors
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add compile_errors.txt
-          git commit -m "diag: compile errors" || true
+          git commit -m "diag: assemble errors" || true
           git push
