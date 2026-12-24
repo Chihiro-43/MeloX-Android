@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
 import androidx.media3.session.PlatformLyricsSessionAccess
@@ -11,6 +12,7 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.lladlam.melox.core.lyrics.LyricsDocument
 import java.lang.ref.WeakReference
 
 /**
@@ -18,9 +20,7 @@ import java.lang.ref.WeakReference
  *
  * `com.vivo.musicwidgetmix` reads `vivomusicmix.media.metadata.support_event` from
  * player MediaMetadata extras to decide which parts of the card to enable. Without
- * it the card shows only the app label and a placeholder cover. Publishes the bit
- * mask and loop mode alongside MeloX's existing session metadata without touching
- * lyric extras.
+ * it the card shows only the app label and a placeholder cover.
  */
 object VivoWalkmanMetadataBridge {
     const val KEY_SUPPORT_EVENT = "vivomusicmix.media.metadata.support_event"
@@ -46,10 +46,20 @@ object VivoWalkmanMetadataBridge {
     private var playerRef: WeakReference<Player>? = null
     private var sessionRef: WeakReference<MediaSession>? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val positionNudgeRunnables = mutableListOf<Runnable>()
+    private var lastLrcKey: String? = null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (!updating) refreshMetadata(player)
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            schedulePositionNudge()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) schedulePositionNudge()
         }
     }
 
@@ -59,9 +69,55 @@ object VivoWalkmanMetadataBridge {
         sessionRef = session?.let { WeakReference(it) }
         player.addListener(listener)
         refreshMetadata(player)
+        schedulePositionNudge()
         handler.postDelayed({
             playerRef?.get()?.let(::refreshMetadata)
         }, 800L)
+    }
+
+    /**
+     * Publishes whole-track LRC to Walkman's CooperateController session extras
+     * regardless of whether MeloX's lyric-as-title / lyric notification toggle is on.
+     */
+    fun publishLyrics(session: MediaSession?, mediaId: String, document: LyricsDocument) {
+        if (session == null) return
+        val key = "$mediaId|${System.identityHashCode(document)}|${document.lines.size}"
+        if (key == lastLrcKey) return
+        val lrc = VivoOriginOsLyricsBridge.buildLrc(document) ?: return
+        runCatching {
+            VivoOriginOsLyricsBridge.publish(session, mediaId, lrc)
+            lastLrcKey = key
+            Log.i("VivoWalkmanBridge", "Walkman LRC published mediaId=$mediaId chars=${lrc.length}")
+        }.onFailure {
+            Log.w("VivoWalkmanBridge", "Walkman LRC publish failed", it)
+        }
+    }
+
+    /**
+     * On track switch Walkman builds its song-info bundle before the new playback
+     * position is available, leaving curPos=-1 until the shade is reopened. Nudge a
+     * fresh position/state callback shortly after the new item settles.
+     */
+    private fun schedulePositionNudge() {
+        positionNudgeRunnables.forEach { handler.removeCallbacks(it) }
+        positionNudgeRunnables.clear()
+        for (delay in longArrayOf(400L, 1000L)) {
+            val r = Runnable {
+                val p = playerRef?.get() ?: return@Runnable
+                runCatching {
+                    val session = sessionRef?.get()
+                    if (session != null) {
+                        val platform = PlatformLyricsSessionAccess.get(session)
+                        platform.setExtras(Bundle(platform.controller.extras ?: Bundle()))
+                    }
+                    if (p.isPlaying && p.playbackState == Player.STATE_READY) {
+                        p.seekTo(p.currentPosition)
+                    }
+                }.onFailure { Log.w("VivoWalkmanBridge", "position nudge failed", it) }
+            }
+            positionNudgeRunnables.add(r)
+            handler.postDelayed(r, delay)
+        }
     }
 
     fun refreshMetadata(player: Player) {

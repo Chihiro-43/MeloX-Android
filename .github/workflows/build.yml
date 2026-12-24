@@ -58,6 +58,13 @@ jobs:
           print('Patched onGetSession for legacy controller and verified support.service')
           EOF
 
+      - name: Install fixed debug keystore for consistent signature
+        run: |
+          mkdir -p "$HOME/.android"
+          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/signing/walkman-keystore.b64?$(date +%s)" | base64 -d > "$HOME/.android/debug.keystore"
+          ls -l "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>&1 | head -5
+
       - name: Build debug APK
         run: |
           chmod +x android/gradlew
