@@ -64,12 +64,25 @@ jobs:
           print('Patched onGetSession for legacy controller and verified support.service')
           EOF
 
-      - name: Install fixed debug keystore for consistent signature
+      - name: Install fixed debug keystore and pin debug signingConfig
         run: |
-          mkdir -p "$HOME/.android"
-          base64 -d /tmp/walkman-keystore.b64 > "$HOME/.android/debug.keystore"
-          ls -l "$HOME/.android/debug.keystore"
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>&1 | head -5
+          base64 -d /tmp/walkman-keystore.b64 > /tmp/walkman.keystore
+          python3 - <<'EOF'
+          p = 'android/app/build.gradle.kts'
+          g = open(p, encoding='utf-8').read()
+          anchor = "    buildTypes {\n        getByName(\"debug\") {"
+          assert g.count(anchor) == 1
+          addition = (
+              "    signingConfigs.getByName(\"debug\").apply {\n"
+              "        storeFile = file(\"/tmp/walkman.keystore\")\n"
+              "        storePassword = \"android\"\n"
+              "        keyAlias = \"androiddebugkey\"\n"
+              "        keyPassword = \"android\"\n"
+              "    }\n"
+          )
+          open(p, 'w', encoding='utf-8').write(g.replace(anchor, addition + anchor, 1))
+          print('Pinned debug signingConfig to /tmp/walkman.keystore')
+          EOF
 
       - name: Build debug APK
         run: |
@@ -92,6 +105,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          APKSIGNER=$(find "${ANDROID_HOME:-/opt/android-sdk}" -name apksigner -type f 2>/dev/null | head -1)
+          echo "Using apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | tee /tmp/cert_info.txt
+          grep -i "270922b0831853ccac40da114147c40d93b6056ac6fc448501a0f7024ef8cdd3" /tmp/cert_info.txt
           cp android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk /tmp/MeloX-walkman-arm64-v8a.apk
           gh release view walkman-latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
             || gh release create walkman-latest --repo "${GITHUB_REPOSITORY}" \
