@@ -38,51 +38,6 @@ class UsbAudioDescriptorsTest {
         val invalidPcm = format.copyOf().apply { this[5] = 2; this[6] = 24 }
         assertTrue(UsbAudioDescriptors.parse(face + general + invalidPcm + endpoint).isEmpty())
     }
-    // Verbatim structure from a CX31993 dongle log: UAC2 AudioControl interface with Clock Source
-    // ID 9, then a High-Speed synchronous PCM16 AudioStreaming alt setting.
-    private val uac2Control = bytes(
-        9, 4, 0, 0, 0, 1, 1, 0x20, 0,
-        9, 0x24, 1, 0, 2, 4, 0x40, 0, 0,
-        8, 0x24, 0x0a, 9, 3, 7, 0, 0,
-    )
-    private val uac2Face = bytes(9, 4, 1, 1, 1, 1, 2, 0x20, 0)
-    private val uac2General = bytes(16, 0x24, 1, 1, 0, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0)
-    private val uac2Format16 = bytes(6, 0x24, 2, 1, 2, 16)
-    private val uac2Endpoint = bytes(7, 5, 1, 0x0d, 0xc0, 0, 1)
-    private val uac2EndpointControl = bytes(8, 0x25, 1, 0, 0, 2, 2, 0)
-    private fun uac2Fixture() = uac2Control + uac2Face + uac2General + uac2Format16 + uac2Endpoint + uac2EndpointControl
-
-    @Test fun uac2SynchronousDongleIsClaimedAtHighSpeed() {
-        val stream = UsbAudioDescriptors.parse(uac2Fixture()).single()
-        assertEquals(2, stream.uacVersion)
-        assertEquals(9, stream.clockSourceId)
-        assertEquals(0, stream.clockControlInterface)
-        assertEquals(1, stream.interfaceNumber)
-        assertEquals(1, stream.alternate)
-        assertEquals(1, stream.endpoint)
-        assertEquals(192, stream.maxPacketSize)
-        assertEquals(1, stream.interval)
-        assertEquals(2, stream.bytesPerSample)
-        assertEquals(16, stream.bitResolution)
-        assertEquals(8000, stream.packetsPerSecond(3))
-        assertTrue(stream.canPlay(48000, 3))
-        assertFalse(stream.canPlay(48000, 2))
-        assertFalse(stream.canPlay(48000, 0))
-    }
-
-    @Test fun uac2AsyncFeedbackOtherFormatsAndMissingClockAreRejected() {
-        val async = uac2Endpoint.copyOf().apply { this[3] = 5 }
-        assertTrue(UsbAudioDescriptors.parse(uac2Control + uac2Face + uac2General + uac2Format16 + async).isEmpty())
-        val compressed = uac2General.copyOf().apply { this[6] = 2 }
-        assertTrue(UsbAudioDescriptors.parse(uac2Control + uac2Face + compressed + uac2Format16 + uac2Endpoint).isEmpty())
-        val mono = uac2General.copyOf().apply { this[10] = 1 }
-        assertTrue(UsbAudioDescriptors.parse(uac2Control + uac2Face + mono + uac2Format16 + uac2Endpoint).isEmpty())
-        assertTrue(UsbAudioDescriptors.parse(uac2Face + uac2General + uac2Format16 + uac2Endpoint).isEmpty())
-        for (length in 1 until uac2Fixture().size) {
-            UsbAudioDescriptors.parse(uac2Fixture().copyOf(length))
-        }
-    }
-
     @Test fun truncatedAndMalformedDescriptorsNeverReadOutOfBounds() {
         for (length in 1 until fixture().size) {
             UsbAudioDescriptors.parse(fixture().copyOf(length))

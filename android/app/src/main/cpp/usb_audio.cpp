@@ -43,7 +43,7 @@ struct Stream {
     std::thread thread;
     Stream(int descriptor, int ep, int hz, int max, int period, int frame)
         : fd(dup(descriptor)), endpoint(ep), rate(hz), maximum(max), packetsPerSecond(period),
-          frameSize(frame), packets(period / 125), ring(hz * frame) {}
+          frameSize(frame), packets(period / 125), ring(hz * frame / 2) {}
     ~Stream() { shutdown(); if (fd >= 0) close(fd); }
     void shutdown() { running = false; if (thread.joinable()) thread.join(); }
     void fill(Transfer& transfer) {
@@ -158,15 +158,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_lladlam_melox_usb_UsbAudioNative_
     env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(copy.data()));
     if (env->ExceptionCheck()) return false;
     std::lock_guard<std::mutex> guard(stream->lock);
-    if (size > stream->ring.size()) return true;
-    if (size > stream->ring.size() - stream->count) {
-        // A transient burst (pipeline rebuild right after attaching, or the short window where
-        // the sink reports paused) can outrun the USB drain for a moment. Drop the oldest samples
-        // to make room and keep streaming instead of killing the whole exclusive session.
-        const size_t drop = size - (stream->ring.size() - stream->count);
-        stream->read = (stream->read + drop) % stream->ring.size();
-        stream->count -= drop;
-    }
+    if (size > stream->ring.size() - stream->count) { stream->error = ENOBUFS; return false; }
     size_t write = (stream->read + stream->count) % stream->ring.size();
     const size_t first = std::min(size, stream->ring.size() - write);
     std::memcpy(stream->ring.data() + write, copy.data(), first);
