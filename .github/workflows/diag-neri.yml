@@ -33,11 +33,12 @@ jobs:
           grep -n -E "error:|e: |FAILED|Execution failed|CMake Error|ninja: error|What went wrong|> Task" /tmp/gradle.txt | tail -200 >> /tmp/diag.txt
           echo "--- tail ---" >> /tmp/diag.txt
           tail -160 /tmp/gradle.txt >> /tmp/diag.txt
-          cp /tmp/diag.txt diag-neri.txt
+          cp /tmp/diag.txt "$GITHUB_WORKSPACE/diag-neri.txt"
       - name: Publish diag asset
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -l diag-neri.txt
           gh release view diag-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create diag-latest --repo "$GITHUB_REPOSITORY" --prerelease --title "diag" --notes "temporary diagnostics"
           gh release upload diag-latest diag-neri.txt --clobber --repo "$GITHUB_REPOSITORY"
