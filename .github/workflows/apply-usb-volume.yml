@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write
 
+# One-off patcher; already applied once. Safe to keep as record.
 jobs:
   apply:
     runs-on: ubuntu-latest
