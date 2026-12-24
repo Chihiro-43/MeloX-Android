@@ -1310,11 +1310,12 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         //   ⇒ 音量条抽搐。统一钳到 0..1。
         val fresh = (current.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f)
         if (usbExclusive) {
-            // 刚由滑块写入系统音量后的 300ms 内，回读可能还是旧档位 ⇒ 跳过，避免把增益拽回去。
-            if (System.nanoTime() - usbStreamWriteNanos < 300_000_000L) return false
-            if (fresh == volume) return false
-            volume = fresh
-            MeloXUsbAudioSession.changeVolume(fresh)
+            // 独占模式：软件增益（MeloXUsbAudioSession.volume）才是权威音量；
+            // 系统档位只作为实体音量键的相对输入交给 USB 会话处理，绝不用系统的绝对值回灌。
+            (appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.let(MeloXUsbAudioSession::pollSystemVolume)
+            val sessionVolume = MeloXUsbAudioSession.volume
+            if (sessionVolume == volume) return false
+            volume = sessionVolume
             return true
         }
         // ⚠ 值没变就**不写**（2026-10-06 用户连续报「不丝滑」）：

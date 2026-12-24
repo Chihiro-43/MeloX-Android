@@ -1,6 +1,8 @@
 package com.lladlam.melox.usb
 
 import android.app.PendingIntent
+import android.media.AudioManager
+import android.os.SystemClock
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -29,6 +31,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.pow
 
 /** Experimental UAC1/UAC2 output. Owns the USB interface; the native worker submits ISO usbfs URBs. */
 internal object MeloXUsbAudioSession {
@@ -42,7 +45,7 @@ internal object MeloXUsbAudioSession {
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var volume by mutableStateOf(1f)
+    var volume by mutableStateOf(0.35f)
         private set
     var description by mutableStateOf("")
         private set
@@ -58,6 +61,9 @@ internal object MeloXUsbAudioSession {
     @Volatile private var sampleRate = 0
     @Volatile private var bytesPerSample = 2
     @Volatile private var gain = 1f
+    @Volatile private var lastSystemStep = -1
+    @Volatile private var ignoreSystemVolumeUntil = 0L
+    private var volumeWatcher: Job? = null
     @Volatile private var feedFailed = false
     @Volatile private var playing = false
     private var monitor: Job? = null
@@ -134,6 +140,15 @@ internal object MeloXUsbAudioSession {
                         check(withTimeoutOrNull(60_000) { result.await() } == true && usb.hasPermission(target)) { "未获得 USB 权限或等待授权超时" }
                     } finally { permission = null; permissionTarget = null; request.cancel() }
                 }
+                // 进入独占前先按手机当前媒体音量比例给一个安全的起始音量（上限 35%），
+                // 避免一开独占就以满幅 PCM 直出把耳朵炸了。
+                val seedVolume = runCatching {
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (max > 0) current.toFloat() / max.toFloat() else 0.35f
+                }.getOrDefault(0.35f)
+                applyVolume(seedVolume.coerceIn(0.04f, 0.35f))
                 closeStream()
                 withContext(Dispatchers.IO) {
                     opened = usb.openDevice(target) ?: error("无法打开 USB 设备")
@@ -215,6 +230,9 @@ internal object MeloXUsbAudioSession {
                 device = target; description = "${sampleRate}Hz · PCM16 → ${bytesPerSample * 8}位 · $exclusiveLabel 独占（实验性）"
                 MeloXCastAudioTap.attach(pcmListener)
                 MeloXCastAudioTap.muteLocalOutput = true
+                lastSystemStep = -1
+                ignoreSystemVolumeUntil = 0L
+                startVolumeWatcher()
                 monitor = scope.launch {
                     while (active) {
                         delay(100)
@@ -262,6 +280,10 @@ internal object MeloXUsbAudioSession {
         // A monitor-triggered stop must not cancel its own cleanup midway.
         val previousMonitor = monitor; monitor = null
         if (previousMonitor != kotlin.coroutines.coroutineContext[Job]) previousMonitor?.cancel()
+        val previousWatcher = volumeWatcher; volumeWatcher = null
+        previousWatcher?.cancel()
+        lastSystemStep = -1
+        ignoreSystemVolumeUntil = 0L
         val old = handle; handle = 0
         val wasActive = device != null
         if (wasActive) { MeloXCastAudioTap.detach(pcmListener); MeloXCastAudioTap.muteLocalOutput = false }
@@ -290,7 +312,54 @@ internal object MeloXUsbAudioSession {
         conn.releaseInterface(claimed)
         UsbAudioNative.restore(conn.fileDescriptor, claimed.id)
     }
-    fun changeVolume(value: Float) { volume = value.coerceIn(0f, 1f); gain = volume }
+    fun changeVolume(value: Float) {
+        val safe = value.coerceIn(0f, 1f)
+        // Main.immediate：UI 拖动时同步生效；后台线程调用时切回主线程写 Compose 状态。
+        scope.launch { applyVolume(safe) }
+        // 滑块/程序写入后，系统媒体音量会被异步改写，短窗口内忽略回读，避免把增益拽回去。
+        lastSystemStep = -1
+        ignoreSystemVolumeUntil = SystemClock.elapsedRealtime() + 500
+    }
+
+    private fun applyVolume(value: Float) {
+        val safe = value.coerceIn(0f, 1f)
+        volume = safe
+        // 感知曲线：滑块 0→1 映射为 -48dB→0dB，低档位远比线性增益安静。
+        gain = if (safe <= 0.005f) 0f else 10.0.pow(-2.4 * (1.0 - safe)).toFloat()
+    }
+
+    private fun startVolumeWatcher() {
+        volumeWatcher?.cancel()
+        volumeWatcher = scope.launch(Dispatchers.IO) {
+            while (active) {
+                delay(200)
+                val context = app ?: continue
+                val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: continue
+                pollSystemVolume(audio)
+            }
+        }
+    }
+
+    /**
+     * 实体音量键会改系统 STREAM_MUSIC 档位；独占时按「相对格数」调整软件增益。
+     * 只接受 ±1 格的变化：切换音频路由等造成的绝对档位跳变仅重置基线，不误调音量。
+     */
+    @Synchronized
+    fun pollSystemVolume(audio: AudioManager) {
+        val max = runCatching { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        if (max <= 1) return
+        val current = runCatching { audio.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
+        if (current < 0) return
+        if (SystemClock.elapsedRealtime() < ignoreSystemVolumeUntil) return
+        val previous = lastSystemStep
+        if (previous < 0) { lastSystemStep = current; return }
+        if (current == previous) return
+        lastSystemStep = current
+        val delta = current - previous
+        if (delta != 1 && delta != -1) return
+        val target = (volume + delta.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+        scope.launch { applyVolume(target) }
+    }
     fun onPlaybackChanged(isPlaying: Boolean) {
         playing = isPlaying
         handle.takeIf { it != 0L }?.let { UsbAudioNative.setPaused(it, !isPlaying) }
