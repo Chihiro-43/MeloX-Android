@@ -70,6 +70,12 @@ if(ANDROID)
     target_link_libraries(melox_ja_g2p log)
     # Keep the library name stable so Kotlin's System.loadLibrary matches.
     set_target_properties(melox_ja_g2p PROPERTIES OUTPUT_NAME "melox_ja_g2p")
+    # NeriPlayer USB exclusive engine (vendored by scripts/vendor_neriusb.sh at build time).
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/neri_usb/usb/CMakeLists.txt")
+        add_subdirectory(neri_usb)
+    else()
+        message(FATAL_ERROR "neri_usb sources missing: run scripts/vendor_neriusb.sh before building")
+    endif()
 else()
     # Host build: same shared library plus a CLI, so the JVM tests can load the
     # very same code path that ships in the APK.

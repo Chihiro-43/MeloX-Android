@@ -38,6 +38,9 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 
+      - name: Vendor NeriPlayer USB exclusive engine
+        run: bash scripts/vendor_neriusb.sh
+
       - name: Test USB packet scheduler
         run: |
           g++ -std=c++17 -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
