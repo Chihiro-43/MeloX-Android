@@ -11,6 +11,7 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.media.AudioManager
 import android.os.Build
+import android.os.Process
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,7 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import com.lladlam.melox.lan.MeloXCastAudioTap
 import java.nio.ByteBuffer
-import java.util.concurrent.locks.LockSupport
+import java.util.ArrayDeque
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -41,8 +42,9 @@ import moe.ouom.neriplayer.core.player.usb.transport.UsbExclusiveNativeBridge
  * USB exclusive output session.
  *
  * The transport underneath is NeriPlayer's native UAC1/UAC2 PCM engine (vendored as lib `_neri`,
- * see NERI_USB_NOTICE.md); this object keeps MeloX's existing device list, permission flow, volume
- * and playback hookups, and is responsible for opening/pausing/flushing/closing the engine.
+ * see NERI_USB_NOTICE.md). PCM is handed off by ExoPlayer's tap into a decoupled feed queue, and a
+ * dedicated high-priority writer thread keeps Neri's native ring at a healthy waterline so
+ * ExoPlayer's own audio thread is never blocked and PCM samples are never dropped on backpressure.
  */
 internal object MeloXUsbAudioSession {
     private const val TAG = "MeloXUsbAudio"
@@ -50,23 +52,34 @@ internal object MeloXUsbAudioSession {
     /** Same perceptual curve NeriPlayer uses for its USB exclusive software volume. */
     private const val VOLUME_EXPONENT = 2.0
 
-    /** Pre-buffered PCM duration before starting USB transfers (avoids cold-start underruns). */
-    private const val PREROLL_MS = 250
+    /** Extra -50% amplitude scaling requested by user so minimum DAC volume is not too loud. */
+    private const val VOLUME_GAIN_SCALE = 0.5
 
-    /** Native ring buffer target duration; bigger cushion against Android audio thread jitter. */
-    private const val RING_BUFFER_MS = 400
+    /** Native PCM ring capacity. */
+    private const val RING_BUFFER_MS = 600
 
-    /**
-     * Max time to wait for ring space inside one PCM callback when backpressured.
-     * Far below the 6s playback-position watchdog, and with a 400ms ring buffer it is rarely hit.
-     */
-    private const val MAX_BACKPRESSURE_WAIT_MS = 80L
+    /** Target native ring waterline once streaming (mirrors Neri's bufferMs/2 target). */
+    private const val RUNNING_QUEUE_TARGET_MS = 300
+
+    /** Pre-buffered output frames before starting USB ISO transfers. */
+    private const val PREROLL_MS = 350
+
+    /** Hard cap of decoupled feed queue (~23s stereo 16-bit @44.1k); safety valve only. */
+    private const val MAX_FEED_BUFFER_BYTES = 4L * 1024L * 1024L
+
+    private const val WRITE_CHUNK_MAX_BYTES = 32 * 1024
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val operations = Mutex()
 
-    /** Serializes native PCM writes / flush / play / pause between ExoPlayer's audio thread and main thread. */
-    private val streamLock = Any()
+    /** Guards feedQueue/headOffset/resetGeneration and lets writer thread sleep briefly. */
+    private val feedLock = Object()
+    private val feedQueue = ArrayDeque<ByteArray>()
+    private var headOffset = 0
+    private var queuedFeedBytes = 0L
+
+    /** Incremented on seek/pause/resume so writer thread flushes native ring and re-prerolls. */
+    private var resetGeneration = 0L
 
     var devices by mutableStateOf<List<UsbDevice>>(emptyList())
         private set
@@ -90,16 +103,15 @@ internal object MeloXUsbAudioSession {
     @Volatile private var handle = 0L
     @Volatile private var inputRate = 0
     @Volatile private var inputEncoding = C.ENCODING_PCM_16BIT
+    @Volatile private var dacSampleRate = 48_000
     @Volatile private var gain = 1f
     @Volatile private var playing = false
-    @Volatile private var nativePlaying = false
-    @Volatile private var prerollBytes = 0L
     @Volatile private var feedFailed = false
+    @Volatile private var writerRunning = false
+    private var writerThread: Thread? = null
     private var monitor: Job? = null
     private var starting: Job? = null
     private var startingDevice: Int? = null
-
-    private val directBuffers = ThreadLocal<ByteBuffer>()
 
     private fun bytesPerSample(encoding: Int): Int = when (encoding) {
         C.ENCODING_PCM_8BIT -> 1
@@ -112,89 +124,219 @@ internal object MeloXUsbAudioSession {
     private fun isSupportedInput(encoding: Int, channels: Int): Boolean =
         channels == 2 && bytesPerSample(encoding) > 0
 
-    private fun directBuffer(size: Int): ByteBuffer {
-        val capacity = maxOf(size, 64 * 1024)
-        var buffer = directBuffers.get()
-        if (buffer == null || buffer.capacity() < capacity) {
-            buffer = ByteBuffer.allocateDirect(capacity)
-            directBuffers.set(buffer)
-        }
-        buffer.clear()
-        return buffer
-    }
-
-    private fun prerollTargetBytes(rate: Int, encoding: Int): Long {
-        val bps = bytesPerSample(encoding).coerceAtLeast(2)
-        return (rate.toLong() * 2L * bps.toLong() * PREROLL_MS.toLong() / 1000L).coerceAtLeast(4096L)
+    private fun clearFeedQueueLocked() {
+        feedQueue.clear()
+        headOffset = 0
+        queuedFeedBytes = 0L
     }
 
     /**
-     * Called on ExoPlayer's playback thread for every PCM block the tap observes.
-     * Never drops partial writes while playing: backpressures briefly until the USB ring has space.
+     * Called on ExoPlayer's playback thread. Must be fast and non-blocking: only appends to the
+     * decoupled feed queue and wakes the USB writer thread.
      */
     private val pcmListener: (ByteArray) -> Unit = pcm@{ bytes ->
-        synchronized(streamLock) {
-            val current = handle
-            if (current == 0L || device == null) return@pcm
-            // While paused ExoPlayer should not be writing; never block or overwrite paused stream.
-            if (!playing) return@pcm
+        val current = handle
+        if (current == 0L || device == null || !playing) return@pcm
+        val channels = MeloXCastAudioTap.inputChannels
+        val encoding = MeloXCastAudioTap.inputEncoding
+        if (!isSupportedInput(encoding, channels)) {
+            feedFailed = true
+            return@pcm
+        }
+        val frameBytes = channels * bytesPerSample(encoding)
+        if (bytes.isEmpty() || bytes.size % frameBytes != 0) return@pcm
 
-            val channels = MeloXCastAudioTap.inputChannels
-            val encoding = MeloXCastAudioTap.inputEncoding
-            if (!isSupportedInput(encoding, channels)) {
-                feedFailed = true
-                return@pcm
+        synchronized(feedLock) {
+            if (!playing || handle != current) return@pcm
+            feedQueue.addLast(bytes)
+            queuedFeedBytes += bytes.size
+            // Safety valve only (never reached in normal clock-drift bounds): drop oldest whole chunks.
+            while (queuedFeedBytes > MAX_FEED_BUFFER_BYTES && feedQueue.isNotEmpty()) {
+                val dropped = feedQueue.removeFirst()
+                headOffset = 0
+                queuedFeedBytes = (queuedFeedBytes - dropped.size).coerceAtLeast(0L)
             }
-            val frameBytes = 2 * bytesPerSample(encoding)
-            if (bytes.isEmpty() || bytes.size % frameBytes != 0) return@pcm
+            feedLock.notifyAll()
+        }
+    }
+
+    /** Dedicated writer thread loop: sole owner of native PCM write/prepare/play/pause/flush calls. */
+    private fun runWriterLoop(nativeHandle: Long) {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        } catch (_: Throwable) {
+            // Best effort; keep default priority if refused.
+        }
+        val writeBuffer = ByteBuffer.allocateDirect(WRITE_CHUNK_MAX_BYTES)
+        var nativePlaying = false
+        var pausedApplied = false
+        var seenResetGeneration = synchronized(feedLock) { resetGeneration }
+
+        while (writerRunning && handle == nativeHandle && device != null) {
+            if (feedFailed) break
+
+            // Handle pause state (native calls made outside feedLock).
+            if (!playing) {
+                if (!pausedApplied || feedQueue.isNotEmpty()) {
+                    pausedApplied = true
+                    nativePlaying = false
+                    synchronized(feedLock) { clearFeedQueueLocked() }
+                    try { UsbExclusiveNativeBridge.pausePlayerPcm(nativeHandle) } catch (_: Throwable) {}
+                }
+                synchronized(feedLock) {
+                    if (!playing) {
+                        try { feedLock.wait(15L) } catch (_: InterruptedException) {}
+                    }
+                }
+                continue
+            }
+            pausedApplied = false
+
+            // Handle seek/resume reset requests (native flush outside feedLock).
+            val needFlush = synchronized(feedLock) {
+                val changed = resetGeneration != seenResetGeneration
+                if (changed) {
+                    clearFeedQueueLocked()
+                    seenResetGeneration = resetGeneration
+                }
+                changed
+            }
+            if (needFlush) {
+                nativePlaying = false
+                UsbExclusiveNativeBridge.flushPlayerPcm(nativeHandle)
+            }
 
             val tapRate = MeloXCastAudioTap.format.sampleRate
-            if (tapRate !in 8_000..768_000) return@pcm
+            val tapEncoding = MeloXCastAudioTap.inputEncoding
+            if (!isSupportedInput(tapEncoding, MeloXCastAudioTap.inputChannels)) {
+                feedFailed = true
+                break
+            }
 
-            if (tapRate != inputRate || encoding != inputEncoding) {
-                val prepared = UsbExclusiveNativeBridge.preparePlayerPcm(current, tapRate, 2, encoding)
+            // Format change: reconfigure native pipeline on this thread and drop pre-change chunks.
+            if (tapRate != inputRate || tapEncoding != inputEncoding) {
+                val prepared = UsbExclusiveNativeBridge.preparePlayerPcm(nativeHandle, tapRate, 2, tapEncoding)
                 if (!prepared) {
                     feedFailed = true
-                    return@pcm
-                }
-                UsbExclusiveNativeBridge.configurePlayerBufferDuration(current, RING_BUFFER_MS)
-                UsbExclusiveNativeBridge.setPlayerVolume(current, gain)
-                inputRate = tapRate
-                inputEncoding = encoding
-                nativePlaying = false
-                prerollBytes = 0L
-            }
-
-            val buffer = directBuffer(bytes.size)
-            buffer.put(bytes, 0, bytes.size)
-            buffer.flip()
-
-            var offset = 0
-            var waitedMs = 0L
-            while (offset < bytes.size) {
-                val remaining = bytes.size - offset
-                val written = UsbExclusiveNativeBridge.writePlayerPcm(current, buffer, offset, remaining, gain)
-                if (written > 0) {
-                    offset += written
-                    prerollBytes += written.toLong()
-                    continue
-                }
-                // Ring buffer full (or write momentarily rejected). Never spin forever on audio thread.
-                if (!playing || handle != current || device == null) return@pcm
-                if (waitedMs >= MAX_BACKPRESSURE_WAIT_MS) {
-                    Log.w(TAG, "PCM ring still full after ${waitedMs}ms, dropping tail of block (${remaining}B)")
                     break
                 }
-                LockSupport.parkNanos(5_000_000L)
-                waitedMs += 5L
+                UsbExclusiveNativeBridge.configurePlayerBufferDuration(nativeHandle, RING_BUFFER_MS)
+                inputRate = tapRate
+                inputEncoding = tapEncoding
+                nativePlaying = false
+                synchronized(feedLock) { clearFeedQueueLocked() }
             }
 
-            if (!nativePlaying && playing && prerollBytes >= prerollTargetBytes(inputRate, inputEncoding)) {
-                if (UsbExclusiveNativeBridge.playPlayerPcm(current)) {
-                    nativePlaying = true
-                } else {
-                    feedFailed = true
+            val freeBytes = UsbExclusiveNativeBridge.playerPcmFreeBytes(nativeHandle) ?: -1L
+            if (freeBytes < 0L) {
+                synchronized(feedLock) { try { feedLock.wait(5L) } catch (_: InterruptedException) {} }
+                continue
+            }
+
+            val bps = bytesPerSample(inputEncoding).coerceAtLeast(2)
+            val frameBytes = 2 * bps
+            val outRate = dacSampleRate.takeIf { it > 0 } ?: inputRate
+            val prerollFrames = outRate.toLong() * PREROLL_MS.toLong() / 1000L
+            val runningTargetFrames = outRate.toLong() * RUNNING_QUEUE_TARGET_MS.toLong() / 1000L
+            val queuedFrames = UsbExclusiveNativeBridge.queuedPlayerFrames(nativeHandle)
+
+            if (!nativePlaying) {
+                // Preroll phase: fill native ring to preroll target, then start ISO transfers.
+                val ringFullEnough = freeBytes < (frameBytes * 16).toLong()
+                if (queuedFrames >= prerollFrames || ringFullEnough) {
+                    UsbExclusiveNativeBridge.setPlayerVolume(nativeHandle, gain)
+                    if (UsbExclusiveNativeBridge.playPlayerPcm(nativeHandle)) {
+                        nativePlaying = true
+                        continue
+                    } else {
+                        feedFailed = true
+                        break
+                    }
                 }
+            } else if (queuedFrames >= runningTargetFrames) {
+                // Native ring already at target waterline; sleep briefly and let DAC drain.
+                synchronized(feedLock) {
+                    try { feedLock.wait(4L) } catch (_: InterruptedException) {}
+                }
+                continue
+            }
+
+            // Pull one chunk from decoupled feed queue into direct scratch buffer.
+            var chunk: ByteArray? = null
+            var copySize = 0
+            synchronized(feedLock) {
+                val head = feedQueue.firstOrNull()
+                if (head != null) {
+                    val remainingInHead = head.size - headOffset
+                    var n = minOf(remainingInHead, WRITE_CHUNK_MAX_BYTES)
+                    val maxByFree = (freeBytes.toInt()).coerceAtLeast(0) - frameBytes
+                    if (maxByFree >= frameBytes && n > maxByFree) n = maxByFree
+                    n = n - (n % frameBytes)
+                    if (n >= frameBytes) {
+                        copySize = n
+                        writeBuffer.clear()
+                        writeBuffer.put(head, headOffset, n)
+                        writeBuffer.flip()
+                    }
+                }
+            }
+
+            val toWrite = copySize
+            if (chunk == null || toWrite < frameBytes) {
+                // Nothing writable right now (queue empty or native ring nearly full).
+                synchronized(feedLock) {
+                    try { feedLock.wait(4L) } catch (_: InterruptedException) {}
+                }
+                continue
+            }
+
+            val written = UsbExclusiveNativeBridge.writePlayerPcm(
+                nativeHandle, writeBuffer, 0, toWrite, gain
+            )
+            if (written > 0) {
+                synchronized(feedLock) {
+                    headOffset += written
+                    queuedFeedBytes = (queuedFeedBytes - written).coerceAtLeast(0L)
+                    val first = feedQueue.firstOrNull()
+                    if (first != null && headOffset >= first.size) {
+                        feedQueue.removeFirst()
+                        headOffset = 0
+                    }
+                }
+            } else {
+                // Native ring momentarily full; retry the SAME bytes after a short wait (no drop).
+                synchronized(feedLock) {
+                    try { feedLock.wait(3L) } catch (_: InterruptedException) {}
+                }
+            }
+        }
+    }
+
+    private fun startWriterThread(nativeHandle: Long) {
+        synchronized(feedLock) {
+            clearFeedQueueLocked()
+            resetGeneration++
+        }
+        writerRunning = true
+        val t = Thread({ runWriterLoop(nativeHandle) }, "MeloX-UsbPcmWriter").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+        }
+        writerThread = t
+        t.start()
+    }
+
+    private suspend fun stopWriterThread() {
+        writerRunning = false
+        synchronized(feedLock) {
+            clearFeedQueueLocked()
+            feedLock.notifyAll()
+        }
+        val t = writerThread
+        writerThread = null
+        if (t != null) {
+            withContext(Dispatchers.IO) {
+                try { t.join(1500L) } catch (_: InterruptedException) {}
             }
         }
     }
@@ -204,7 +346,6 @@ internal object MeloXUsbAudioSession {
     private fun audioManager(context: Context?) =
         context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    /** Reads current STREAM_MUSIC volume as 0..1 so USB exclusive follows hardware volume keys. */
     private fun systemVolumeFraction(): Float? {
         val am = audioManager(app) ?: return null
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -213,7 +354,8 @@ internal object MeloXUsbAudioSession {
     }
 
     private fun computeGain(value: Float): Float =
-        value.coerceIn(0f, 1f).toDouble().pow(VOLUME_EXPONENT).toFloat().coerceIn(0f, 1f)
+        (value.coerceIn(0f, 1f).toDouble().pow(VOLUME_EXPONENT) * VOLUME_GAIN_SCALE)
+            .toFloat().coerceIn(0f, 1f)
 
     private fun applyGainToEngine(current: Long) {
         gain = computeGain(volume)
@@ -225,7 +367,6 @@ internal object MeloXUsbAudioSession {
             @Suppress("DEPRECATION") val target = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
             when (intent.action) {
                 permissionAction -> if (target?.deviceId == permissionTarget) {
-                    // Verify with UsbManager as well, rather than trusting an exported broadcast's extra.
                     permission?.complete(target != null && manager(context).hasPermission(target))
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> refreshDevices(context)
@@ -262,7 +403,6 @@ internal object MeloXUsbAudioSession {
         }
     }
 
-    /** Tries the current stream rate first, then common DAC rates, and common PCM slot formats. */
     private fun openEngine(conn: UsbDeviceConnection, requestedRate: Int): Pair<Long, String> {
         check(UsbExclusiveNativeBridge.ensureLoaded()) { "USB 独占原生库（_neri）未能加载，请导出日志排查" }
         val rates = listOf(requestedRate, 48_000, 44_100).filter { it in 8_000..768_000 }.distinct()
@@ -272,7 +412,7 @@ internal object MeloXUsbAudioSession {
             for (rate in rates) {
                 val opened = UsbExclusiveNativeBridge.open(conn, rate, 2, bits, subslot)
                 if (opened != 0L) {
-                    return opened to "${rate}Hz · PCM16 → PCM${bits} · Neri UAC 独占"
+                    return opened to "${rate}Hz · PCM16 → PCM${bits} · Neri独占 v3"
                 }
                 lastReason = UsbExclusiveNativeBridge.lastOpenError()
                 Log.w(TAG, "open failed: rate=$rate fmt=PCM$bits/$subslot reason=$lastReason")
@@ -313,6 +453,7 @@ internal object MeloXUsbAudioSession {
                 }
                 closeStream()
                 var openedDesc = ""
+                var openedDacRate = tapRateSafe()
                 val tapRate = MeloXCastAudioTap.format.sampleRate
                 val tapChannels = MeloXCastAudioTap.inputChannels
                 val tapEncoding = MeloXCastAudioTap.inputEncoding
@@ -331,7 +472,11 @@ internal object MeloXUsbAudioSession {
                         "USB 音频管道初始化失败（${lastErrorOf(native).ifBlank { "unsupported_player_pcm_format" }}）"
                     }
                     UsbExclusiveNativeBridge.setPlayerBalance(native, 0f)
-                    Log.i(TAG, "Neri engine opened: $openedDesc input=${tapRate}Hz")
+                    val report = UsbExclusiveNativeBridge.runtimeReport(native)
+                    val parsedRate = Regex("sampleRate=(\\d+)").find(report)
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (parsedRate != null && parsedRate > 0) openedDacRate = parsedRate
+                    Log.i(TAG, "Neri engine opened: $openedDesc input=${tapRate}Hz dacRate=$openedDacRate")
                 }
                 com.lladlam.melox.dlna.DlnaSession.disconnect(resumeLocal = true)
                 com.lladlam.melox.miplay.MiPlaySession.disconnect()
@@ -339,7 +484,6 @@ internal object MeloXUsbAudioSession {
                 com.lladlam.melox.lan.MeloXLanRuntime.stopHostTogether()
                 if (com.lladlam.melox.lan.MeloXLanRuntime.isGuestTogether()) com.lladlam.melox.lan.MeloXLanRuntime.stopGuestTogether()
 
-                // Initialize volume from the phone's current media volume instead of max (1.0).
                 systemVolumeFraction()?.let { volume = it }
                 gain = computeGain(volume)
 
@@ -347,25 +491,22 @@ internal object MeloXUsbAudioSession {
                 connection = opened; opened = null
                 inputRate = tapRate
                 inputEncoding = tapEncoding
-                nativePlaying = false
-                prerollBytes = 0L
+                dacSampleRate = openedDacRate
                 feedFailed = false
                 device = target; description = openedDesc
                 applyGainToEngine(handle)
+                startWriterThread(handle)
                 MeloXCastAudioTap.attach(pcmListener)
                 MeloXCastAudioTap.muteLocalOutput = true
 
                 monitor = scope.launch {
                     while (active) {
                         delay(200)
-                        // Follow hardware volume keys (STREAM_MUSIC still drives them for the local AudioTrack).
                         systemVolumeFraction()?.let { sys ->
                             if (abs(sys - volume) > 0.004f) {
                                 volume = sys
                                 val currentForGain = handle
-                                if (currentForGain != 0L) {
-                                    synchronized(streamLock) { applyGainToEngine(currentForGain) }
-                                }
+                                if (currentForGain != 0L) applyGainToEngine(currentForGain)
                             }
                         }
                         val current = handle
@@ -417,30 +558,27 @@ internal object MeloXUsbAudioSession {
         }
     }
 
+    private fun tapRateSafe(): Int =
+        MeloXCastAudioTap.format.sampleRate.takeIf { it > 0 } ?: 48_000
+
     suspend fun stop() = withContext(Dispatchers.Main) {
         starting?.takeUnless { it == kotlin.coroutines.coroutineContext[Job] }?.cancel()
         operations.withLock { closeStream() }
     }
 
-    /** Monitor/tap-triggered stop that is already running under [operations]. */
     private suspend fun stopInternal(detached: Boolean) {
         closeStream(nativeAlreadyDetached = detached)
     }
 
     private suspend fun closeStream(nativeAlreadyDetached: Boolean = false) {
-        // A monitor-triggered stop must not cancel its own cleanup midway.
         val previousMonitor = monitor; monitor = null
         if (previousMonitor != kotlin.coroutines.coroutineContext[Job]) previousMonitor?.cancel()
         val old = handle
         val wasActive = device != null
-        // Mark inactive first so tap state-change listeners know local output is returning.
         device = null; description = ""
-        synchronized(streamLock) {
-            handle = 0
-            nativePlaying = false
-            prerollBytes = 0L
-        }
+        handle = 0
         if (wasActive) { MeloXCastAudioTap.detach(pcmListener); MeloXCastAudioTap.muteLocalOutput = false }
+        stopWriterThread()
         inputRate = 0; feedFailed = false
         val conn = connection; connection = null
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
@@ -455,7 +593,6 @@ internal object MeloXUsbAudioSession {
 
     fun changeVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
-        // Keep STREAM_MUSIC in sync so the system volume panel and hardware keys match the slider.
         runCatching {
             val am = audioManager(app) ?: return@runCatching
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -464,39 +601,25 @@ internal object MeloXUsbAudioSession {
             }
         }
         gain = computeGain(volume)
-        handle.takeIf { it != 0L }?.let { current ->
-            synchronized(streamLock) { applyGainToEngine(current) }
-        }
+        handle.takeIf { it != 0L }?.let { applyGainToEngine(it) }
     }
 
     fun onPlaybackChanged(isPlaying: Boolean) {
         playing = isPlaying
-        val current = handle.takeIf { it != 0L } ?: return
-        synchronized(streamLock) {
-            if (handle != current) return
-            if (isPlaying) {
-                // Clean resume without Neri replay-preserved frames overlapping ExoPlayer's AudioTrack buffer.
-                UsbExclusiveNativeBridge.flushPlayerPcm(current)
-                applyGainToEngine(current)
-                nativePlaying = false
-                prerollBytes = 0L
-                // pcmListener starts playPlayerPcm once PREROLL_MS of fresh PCM is queued.
-            } else {
-                UsbExclusiveNativeBridge.pausePlayerPcm(current)
-                nativePlaying = false
-                prerollBytes = 0L
-            }
+        if (handle == 0L) return
+        synchronized(feedLock) {
+            clearFeedQueueLocked()
+            resetGeneration++
+            feedLock.notifyAll()
         }
     }
 
     fun onSeek() {
-        val current = handle.takeIf { it != 0L } ?: return
-        synchronized(streamLock) {
-            if (handle != current) return
-            UsbExclusiveNativeBridge.flushPlayerPcm(current)
-            nativePlaying = false
-            prerollBytes = 0L
-            // pcmListener refills and restarts with preroll when playing.
+        if (handle == 0L) return
+        synchronized(feedLock) {
+            clearFeedQueueLocked()
+            resetGeneration++
+            feedLock.notifyAll()
         }
     }
 
