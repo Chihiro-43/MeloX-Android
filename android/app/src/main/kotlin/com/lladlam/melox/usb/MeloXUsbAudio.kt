@@ -94,28 +94,28 @@ internal object MeloXUsbAudioSession {
     }
 
     /** Called on ExoPlayer's playback thread for every PCM block the tap observes. */
-    private val pcmListener: (ByteArray) -> Unit = { bytes ->
+    private val pcmListener: (ByteArray) -> Unit = pcm@{ bytes ->
         val current = handle
-        if (current == 0L) return@pcmListener
-        if (bytes.isEmpty() || bytes.size % 4 != 0) return@pcmListener
+        if (current == 0L) return@pcm
+        if (bytes.isEmpty() || bytes.size % 4 != 0) return@pcm
         val tapRate = MeloXCastAudioTap.format.sampleRate
         if (MeloXCastAudioTap.inputChannels != 2 || MeloXCastAudioTap.inputEncoding != C.ENCODING_PCM_16BIT) {
             feedFailed = true
-            return@pcmListener
+            return@pcm
         }
         if (tapRate != inputRate) {
             // Song sample-rate switch: reconfigure the native pipeline's input side and resume.
             val prepared = UsbExclusiveNativeBridge.preparePlayerPcm(current, tapRate, 2, C.ENCODING_PCM_16BIT)
             if (!prepared) {
                 feedFailed = true
-                return@pcmListener
+                return@pcm
             }
             UsbExclusiveNativeBridge.setPlayerVolume(current, gain)
             inputRate = tapRate
             stalledChunks = 0
             if (playing && !UsbExclusiveNativeBridge.playPlayerPcm(current)) {
                 feedFailed = true
-                return@pcmListener
+                return@pcm
             }
         }
         val buffer = directBuffer(bytes.size)
