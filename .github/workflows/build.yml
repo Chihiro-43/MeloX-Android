@@ -38,9 +38,21 @@ jobs:
           curl -fsSL "https://codeload.github.com/MeloX-Third/MeloX-Android/tar.gz/refs/tags/0.8.1" -o /tmp/upstream_081.tar.gz
           find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           tar -xzf /tmp/upstream_081.tar.gz --strip-components=1 -C .
-          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/patches/vivo-walkman.patch" -o /tmp/vivo-walkman.patch
-          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt" -o android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
+          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/patches/vivo-walkman.patch?$(date +%s)" -o /tmp/vivo-walkman.patch
+          curl -fsSL "https://raw.githubusercontent.com/Chihiro-43/MeloX-Android/walkman/android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt?$(date +%s)" -o android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
           git apply --verbose /tmp/vivo-walkman.patch
+
+      - name: Remove support.service filter to use MediaSessionController
+        run: |
+          python3 - <<'EOF'
+          import re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          s2, n = re.subn(r'\s*<intent-filter>\s*<action android:name="com\.vivo\.musicwidgetmix\.support\.service"\s*/>\s*</intent-filter>', '', s, count=1)
+          assert n == 1, 'support.service intent-filter not found in manifest'
+          open(p, 'w', encoding='utf-8').write(s2)
+          print('Removed support.service intent-filter from manifest')
+          EOF
 
       - name: Build debug APK
         run: |
