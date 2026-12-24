@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 jobs:
   diag:
@@ -35,9 +34,10 @@ jobs:
           echo "--- tail ---" >> /tmp/diag.txt
           tail -160 /tmp/gradle.txt >> /tmp/diag.txt
           cp /tmp/diag.txt diag-neri.txt
-      - name: Publish diag issue
+      - name: Publish diag asset
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh issue create -R "$GITHUB_REPOSITORY" --title "diag-neri result $(date +%s)" --body-file diag-neri.txt || true
+          gh release view diag-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create diag-latest --repo "$GITHUB_REPOSITORY" --prerelease --title "diag" --notes "temporary diagnostics"
+          gh release upload diag-latest diag-neri.txt --clobber --repo "$GITHUB_REPOSITORY"
