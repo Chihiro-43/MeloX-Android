@@ -12,6 +12,10 @@ set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
+# MeloX's parent CMakeLists injects MeCab's include dirs globally via include_directories(),
+# and MeCab ships its own config.h. Prepend libusb's directory so <config.h> resolves to libusb's.
+include_directories(BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libusb")
+
 include(cmake/NeriNativeCompileOptions.cmake)
 add_subdirectory(third_party/libusb)
 add_subdirectory(usb)
