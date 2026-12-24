@@ -3,12 +3,7 @@ name: Build
 on:
   push:
     branches:
-      - main
-  # Validate both direct PRs and contributor PRs redirected by repository policy.
-  pull_request:
-    branches:
-      - main
-      - contributor
+      - walkman
   workflow_dispatch:
 
 permissions:
@@ -38,67 +33,14 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 
-      - name: Vendor NeriPlayer USB exclusive engine
-        run: bash scripts/vendor_neriusb.sh
-
-      - name: Test USB packet scheduler
+      - name: Reset to clean 0.8.1 and apply vivo walkman patch
         run: |
-          g++ -std=c++17 -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-            android/app/src/test/cpp/usb_audio_test.cpp -o "$RUNNER_TEMP/melox-usb-audio-test"
-          "$RUNNER_TEMP/melox-usb-audio-test"
-
-      - name: Test music source migration
-        working-directory: android
-        run: |
-          bash ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --stacktrace \
-            --tests '*FavoriteSystemToggleTest' \
-            --tests '*FavoriteTracksCapabilityTest' \
-            --tests '*FavoriteImportMergeTest' \
-            --tests '*JellyfinPlaylistConsistencyTest' \
-            --tests '*JellyfinFavoriteToggleTest' \
-            --tests '*JellyfinFavoritePagesTest' \
-            --tests '*JellyfinDownloadFallbackTest' \
-            --tests '*JellyfinNativePlaybackTest' \
-            --tests '*JellyfinPlaylistPagesTest' \
-            --tests '*JellyfinHttpTest' \
-            --tests '*LegacyJellyfinSearchTest' \
-            --tests '*ProviderCollectionPagingTest' \
-            --tests '*LibrarySessionReadScopeTest' \
-            --tests '*QishuiReadOnlyHttpTest' \
-            --tests '*QishuiPcPlaylistWindowTest' \
-            --tests '*QishuiReadRoutePinTest' \
-            --tests '*PluginCatalogProviderTest' \
-            --tests '*PluginProtocolContractTest' \
-            --tests '*PluginWireFieldsTest' \
-            --tests '*PluginManagerTest' \
-            --tests '*UnifiedMusicServiceTest' \
-            --tests '*MusicProviderArchitectureTest' \
-            --tests '*BilibiliLegacyCatalogTrackTest' \
-            --tests '*KugouGuestSearchPagesTest' \
-            --tests '*KuwoLinkedPlaylistDetailTest' \
-            --tests '*KuwoLinkedPlaylistPagingTest' \
-            --tests '*LocalAlbumIndexTest' \
-            --tests '*LocalHomeTracksTest' \
-            --tests '*IndexedLocalTracksTest' \
-            --tests '*LocalIndexSearchTest' \
-            --tests '*LocalLegacyRemovalTest' \
-            --tests '*NeteaseCatalogTrackTest' \
-            --tests '*NeteaseFavoriteTracksTest' \
-            --tests '*NeteaseLibrarySessionTest' \
-            --tests '*NeteaseSearchPageFallbackTest' \
-            --tests '*NeteaseSearchPagesTest' \
-            --tests '*QQMusicCatalogWindowTest' \
-            --tests '*QQMusicLibraryPageTest' \
-            --tests '*QQMusicLibraryReadsTest' \
-            --tests '*QQMusicPlaylistTracksTest' \
-            --tests '*SpotifyLibraryPageTest' \
-            --tests '*YouTubeCompleteCatalogDetailTest' \
-            --tests '*YouTubeHomeShelvesTest' \
-            --tests '*YouTubeLegacyCatalogTrackTest' \
-            --tests '*YouTubePlaylistContinuationTest' \
-            --tests '*YouTubePrivateListPagesTest' \
-            --tests '*YouTubeRankingDirectoryTest' \
-            --tests '*YouTubeRankingTrackPagesTest'
+          cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt "$RUNNER_TEMP/"
+          cp patches/vivo-walkman.patch "$RUNNER_TEMP/"
+          git fetch --depth 1 origin tag 0.8.1
+          git reset --hard FETCH_HEAD
+          cp "$RUNNER_TEMP/VivoWalkmanMetadataBridge.kt" android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
+          git apply --verbose "$RUNNER_TEMP/vivo-walkman.patch"
 
       - name: Build debug APK
         run: |
@@ -106,31 +48,23 @@ jobs:
           cd android
           ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace
 
-      # A release asset downloads without a GitHub login, unlike an Actions artifact.
-      # The fixed tag and fixed file name mean every build replaces the same file, so
-      # nothing accumulates and no retention policy is needed.
-      - name: Publish rolling development release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Publish walkman release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk /tmp/MeloX-Android-debug.apk
-          cp android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk /tmp/MeloX-Android-debug-arm64-v8a.apk
-          cp android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk /tmp/MeloX-Android-debug-armeabi-v7a.apk
-          gh release view dev-latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create dev-latest --repo "${GITHUB_REPOSITORY}" \
-                 --prerelease --title "Development build" \
-                 --notes "Rolling debug build, overwritten on every push to main. MeloX-Android-debug.apk is arm64-v8a; the armeabi-v7a file is provided separately."
-          gh release upload dev-latest \
-            /tmp/MeloX-Android-debug.apk \
-            /tmp/MeloX-Android-debug-arm64-v8a.apk \
-            /tmp/MeloX-Android-debug-armeabi-v7a.apk \
+          cp android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk /tmp/MeloX-walkman-arm64-v8a.apk
+          gh release view walkman-latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create walkman-latest --repo "${GITHUB_REPOSITORY}" \
+                 --prerelease --target walkman --title "Atomic Walkman build" \
+                 --notes "Clean MeloX 0.8.1 + vivo Atomic Walkman support_event fix (no USB mods)."
+          gh release upload walkman-latest \
+            /tmp/MeloX-walkman-arm64-v8a.apk \
             --clobber --repo "${GITHUB_REPOSITORY}"
 
       - name: Upload debug APKs
         uses: actions/upload-artifact@v4
         with:
-          name: MeloX-Android-debug
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: MeloX-walkman-debug
+          path: android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
           retention-days: 14
