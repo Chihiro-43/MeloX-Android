@@ -1,5 +1,8 @@
 name: Apply NetEase icon
 
+# One-off helper: renders the adaptive foreground PNG from the alpha mask in
+# scripts/netease_icon_alpha.b64 and commits it. Safe to re-run (no-op if unchanged).
+
 on:
   workflow_dispatch:
   push:
