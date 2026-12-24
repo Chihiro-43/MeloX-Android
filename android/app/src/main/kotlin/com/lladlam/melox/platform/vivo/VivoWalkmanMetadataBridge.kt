@@ -53,10 +53,10 @@ object VivoWalkmanMetadataBridge {
         }
     }
 
-    fun attach(player: Player, session: MediaSession) {
+    fun attach(player: Player, session: MediaSession?) {
         playerRef?.get()?.removeListener(listener)
         playerRef = WeakReference(player)
-        sessionRef = WeakReference(session)
+        sessionRef = session?.let { WeakReference(it) }
         player.addListener(listener)
         refreshMetadata(player)
         handler.postDelayed({

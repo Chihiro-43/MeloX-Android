@@ -46,7 +46,18 @@ jobs:
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace 2>&1 | tee /tmp/build_log.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Upload build log on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp /tmp/build_log.txt /tmp/build_log_walkman.txt || echo "no build log" > /tmp/build_log_walkman.txt
+          gh release view walkman-logs --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create walkman-logs --repo "${GITHUB_REPOSITORY}" --prerelease --target walkman --title "Walkman build logs" --notes "CI logs"
+          gh release upload walkman-logs /tmp/build_log_walkman.txt --clobber --repo "${GITHUB_REPOSITORY}"
 
       - name: Publish walkman release
         env:
