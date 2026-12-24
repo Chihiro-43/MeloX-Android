@@ -1,0 +1,42 @@
+rc=0
+---TAIL---
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:602:56 Inferred type 'NavigationGlassGeometryProfile' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:614:13 Inferred type 'NavigationGlassGeometryProfile' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:619:56 Inferred type 'NativeGlassCompletion?' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:622:26 Inferred type 'NativeNavigationShadowProfile?' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:665:13 Inferred type 'NativeGlassMipAtlas?' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:670:13 Inferred type 'NativeGlassTwoRateOpticalStage?' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:878:58 Inferred type 'NativeGlassSourceShadow?' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/player/sheet/PlayerSheetGlassMorphRenderer.kt:891:26 Inferred type 'NativeNavigationShadowProfile?' for if expression is not visible in this scope.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/provider/ProviderServicesScreen.kt:398:168 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/provider/ProviderSettingsHub.kt:247:104 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/search/PluginCatalogBrowser.kt:196:84 Condition is always 'true'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/search/PluginCatalogBrowser.kt:250:33 Condition is always 'true'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/search/SearchScreen.kt:385:78 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/search/SearchScreen.kt:517:91 Condition is always 'true'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/settings/PluginAccounts.kt:217:37 Condition is always 'true'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/settings/SettingsScreen.kt:682:38 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/settings/SettingsScreen.kt:954:21 'when' is exhaustive so 'else' is redundant here.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/settings/SettingsScreen.kt:2117:85 Redundant call of conversion method.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/settings/SettingsScreen.kt:2126:43 Redundant call of conversion method.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/sonify/SonifyArtistPresentationCache.kt:152:20 Cast is redundant.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/sonify/SonifyTitle.kt:281:45 Unnecessary non-null assertion (!!) on a non-null receiver of type '(Int) -> Unit'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/sonify/SonifyTitle.kt:389:45 Unnecessary non-null assertion (!!) on a non-null receiver of type '(Int) -> Unit'.
+w: file:///home/runner/work/MeloX-Android/MeloX-Android/android/app/src/main/kotlin/com/lladlam/melox/ui/theme/MeloXPingFangFont.kt:120:31 Non-public primary constructor is exposed via the generated 'copy()' method of the 'data' class.
+
+The generated 'copy()' will change its visibility in future releases.
+
+To suppress the warning do one of the following:
+- Annotate the data class with the '@ConsistentCopyVisibility' annotation.
+- Use the '-Xconsistent-data-class-copy-visibility' compiler flag.
+- Annotate the data class with the '@ExposedCopyVisibility' annotation 
+  (Discouraged, but can be used to keep binary compatibility).
+
+To learn more, see the documentation of the '@ConsistentCopyVisibility' and '@ExposedCopyVisibility' annotations.
+
+This will become an error in language version 2.5. See https://youtrack.jetbrains.com/issue/KT-11914.
+
+[Incubating] Problems report is available at: file:///home/runner/work/MeloX-Android/MeloX-Android/android/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 3m 35s
+24 actionable tasks: 24 executed
