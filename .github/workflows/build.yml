@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - walkman
+  pull_request:
+    branches:
+      - walkman
   workflow_dispatch:
 
 permissions:
